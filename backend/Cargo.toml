@@ -7,16 +7,16 @@ edition.workspace = true
 proto = { path = "../proto" }
 tokio = { workspace = true }
 tokio-stream = { workspace = true }
-futures = "0.3.32"
+futures = "0.3.34"
 
 tonic = { workspace = true }
 tonic-web = "0.14.6"
 
-diesel = { version = "2.3.10", features = ["postgres", "chrono", "serde_json", "postgres_backend"] }
+diesel = { version = "2.3.12", features = ["postgres", "chrono", "serde_json", "postgres_backend"] }
 diesel-async = { version = "0.9.2", features = ["postgres", "deadpool"] }
 diesel_migrations = "2.3.2"
 diesel-derive-enum = { version = "2.1.0", features = ["postgres"] }
-toml = "1.1.2+spec-1.1.0"
+toml = "1.1.4+spec-1.1.0"
 
 tracing-subscriber = { workspace = true }
 tracing = { workspace = true }
@@ -24,7 +24,7 @@ tracing = { workspace = true }
 chrono = { workspace = true }
 serde_json = { workspace = true }
 serde = { workspace = true }
-jsonwebtoken = { version = "10.4.0", features = ["rust_crypto"] }
+jsonwebtoken = { version = "11.0.0", features = ["rust_crypto"] }
 rand = { workspace = true }
 lazy_static = "1.5.0"
 # Plain-HTTP only (no TLS): the sole caller is an internal POST to watchtower's
