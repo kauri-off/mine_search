@@ -51,10 +51,8 @@ pub struct WorkerConfig {
     pub update_interval_secs: u32,
     #[serde(default = "default_update_concurrency")]
     pub update_concurrency: u32,
-    // Which existing servers the update cycle re-probes.
     #[serde(default)]
     pub update_filter: ServerFilter,
-    // Acceptance filter applied to freshly discovered servers before reporting.
     #[serde(default)]
     pub search_filter: DiscoveryFilter,
     pub log_level: Option<String>,

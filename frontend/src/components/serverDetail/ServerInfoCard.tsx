@@ -82,7 +82,6 @@ export const ServerInfoCard = ({
 
   return (
     <div className="bg-panel border border-border rounded-xl p-5 space-y-4">
-      {/* Header */}
       <div className="flex items-start gap-3">
         {server.favicon ? (
           <img
@@ -128,7 +127,6 @@ export const ServerInfoCard = ({
         )}
       </div>
 
-      {/* Info rows or edit form */}
       {isEditing ? (
         <ServerEditForm
           server={server}
@@ -171,7 +169,6 @@ export const ServerInfoCard = ({
             </span>
           </InfoRow>
 
-          {/* Management */}
           <div className="pt-3 space-y-2">
             <p className="text-xs text-slate-500 font-medium uppercase tracking-wider mb-2">
               {t.serverInfo.management}

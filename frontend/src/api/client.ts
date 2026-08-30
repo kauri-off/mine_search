@@ -287,7 +287,7 @@ export const serverApi = {
 };
 
 // ---------------------------------------------------------------------------
-// Worker management (new). Returns proto WorkerInfo directly; the page converts
+// Worker management. Returns proto WorkerInfo directly; the page converts
 // bigint metrics with Number() at render time.
 // ---------------------------------------------------------------------------
 

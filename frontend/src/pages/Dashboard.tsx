@@ -156,10 +156,8 @@ export const Dashboard = () => {
         </div>
       </Dialog>
 
-      {/* Main content */}
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
         <div className="px-3 pt-3 sm:px-6 sm:pt-5 flex-shrink-0">
-          {/* Top bar */}
           <div className="flex items-center justify-between mb-5">
             <div className="flex items-center gap-2">
               {/* Mobile filters button */}
@@ -225,7 +223,6 @@ export const Dashboard = () => {
         />
       </div>
 
-      {/* Modals */}
       <AddTargetForm
         isOpen={showAddTarget}
         onClose={() => {

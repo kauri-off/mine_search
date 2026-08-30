@@ -20,7 +20,6 @@ export function buildFlagUpdate(
   };
 }
 
-/** Builds an UpdateServerRequest that sets only the join_status enum. */
 export function buildJoinStatusUpdate(
   serverIp: string,
   status: JoinStatus,

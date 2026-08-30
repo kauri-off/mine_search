@@ -254,8 +254,7 @@ impl Api for ApiService {
             .map_err(|e| db_err("get conn", e))?;
 
         // All per-`servers` counts (plus avg ping and total favicon bytes) fold
-        // into one aggregate pass using `count(*) FILTER (...)`, replacing the
-        // former ~8 sequential round-trips with a single query. The "spoofable"
+        // into one aggregate pass using `count(*) FILTER (...)`. The "spoofable"
         // count is the servers manually classified as `join_status = 'spoofable'`.
         #[derive(diesel::QueryableByName)]
         struct ServerAgg {
@@ -353,13 +352,12 @@ impl Api for ApiService {
             .await
             .map_err(|e| db_err("get conn", e))?;
 
-        // Free-text search now runs in SQL. `motd` is a plaintext column
-        // populated at write time and ip/version_name/motd each carry a pg_trgm
-        // GIN index, so an `ILIKE %needle%` predicate is index-backed — no more
-        // scanning the whole table in-process and deserializing JSONB per row.
-        // The server-property predicates (licensed/checked/join_status/... plus
-        // the free-text needle) are built by the shared `apply_server_filters!`
-        // macro so this and the worker update-target query never drift.
+        // Free-text search runs in SQL: `motd` is a plaintext column populated at
+        // write time and ip/version_name/motd each carry a pg_trgm GIN index, so
+        // an `ILIKE %needle%` predicate is index-backed. The server-property
+        // predicates (licensed/checked/join_status/... plus the free-text needle)
+        // are built by the shared `apply_server_filters!` macro so this and the
+        // worker update-target query never drift.
         let filters = ServerFilters {
             online: body.online,
             licensed: body.licensed,

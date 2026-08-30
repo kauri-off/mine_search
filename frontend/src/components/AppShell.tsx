@@ -49,7 +49,6 @@ export const AppShell = ({ children }: AppShellProps) => {
 
   const sidebarContent = (onNav?: () => void) => (
     <>
-      {/* Logo */}
       <div className="px-5 py-5 border-b border-border flex items-center justify-between">
         <Wordmark className="text-lg" />
         {onNav && (
@@ -62,7 +61,6 @@ export const AppShell = ({ children }: AppShellProps) => {
         )}
       </div>
 
-      {/* Nav */}
       <nav className="flex-1 px-3 py-4 space-y-1">
         <NavLink to="/" end className={navLinkClass} onClick={onNav}>
           <LayoutDashboard className="w-4 h-4 flex-shrink-0" />
@@ -82,7 +80,6 @@ export const AppShell = ({ children }: AppShellProps) => {
         </NavLink>
       </nav>
 
-      {/* Footer */}
       <div className="px-3 py-4 border-t border-border space-y-2">
         <button
           onClick={() => {
@@ -132,7 +129,6 @@ export const AppShell = ({ children }: AppShellProps) => {
         {sidebarContent(() => setSidebarOpen(false))}
       </aside>
 
-      {/* Main content */}
       <main className="flex-1 overflow-hidden flex flex-col min-w-0">
         {children}
       </main>

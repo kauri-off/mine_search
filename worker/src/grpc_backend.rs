@@ -55,7 +55,6 @@ impl Interceptor for AuthInterceptor {
 type Client = WorkerControlClient<InterceptedService<Channel, AuthInterceptor>>;
 
 /// Converts a config-file [`crate::config::ServerFilter`] into its proto form.
-/// `pub(crate)` so [`crate::engine::RuntimeConfig`] can reuse it.
 pub(crate) fn filter_to_proto(f: &crate::config::ServerFilter) -> PbFilter {
     PbFilter {
         online: f.online,
@@ -71,7 +70,6 @@ pub(crate) fn filter_to_proto(f: &crate::config::ServerFilter) -> PbFilter {
 }
 
 /// Converts a config-file [`crate::config::DiscoveryFilter`] into its proto form.
-/// `pub(crate)` so [`crate::engine::RuntimeConfig`] can reuse it.
 pub(crate) fn discovery_filter_to_proto(f: &crate::config::DiscoveryFilter) -> PbDiscoveryFilter {
     PbDiscoveryFilter {
         licensed: f.licensed,

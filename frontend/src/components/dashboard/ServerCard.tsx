@@ -100,7 +100,6 @@ export const ServerCard = memo(({ server, cardRef }: ServerCardProps) => {
         dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(server.description_html) }}
       />
 
-      {/* Footer */}
       <div className="flex justify-between items-center gap-2">
         <div className="flex gap-1.5 flex-wrap">
           <span className="px-2 py-0.5 rounded-md text-xs bg-surface text-slate-400 border border-border">

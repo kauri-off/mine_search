@@ -131,7 +131,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Explicit message-size caps (tonic's default decode cap is 4 MB; make it
     // explicit and bound the encode side too). Requests/responses here are small
-    // now that update targets stream one row at a time.
+    // — update targets stream one row at a time.
     const MAX_DECODING: usize = 4 * 1024 * 1024;
     const MAX_ENCODING: usize = 16 * 1024 * 1024;
 

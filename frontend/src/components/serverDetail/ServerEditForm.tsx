@@ -70,7 +70,7 @@ export const ServerEditForm = ({
       is_online_mode: isOnlineMode,
       requires_mods: requiresMods,
       is_online: isOnline,
-      // ts-rs maps i64 → bigint but JSON serializes as number; cast is safe
+      // protobuf-es types the int64 `ping` field as bigint; cast the parsed number
       ping: (pingNum as unknown) as bigint,
       favicon: favicon || null,
       is_checked: null,

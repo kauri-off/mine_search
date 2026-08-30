@@ -117,7 +117,6 @@ export const Stats = () => {
       <div className="px-3 py-3 sm:px-6 sm:py-5 max-w-screen-2xl mx-auto">
         <h1 className="text-xl font-bold text-slate-100 mb-6">{t.stats.title}</h1>
 
-        {/* Stat cards */}
         <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3 mb-8">
           <StatCard label={t.stats.totalServers} value={stats.total_servers} icon={Server} iconClass="text-indigo-400" />
           <StatCard label={t.stats.online} value={stats.online_servers} icon={Wifi} iconClass="text-green-400" />
@@ -132,7 +131,6 @@ export const Stats = () => {
           <StatCard label={t.stats.faviconSize} value={formatMb(stats.favicon_size_mb)} icon={Image} iconClass="text-slate-400" />
         </section>
 
-        {/* Charts */}
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
           <div className="bg-panel border border-border rounded-xl p-5">
             <h2 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-4">
@@ -167,7 +165,6 @@ export const Stats = () => {
           </div>
         </section>
 
-        {/* Versions bar chart */}
         {versionData.length > 0 && (
           <div className="bg-panel border border-border rounded-xl p-5 mb-6">
             <h2 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-4">

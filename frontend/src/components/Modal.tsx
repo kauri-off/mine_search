@@ -9,11 +9,10 @@ interface ModalProps {
 }
 
 /**
- * Accessible modal built on Headless UI's `Dialog`, which provides a focus
- * trap, focus restoration on close, Escape-to-close, click-outside-to-close,
- * `role="dialog"`/`aria-modal`, and `aria-labelledby` wired to `DialogTitle` —
- * none of which the previous hand-rolled portal had. Rendered in a portal by
- * Headless UI; nothing renders while closed.
+ * Accessible modal built on Headless UI's `Dialog` (focus trap, focus
+ * restoration on close, Escape / click-outside to close, `role="dialog"`/
+ * `aria-modal`, and `aria-labelledby` wired to `DialogTitle`). Portal-rendered;
+ * nothing renders while closed.
  */
 export const Modal = ({ isOpen, onClose, title, children }: ModalProps) => {
   return (
@@ -27,7 +26,6 @@ export const Modal = ({ isOpen, onClose, title, children }: ModalProps) => {
           transition
           className="relative w-full max-w-lg bg-panel border border-border rounded-2xl shadow-2xl shadow-black/60 flex flex-col max-h-[90vh] transition duration-200 data-[closed]:opacity-0 data-[closed]:scale-95"
         >
-          {/* Header */}
           <div className="flex items-center justify-between px-6 py-4 border-b border-border">
             <DialogTitle className="text-base font-semibold text-slate-100">
               {title}
@@ -40,7 +38,6 @@ export const Modal = ({ isOpen, onClose, title, children }: ModalProps) => {
               <X className="w-4 h-4" />
             </button>
           </div>
-          {/* Body */}
           <div className="flex-1 overflow-y-auto px-6 py-4">{children}</div>
         </DialogPanel>
       </div>

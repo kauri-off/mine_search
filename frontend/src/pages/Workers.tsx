@@ -258,7 +258,6 @@ const WorkerCard = ({ worker }: { worker: WorkerInfo }) => {
         </div>
       </div>
 
-      {/* Controls */}
       <div className="border-t border-border pt-3 space-y-2">
         <div className="text-xs font-medium text-slate-400">{t.workers.controls}</div>
         <div className="grid grid-cols-2 gap-2">
@@ -289,7 +288,6 @@ const WorkerCard = ({ worker }: { worker: WorkerInfo }) => {
         {control.isError && <p className="text-xs text-red-400 text-center">{t.workers.controlError}</p>}
       </div>
 
-      {/* Config editor */}
       <div className="border-t border-border pt-3 space-y-2">
         <div className="text-xs font-medium text-slate-400">{t.workers.config}</div>
 

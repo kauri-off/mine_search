@@ -40,7 +40,6 @@ export const Login = () => {
   return (
     <div className="flex min-h-screen items-center justify-center bg-app">
       <div className="w-full max-w-sm">
-        {/* Logo */}
         <div className="text-center mb-8">
           <Wordmark className="text-2xl" />
         </div>

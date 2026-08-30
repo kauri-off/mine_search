@@ -3,10 +3,6 @@ import { useState } from "react";
 import { Copy, Check } from "lucide-react";
 import { useTranslation } from "@/i18n";
 
-// ---------------------------------------------------------------------------
-// CopyButton
-// ---------------------------------------------------------------------------
-
 interface CopyButtonProps {
   text: string;
 }
@@ -49,10 +45,6 @@ export const CopyButton = ({ text }: CopyButtonProps) => {
   );
 };
 
-// ---------------------------------------------------------------------------
-// Wordmark
-// ---------------------------------------------------------------------------
-
 interface WordmarkProps {
   className?: string;
 }
@@ -63,10 +55,6 @@ export const Wordmark = ({ className }: WordmarkProps) => (
     Mine<span className="text-indigo-400">Search</span>
   </span>
 );
-
-// ---------------------------------------------------------------------------
-// ToggleButton
-// ---------------------------------------------------------------------------
 
 interface ToggleButtonProps {
   label: string;
@@ -105,10 +93,6 @@ export const ToggleButton = ({
     </span>
   </button>
 );
-
-// ---------------------------------------------------------------------------
-// StatusBlock
-// ---------------------------------------------------------------------------
 
 const STATUS_COLORS: Record<string, { active: string; inactive: string }> = {
   gray: {
@@ -170,10 +154,6 @@ export const StatusBlock = ({
     </span>
   );
 };
-
-// ---------------------------------------------------------------------------
-// Spinner
-// ---------------------------------------------------------------------------
 
 interface SpinnerProps {
   className?: string;

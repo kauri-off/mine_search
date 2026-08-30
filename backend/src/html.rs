@@ -75,16 +75,14 @@ impl LegacyStyle {
         if self.obfuscated {
             style.push_str("text-decoration: blink;");
         }
-        // Default to white when no color code has been applied, matching the
-        // look of the previous single-span renderer.
+        // Default to white when no color code has been applied.
         style.push_str(&format!("color: {}; ", self.color.unwrap_or("#FFFFFF")));
         style
     }
 }
 
 /// Renders a string containing legacy `§` (section-sign) color/format codes into
-/// styled HTML spans. A string with no codes yields a single white span,
-/// identical to the previous behavior.
+/// styled HTML spans. A string with no codes yields a single white span.
 fn legacy_to_html(input: &str) -> String {
     let mut html = String::new();
     let mut style = LegacyStyle::default();

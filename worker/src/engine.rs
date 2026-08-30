@@ -275,7 +275,6 @@ async fn search_supervisor(engine: Arc<Engine>) {
             }
             info!("search: {} threads running", cfg.threads);
 
-            // Block until the config changes, then rebuild the pool.
             if cfg_rx.changed().await.is_err() {
                 set.abort_all();
                 return;
@@ -340,10 +339,6 @@ async fn search_thread(engine: Arc<Engine>, mut pause_rx: watch::Receiver<bool>)
 /// run anyway: either a manual trigger fired (an operator forcing a one-off
 /// update), or the module was just switched on. Returns `false` when the config
 /// channel closes (the engine is shutting down), so the caller can exit.
-///
-/// This is the fix for "a manual update does nothing while the update module is
-/// off": the old loop, when disabled, slept in a fixed 5s cycle and never
-/// observed `trigger_update`, so `CONTROL_TRIGGER_UPDATE` was ignored.
 async fn park_while_disabled(
     trigger: &Notify,
     cfg_rx: &mut watch::Receiver<RuntimeConfig>,
@@ -548,9 +543,6 @@ mod tests {
         }
     }
 
-    // The core of the "manual update does nothing while the update module is off"
-    // bug: a trigger fired while disabled must wake the parked updater so a cycle
-    // runs. Before the fix, the disabled branch never observed `trigger_update`.
     #[tokio::test]
     async fn park_returns_on_manual_trigger_when_disabled() {
         let trigger = Notify::new();
@@ -563,8 +555,6 @@ mod tests {
         assert!(woke, "a manual trigger should warrant a cycle");
     }
 
-    // Enabling the module while parked must also start a cycle, matching the old
-    // "enabled → starts scanning shortly" behavior.
     #[tokio::test]
     async fn park_returns_when_module_enabled() {
         let trigger = Notify::new();
@@ -577,8 +567,6 @@ mod tests {
         assert!(woke);
     }
 
-    // An unrelated config change (module still off) must NOT start a cycle: only a
-    // trigger or an actual enable does.
     #[tokio::test]
     async fn park_ignores_unrelated_change_while_disabled() {
         let trigger = Notify::new();

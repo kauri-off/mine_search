@@ -362,10 +362,9 @@ pub async fn count_update_targets(
 /// Fetches one keyset-paginated batch of servers a worker should re-probe this
 /// cycle, honouring the spoofable/cracked filters. Rows are ordered by ascending
 /// id and start strictly after `after_id`; the caller pages by passing the last
-/// returned id back as `after_id` until a short batch signals the end. This
-/// replaces a single load-the-whole-table query so the streaming RPC never has
-/// to buffer every server at once. The pooled connection is held only for the
-/// duration of this one batch query.
+/// returned id back as `after_id` until a short batch signals the end. The
+/// streaming RPC therefore never has to buffer every server at once, and the
+/// pooled connection is held only for the duration of this one batch query.
 pub async fn fetch_update_targets_batch(
     db: &DatabaseWrapper,
     filters: &crate::server_filters::ServerFilters,
