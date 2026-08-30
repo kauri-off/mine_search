@@ -189,7 +189,6 @@ export interface Translations {
     retry: string;
   };
   login: {
-    title: string;
     token: string;
     login: string;
     wrongPassword: string;

@@ -50,6 +50,21 @@ export const CopyButton = ({ text }: CopyButtonProps) => {
 };
 
 // ---------------------------------------------------------------------------
+// Wordmark
+// ---------------------------------------------------------------------------
+
+interface WordmarkProps {
+  className?: string;
+}
+
+/** The "MineSearch" brand wordmark. Pass a text-size class to scale it. */
+export const Wordmark = ({ className }: WordmarkProps) => (
+  <span className={cn("font-bold text-slate-100 tracking-tight", className)}>
+    Mine<span className="text-indigo-400">Search</span>
+  </span>
+);
+
+// ---------------------------------------------------------------------------
 // ToggleButton
 // ---------------------------------------------------------------------------
 

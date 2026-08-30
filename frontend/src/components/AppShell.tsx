@@ -5,6 +5,7 @@ import { LayoutDashboard, BarChart3, Users, Cpu, Menu, X, RefreshCw } from "luci
 import { cn } from "@/cn";
 import { systemApi } from "@/api/client";
 import { LanguageSwitcher } from "./LanguageSwitcher";
+import { Wordmark } from "@/components";
 import { useTranslation } from "@/i18n";
 
 interface AppShellProps {
@@ -50,9 +51,7 @@ export const AppShell = ({ children }: AppShellProps) => {
     <>
       {/* Logo */}
       <div className="px-5 py-5 border-b border-border flex items-center justify-between">
-        <span className="text-lg font-bold text-slate-100 tracking-tight">
-          Mine<span className="text-indigo-400">Search</span>
-        </span>
+        <Wordmark className="text-lg" />
         {onNav && (
           <button
             onClick={onNav}
@@ -116,9 +115,7 @@ export const AppShell = ({ children }: AppShellProps) => {
         >
           <Menu className="w-5 h-5" />
         </button>
-        <span className="text-base font-bold text-slate-100 tracking-tight">
-          Mine<span className="text-indigo-400">Search</span>
-        </span>
+        <Wordmark className="text-base" />
       </header>
 
       {/* Desktop sidebar */}

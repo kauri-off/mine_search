@@ -186,7 +186,6 @@ export const en: Translations = {
     retry: "Retry",
   },
   login: {
-    title: "MineSearch",
     token: "Password",
     login: "Sign in",
     wrongPassword: "Wrong password",
