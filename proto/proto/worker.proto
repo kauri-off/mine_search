@@ -7,9 +7,10 @@ package worker;
 // Workers DIAL the backend. The backend is the gRPC server; each worker opens
 // a long-lived bidirectional `Session` stream: it sends Register, periodic
 // Heartbeats and ScanResults, and receives ServerCommands (ping/scan tasks,
-// live config changes, pause/resume/shutdown). The unary `FetchUpdateTargets`
-// lets a worker pull the set of servers it should re-ping during an update
-// cycle (the backend owns the database, so the worker cannot read it directly).
+// live config changes, pause/resume, update control). The unary
+// `FetchUpdateTargets` lets a worker pull the set of servers it should re-ping
+// during an update cycle (the backend owns the database, so the worker cannot
+// read it directly).
 service WorkerControl {
   rpc Session(stream WorkerMessage) returns (stream ServerCommand);
   // Server-streaming: the backend yields one UpdateTarget per row instead of
@@ -19,11 +20,15 @@ service WorkerControl {
   rpc FetchUpdateTargets(FetchUpdateTargetsRequest) returns (stream FetchUpdateTargetsResponse);
 }
 
-// Mirrors the dashboard's server filters. Every field is tri-state via `optional`:
-// unset = "any". Reused for both the update target query (server-side WHERE) and the
-// search acceptance filter (worker-side, on freshly discovered servers). `join_status`
-// carries the DB enum text ("spoofable", "whitelist", ...); `query` is free-text over
-// ip/version/motd and only applies to the update path.
+// Filter over rows of the backend's `servers` table, mirroring the dashboard's
+// server filters. Every field is tri-state via `optional`: unset = "any".
+// Evaluated server-side as a SQL WHERE clause: `join_status` carries the DB enum
+// text ("spoofable", "whitelist", ...), `query` is free-text over
+// ip / version_name / motd.
+//
+// This selects among servers the backend already knows about. The search
+// module's acceptance filter, which judges servers that do not exist yet, is a
+// separate and deliberately narrower message — see `DiscoveryFilter`.
 message ServerFilter {
   optional bool online = 1;
   optional bool licensed = 2; // is_online_mode
@@ -36,18 +41,33 @@ message ServerFilter {
   optional string query = 9;
 }
 
+// Acceptance filter applied worker-side to a freshly discovered server, before
+// it is reported to the backend. Unset = "any".
+//
+// Narrower than `ServerFilter` by construction: a discovery is judged from its
+// probe alone, so only properties the probe itself carries can be tested. The
+// rest of what a `ServerFilter` expresses has nothing to evaluate against at
+// discovery time — `online` is trivially true (the server just answered),
+// `checked` / `crashed` / `join_status` are columns written later by other
+// flows, `has_none_players` is a join against `players`, and `query` is a SQL
+// text match. Keeping them out of this message makes an inert knob
+// unrepresentable rather than silently ignored.
+message DiscoveryFilter {
+  optional bool licensed = 1;      // is_online_mode, from the login handshake
+  optional bool requires_mods = 2;
+  optional bool has_players = 3;   // players_online > 0 in the probed status
+}
+
 // Mirrors `[worker]` in config.toml — the live-tunable knobs the frontend can edit.
 message WorkerConfig {
   int32 threads = 1;
   bool search_module = 2;
   bool update_module = 3;
   bool update_with_connection = 4;
-  reserved 5, 6; // was only_update_spoofable / only_update_cracked (folded into update_filter)
-  reserved "only_update_spoofable", "only_update_cracked";
-  uint32 update_interval_secs = 7; // seconds between update cycles
-  uint32 update_concurrency = 8;   // max concurrent re-probes during an update cycle
-  ServerFilter update_filter = 9;  // which existing servers the update cycle re-probes
-  ServerFilter search_filter = 10; // acceptance filter applied to freshly discovered servers
+  uint32 update_interval_secs = 5; // seconds between update cycles
+  uint32 update_concurrency = 6;   // max concurrent re-probes during an update cycle
+  ServerFilter update_filter = 7;    // which existing servers the update cycle re-probes
+  DiscoveryFilter search_filter = 8; // acceptance filter for freshly discovered servers
 }
 
 // Worker -> backend, multiplexed over the Session stream.
@@ -63,7 +83,6 @@ message Register {
   string worker_id = 1;
   optional string name = 2;
   WorkerConfig config = 3;
-  string version = 4; // worker crate version, for display
 }
 
 message Heartbeat {
@@ -72,16 +91,14 @@ message Heartbeat {
 
 message WorkerMetrics {
   uint64 servers_found = 1;   // servers discovered this process lifetime
-  uint64 ips_scanned = 2;     // total random IPs probed
-  double scan_rate = 3;       // probes/sec, recent window
-  uint64 uptime_secs = 4;
-  bool searching = 5;
-  bool updating = 6;
-  uint32 active_threads = 7;
-  uint64 update_done = 8;      // targets re-probed in the current/last update cycle
-  uint64 update_total = 9;     // total targets in the current/last update cycle
-  double update_rate = 10;     // re-probes/sec, recent window
-  int64 last_update_unix = 11; // epoch secs of last finished cycle; 0 = never
+  double scan_rate = 2;       // probes/sec, recent window
+  uint64 uptime_secs = 3;
+  bool searching = 4;
+  bool updating = 5;
+  uint64 update_done = 6;     // targets re-probed in the current/last update cycle
+  uint64 update_total = 7;    // total targets in the current/last update cycle
+  double update_rate = 8;     // re-probes/sec, recent window
+  int64 last_update_unix = 9; // epoch secs of last finished cycle; 0 = never
 }
 
 // Worker -> backend: the outcome of probing a single address.
@@ -164,20 +181,20 @@ message ScanTask {
   int32 port = 2;
 }
 
+// Parameterless commands the operator triggers from the frontend. Every value
+// has both a producer (frontend) and a handler (worker); `CONTROL_UNSPECIFIED`
+// is the proto3 zero sentinel and is treated as a no-op.
 enum Control {
   CONTROL_UNSPECIFIED = 0;
   CONTROL_PAUSE_SEARCH = 1;
   CONTROL_RESUME_SEARCH = 2;
-  CONTROL_SHUTDOWN = 3;
-  CONTROL_ABORT_UPDATE = 4;    // interrupt the running update cycle
-  CONTROL_TRIGGER_UPDATE = 5;  // start an update cycle now, skipping the interval wait
+  CONTROL_ABORT_UPDATE = 3;    // interrupt the running update cycle
+  CONTROL_TRIGGER_UPDATE = 4;  // start an update cycle now, skipping the interval wait
 }
 
 message FetchUpdateTargetsRequest {
   string worker_id = 1;
-  reserved 2, 3; // was only_spoofable / only_cracked
-  reserved "only_spoofable", "only_cracked";
-  ServerFilter filter = 4;
+  ServerFilter filter = 2;
 }
 
 message UpdateTarget {

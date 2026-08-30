@@ -47,7 +47,7 @@ pub struct RuntimeConfig {
     /// Which existing servers the update cycle re-probes (sent to the backend).
     pub update_filter: proto::worker::ServerFilter,
     /// Acceptance filter applied to freshly discovered servers before reporting.
-    pub search_filter: proto::worker::ServerFilter,
+    pub search_filter: proto::worker::DiscoveryFilter,
 }
 
 impl From<&crate::config::WorkerConfig> for RuntimeConfig {
@@ -60,16 +60,17 @@ impl From<&crate::config::WorkerConfig> for RuntimeConfig {
             update_interval_secs: c.update_interval_secs,
             update_concurrency: c.update_concurrency,
             update_filter: crate::grpc_backend::filter_to_proto(&c.update_filter),
-            search_filter: crate::grpc_backend::filter_to_proto(&c.search_filter),
+            search_filter: crate::grpc_backend::discovery_filter_to_proto(&c.search_filter),
         }
     }
 }
 
 /// Whether a freshly discovered server passes the search-module acceptance
-/// filter. Only fields observable at discovery time are checked: online-mode
-/// (`licensed`, from the login handshake that discovery always performs),
-/// `requires_mods`, and `has_players`. An unset filter field accepts anything.
-fn accept_discovery(report: &ScanReport, f: &proto::worker::ServerFilter) -> bool {
+/// filter. [`proto::worker::DiscoveryFilter`] carries only fields observable at
+/// discovery time — online-mode (`licensed`, from the login handshake that
+/// discovery always performs), `requires_mods` and `has_players` — so every
+/// field it has is honored here. An unset field accepts anything.
+fn accept_discovery(report: &ScanReport, f: &proto::worker::DiscoveryFilter) -> bool {
     if let Some(want) = f.licensed {
         let is_online_mode = report.extra.as_ref().is_some_and(|e| e.is_online_mode);
         if is_online_mode != want {
@@ -543,7 +544,7 @@ mod tests {
             update_interval_secs: 600,
             update_concurrency: 50,
             update_filter: proto::worker::ServerFilter::default(),
-            search_filter: proto::worker::ServerFilter::default(),
+            search_filter: proto::worker::DiscoveryFilter::default(),
         }
     }
 

@@ -2,7 +2,12 @@ import { useRef, useState, type ReactNode } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import { Cpu, Circle } from "lucide-react";
-import { workerApi, protoToFilterValue, type WorkerConfigInput } from "@/api/client";
+import {
+  workerApi,
+  protoToFilterValue,
+  protoToDiscoveryFilterValue,
+  type WorkerConfigInput,
+} from "@/api/client";
 import type { WorkerInfo } from "@/gen/api_pb";
 import { Spinner, ToggleButton } from "@/components";
 import { SegmentedSwitch } from "@/components/SegmentedSwitch";
@@ -90,7 +95,7 @@ const WorkerCard = ({ worker }: { worker: WorkerInfo }) => {
     update_interval_secs: cfg?.updateIntervalSecs ?? 600,
     update_concurrency: cfg?.updateConcurrency ?? 50,
     update_filter: protoToFilterValue(cfg?.updateFilter),
-    search_filter: protoToFilterValue(cfg?.searchFilter),
+    search_filter: protoToDiscoveryFilterValue(cfg?.searchFilter),
   }));
 
   // Which module's config panel is shown (view toggle only; both can run).

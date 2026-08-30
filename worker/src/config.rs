@@ -10,8 +10,8 @@ pub struct Config {
 }
 
 /// Optional server-property filters (mirrors `worker.ServerFilter`), deserialized
-/// from the `[worker.update_filter]` / `[worker.search_filter]` tables. Every
-/// field defaults to `None` = "no constraint".
+/// from the `[worker.update_filter]` table. Every field defaults to `None` =
+/// "no constraint".
 #[derive(Debug, Deserialize, Clone, Default)]
 pub struct ServerFilter {
     pub online: Option<bool>,
@@ -23,6 +23,18 @@ pub struct ServerFilter {
     pub has_none_players: Option<bool>,
     pub join_status: Option<String>,
     pub query: Option<String>,
+}
+
+/// Acceptance filter for freshly discovered servers (mirrors
+/// `worker.DiscoveryFilter`), deserialized from the `[worker.search_filter]`
+/// table. Only the properties a probe itself carries — the rest of a
+/// [`ServerFilter`] is evaluated against database columns the worker cannot see
+/// at discovery time. Unknown keys in the table are ignored by serde.
+#[derive(Debug, Deserialize, Clone, Default)]
+pub struct DiscoveryFilter {
+    pub licensed: Option<bool>,
+    pub requires_mods: Option<bool>,
+    pub has_players: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -44,7 +56,7 @@ pub struct WorkerConfig {
     pub update_filter: ServerFilter,
     // Acceptance filter applied to freshly discovered servers before reporting.
     #[serde(default)]
-    pub search_filter: ServerFilter,
+    pub search_filter: DiscoveryFilter,
     pub log_level: Option<String>,
 
     // gRPC mode

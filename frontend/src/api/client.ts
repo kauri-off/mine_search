@@ -4,8 +4,8 @@ import { Api } from "@/gen/api_pb";
 import { PlayerStatus as PbPlayerStatus, JoinStatus as PbJoinStatus } from "@/gen/api_pb";
 import type { WorkerInfo } from "@/gen/api_pb";
 import { Control } from "@/gen/worker_pb";
-import type { ServerFilter } from "@/gen/worker_pb";
-import type { ServerFilterValue } from "@/constants/dashboardFilters";
+import type { ServerFilter, DiscoveryFilter } from "@/gen/worker_pb";
+import { EMPTY_FILTER, type ServerFilterValue } from "@/constants/dashboardFilters";
 import type {
   AuthBody,
   StatsResponse,
@@ -317,6 +317,17 @@ const toProtoFilter = (f: ServerFilterValue): ServerFilter =>
     query: f.query ?? undefined,
   }) as ServerFilter;
 
+// The search-acceptance filter is the narrower `DiscoveryFilter` on the wire —
+// only the three properties a fresh probe can actually measure. The form keeps
+// the full `ServerFilterValue` shape (the Search panel renders a subset of the
+// same fields via `SEARCH_FILTER_FIELDS`), so the extra keys are dropped here.
+const toProtoDiscoveryFilter = (f: ServerFilterValue): DiscoveryFilter =>
+  ({
+    licensed: f.licensed ?? undefined,
+    requiresMods: f.requires_mods ?? undefined,
+    hasPlayers: f.has_players ?? undefined,
+  }) as DiscoveryFilter;
+
 // Inverse of `toProtoFilter` for reading a worker's live config into the form.
 export const protoToFilterValue = (f?: ServerFilter): ServerFilterValue => ({
   online: f?.online ?? null,
@@ -328,6 +339,16 @@ export const protoToFilterValue = (f?: ServerFilter): ServerFilterValue => ({
   has_none_players: f?.hasNonePlayers ?? null,
   join_status: (f?.joinStatus as JoinStatus | undefined) ?? null,
   query: f?.query ?? null,
+});
+
+// Inverse of `toProtoDiscoveryFilter`. The fields a `DiscoveryFilter` does not
+// carry read back as `null` ("any"), so the Search panel can never surface a
+// value the worker would not act on.
+export const protoToDiscoveryFilterValue = (f?: DiscoveryFilter): ServerFilterValue => ({
+  ...EMPTY_FILTER,
+  licensed: f?.licensed ?? null,
+  requires_mods: f?.requiresMods ?? null,
+  has_players: f?.hasPlayers ?? null,
 });
 
 export const workerApi = {
@@ -347,7 +368,7 @@ export const workerApi = {
         updateIntervalSecs: config.update_interval_secs,
         updateConcurrency: config.update_concurrency,
         updateFilter: toProtoFilter(config.update_filter),
-        searchFilter: toProtoFilter(config.search_filter),
+        searchFilter: toProtoDiscoveryFilter(config.search_filter),
       },
     }),
 

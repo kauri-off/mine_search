@@ -240,11 +240,10 @@ message DeletePlayerRequest {
 message WorkerInfo {
   string worker_id = 1;
   optional string name = 2;
-  string version = 3;
-  bool online = 4;
-  int64 last_seen_unix = 5;       // last heartbeat (epoch seconds)
-  worker.WorkerConfig config = 6; // desired/effective config
-  worker.WorkerMetrics metrics = 7;
+  bool online = 3;
+  int64 last_seen_unix = 4;       // last heartbeat (epoch seconds)
+  worker.WorkerConfig config = 5; // desired/effective config
+  worker.WorkerMetrics metrics = 6;
 }
 
 message WorkerList {

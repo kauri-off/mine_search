@@ -17,7 +17,6 @@ use tonic::Status;
 
 pub struct WorkerHandle {
     pub name: Option<String>,
-    pub version: String,
     pub online: bool,
     pub last_seen: i64,
     pub config: WorkerConfig,
@@ -49,7 +48,6 @@ impl WorkerRegistry {
         &self,
         id: String,
         name: Option<String>,
-        version: String,
         reported: WorkerConfig,
         cmd_tx: mpsc::Sender<Result<ServerCommand, Status>>,
     ) -> WorkerConfig {
@@ -73,7 +71,6 @@ impl WorkerRegistry {
             id,
             WorkerHandle {
                 name,
-                version,
                 online: true,
                 last_seen: now(),
                 config: effective.clone(),
@@ -227,7 +224,6 @@ impl WorkerHandle {
         WorkerInfo {
             worker_id: id.to_string(),
             name: self.name.clone(),
-            version: self.version.clone(),
             online: self.online,
             last_seen_unix: self.last_seen,
             config: Some(self.config.clone()),

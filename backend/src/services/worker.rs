@@ -64,7 +64,7 @@ impl WorkerControl for WorkerService {
                             let config = reg.config.unwrap_or_default();
                             let effective = state
                                 .registry
-                                .register(id.clone(), reg.name, reg.version, config, cmd_tx.clone())
+                                .register(id.clone(), reg.name, config, cmd_tx.clone())
                                 .await;
                             worker_id = Some(id.clone());
                             tracing::info!(worker = %id, "worker registered");

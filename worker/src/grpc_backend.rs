@@ -10,9 +10,9 @@ use std::{
 
 use anyhow::anyhow;
 use proto::worker::{
-    Heartbeat, Register, ScanResult, ServerExtra, ServerFilter as PbFilter, ServerReport,
-    WorkerConfig as PbConfig, WorkerMessage, WorkerMetrics, scan_result, server_command,
-    worker_control_client::WorkerControlClient, worker_message,
+    DiscoveryFilter as PbDiscoveryFilter, Heartbeat, Register, ScanResult, ServerExtra,
+    ServerFilter as PbFilter, ServerReport, WorkerConfig as PbConfig, WorkerMessage, WorkerMetrics,
+    scan_result, server_command, worker_control_client::WorkerControlClient, worker_message,
 };
 use tokio::{sync::mpsc, task::JoinSet};
 use tokio_stream::{StreamExt, wrappers::ReceiverStream};
@@ -70,6 +70,16 @@ pub(crate) fn filter_to_proto(f: &crate::config::ServerFilter) -> PbFilter {
     }
 }
 
+/// Converts a config-file [`crate::config::DiscoveryFilter`] into its proto form.
+/// `pub(crate)` so [`crate::engine::RuntimeConfig`] can reuse it.
+pub(crate) fn discovery_filter_to_proto(f: &crate::config::DiscoveryFilter) -> PbDiscoveryFilter {
+    PbDiscoveryFilter {
+        licensed: f.licensed,
+        requires_mods: f.requires_mods,
+        has_players: f.has_players,
+    }
+}
+
 fn config_to_proto(c: &WorkerConfig) -> PbConfig {
     PbConfig {
         threads: c.threads,
@@ -79,7 +89,7 @@ fn config_to_proto(c: &WorkerConfig) -> PbConfig {
         update_interval_secs: c.update_interval_secs,
         update_concurrency: c.update_concurrency,
         update_filter: Some(filter_to_proto(&c.update_filter)),
-        search_filter: Some(filter_to_proto(&c.search_filter)),
+        search_filter: Some(discovery_filter_to_proto(&c.search_filter)),
     }
 }
 
@@ -119,6 +129,23 @@ fn filter_to_toml(f: &Option<PbFilter>) -> toml_edit::Table {
     t
 }
 
+/// [`filter_to_toml`] for the narrower search-acceptance filter.
+fn discovery_filter_to_toml(f: &Option<PbDiscoveryFilter>) -> toml_edit::Table {
+    let mut t = toml_edit::Table::new();
+    if let Some(f) = f {
+        if let Some(v) = f.licensed {
+            t["licensed"] = toml_edit::value(v);
+        }
+        if let Some(v) = f.requires_mods {
+            t["requires_mods"] = toml_edit::value(v);
+        }
+        if let Some(v) = f.has_players {
+            t["has_players"] = toml_edit::value(v);
+        }
+    }
+    t
+}
+
 /// Surgically rewrites the live-tunable `[worker]` keys in the worker's config
 /// file so a UI-driven retune survives restarts. Uses `toml_edit` to preserve
 /// comments and the non-tunable connection fields (`backend_url`, `token`, …).
@@ -142,7 +169,7 @@ fn persist_config(path: &Path, c: &PbConfig) {
     worker["update_concurrency"] = toml_edit::value(c.update_concurrency as i64);
     // Replace the whole subtable each time so clearing a filter drops its key.
     worker["update_filter"] = toml_edit::Item::Table(filter_to_toml(&c.update_filter));
-    worker["search_filter"] = toml_edit::Item::Table(filter_to_toml(&c.search_filter));
+    worker["search_filter"] = toml_edit::Item::Table(discovery_filter_to_toml(&c.search_filter));
 
     if let Err(e) = std::fs::write(path, doc.to_string()) {
         warn!("could not persist config to {}: {e}", path.display());
@@ -223,7 +250,7 @@ fn proto_to_runtime(c: &PbConfig) -> RuntimeConfig {
         update_interval_secs: c.update_interval_secs,
         update_concurrency: c.update_concurrency.min(MAX_UPDATE_CONCURRENCY),
         update_filter: c.update_filter.clone().unwrap_or_default(),
-        search_filter: c.search_filter.clone().unwrap_or_default(),
+        search_filter: c.search_filter.unwrap_or_default(),
     }
 }
 
@@ -475,7 +502,6 @@ pub async fn run(
                 worker_id: worker_id.to_string(),
                 name: cfg.name.clone(),
                 config: Some(config_to_proto(cfg)),
-                version: env!("CARGO_PKG_VERSION").to_string(),
             })),
         })
         .await?;
@@ -575,10 +601,6 @@ pub async fn run(
                     proto::worker::Control::ResumeSearch => engine.set_paused(false),
                     proto::worker::Control::AbortUpdate => engine.abort_update(),
                     proto::worker::Control::TriggerUpdate => engine.trigger_update(),
-                    proto::worker::Control::Shutdown => {
-                        info!("shutdown command received");
-                        return Ok(());
-                    }
                     proto::worker::Control::Unspecified => {}
                 }
             }
@@ -625,20 +647,12 @@ async fn heartbeat(engine: Arc<Engine>, tx: mpsc::Sender<WorkerMessage>) {
             update_done.saturating_sub(prev_update_done) as f64 / period.as_secs_f64();
         prev_update_done = update_done;
 
-        let cfg = engine.config();
-        let searching = engine.searching();
         let metrics = WorkerMetrics {
             servers_found: engine.servers_found.load(Ordering::Relaxed),
-            ips_scanned: scanned,
             scan_rate: rate,
             uptime_secs: engine.started.elapsed().as_secs(),
-            searching,
+            searching: engine.searching(),
             updating: engine.updating.load(Ordering::Relaxed),
-            active_threads: if searching {
-                cfg.threads.max(0) as u32
-            } else {
-                0
-            },
             update_done,
             update_total: engine.update_total.load(Ordering::Relaxed),
             update_rate,
@@ -660,7 +674,10 @@ async fn heartbeat(engine: Arc<Engine>, tx: mpsc::Sender<WorkerMessage>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{ServerFilter as FileFilter, WorkerConfig as FileConfig};
+    use crate::config::{
+        DiscoveryFilter as FileDiscoveryFilter, ServerFilter as FileFilter,
+        WorkerConfig as FileConfig,
+    };
 
     fn file_config() -> FileConfig {
         FileConfig {
@@ -674,7 +691,7 @@ mod tests {
                 licensed: Some(true),
                 ..FileFilter::default()
             },
-            search_filter: FileFilter::default(),
+            search_filter: FileDiscoveryFilter::default(),
             log_level: None,
             backend_url: Some("http://backend:50051".into()),
             token: Some("secret".into()),

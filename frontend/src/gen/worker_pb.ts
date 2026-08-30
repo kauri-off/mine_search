@@ -10,14 +10,18 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file worker.proto.
  */
 export const file_worker: GenFile = /*@__PURE__*/
-  fileDesc("Cgx3b3JrZXIucHJvdG8SBndvcmtlciLqAgoMU2VydmVyRmlsdGVyEhMKBm9ubGluZRgBIAEoCEgAiAEBEhUKCGxpY2Vuc2VkGAIgASgISAGIAQESFAoHY2hlY2tlZBgDIAEoCEgCiAEBEhQKB2NyYXNoZWQYBCABKAhIA4gBARIaCg1yZXF1aXJlc19tb2RzGAUgASgISASIAQESGAoLaGFzX3BsYXllcnMYBiABKAhIBYgBARIdChBoYXNfbm9uZV9wbGF5ZXJzGAcgASgISAaIAQESGAoLam9pbl9zdGF0dXMYCCABKAlIB4gBARISCgVxdWVyeRgJIAEoCUgIiAEBQgkKB19vbmxpbmVCCwoJX2xpY2Vuc2VkQgoKCF9jaGVja2VkQgoKCF9jcmFzaGVkQhAKDl9yZXF1aXJlc19tb2RzQg4KDF9oYXNfcGxheWVyc0ITChFfaGFzX25vbmVfcGxheWVyc0IOCgxfam9pbl9zdGF0dXNCCAoGX3F1ZXJ5IrkCCgxXb3JrZXJDb25maWcSDwoHdGhyZWFkcxgBIAEoBRIVCg1zZWFyY2hfbW9kdWxlGAIgASgIEhUKDXVwZGF0ZV9tb2R1bGUYAyABKAgSHgoWdXBkYXRlX3dpdGhfY29ubmVjdGlvbhgEIAEoCBIcChR1cGRhdGVfaW50ZXJ2YWxfc2VjcxgHIAEoDRIaChJ1cGRhdGVfY29uY3VycmVuY3kYCCABKA0SKwoNdXBkYXRlX2ZpbHRlchgJIAEoCzIULndvcmtlci5TZXJ2ZXJGaWx0ZXISKwoNc2VhcmNoX2ZpbHRlchgKIAEoCzIULndvcmtlci5TZXJ2ZXJGaWx0ZXJKBAgFEAZKBAgGEAdSFW9ubHlfdXBkYXRlX3Nwb29mYWJsZVITb25seV91cGRhdGVfY3JhY2tlZCKLAQoNV29ya2VyTWVzc2FnZRIkCghyZWdpc3RlchgBIAEoCzIQLndvcmtlci5SZWdpc3RlckgAEiYKCWhlYXJ0YmVhdBgCIAEoCzIRLndvcmtlci5IZWFydGJlYXRIABIkCgZyZXN1bHQYAyABKAsyEi53b3JrZXIuU2NhblJlc3VsdEgAQgYKBGtpbmQicAoIUmVnaXN0ZXISEQoJd29ya2VyX2lkGAEgASgJEhEKBG5hbWUYAiABKAlIAIgBARIkCgZjb25maWcYAyABKAsyFC53b3JrZXIuV29ya2VyQ29uZmlnEg8KB3ZlcnNpb24YBCABKAlCBwoFX25hbWUiMwoJSGVhcnRiZWF0EiYKB21ldHJpY3MYASABKAsyFS53b3JrZXIuV29ya2VyTWV0cmljcyL6AQoNV29ya2VyTWV0cmljcxIVCg1zZXJ2ZXJzX2ZvdW5kGAEgASgEEhMKC2lwc19zY2FubmVkGAIgASgEEhEKCXNjYW5fcmF0ZRgDIAEoARITCgt1cHRpbWVfc2VjcxgEIAEoBBIRCglzZWFyY2hpbmcYBSABKAgSEAoIdXBkYXRpbmcYBiABKAgSFgoOYWN0aXZlX3RocmVhZHMYByABKA0SEwoLdXBkYXRlX2RvbmUYCCABKAQSFAoMdXBkYXRlX3RvdGFsGAkgASgEEhMKC3VwZGF0ZV9yYXRlGAogASgBEhgKEGxhc3RfdXBkYXRlX3VuaXgYCyABKAMiqQEKClNjYW5SZXN1bHQSKgoKZGlzY292ZXJlZBgBIAEoCzIULndvcmtlci5TZXJ2ZXJSZXBvcnRIABInCgd1cGRhdGVkGAIgASgLMhQud29ya2VyLlNlcnZlclJlcG9ydEgAEigKB29mZmxpbmUYAyABKAsyFS53b3JrZXIuU2VydmVyT2ZmbGluZUgAEhEKCXJlc3VsdF9pZBgEIAEoCUIJCgdvdXRjb21lIrUCCgxTZXJ2ZXJSZXBvcnQSCgoCaXAYASABKAkSDAoEcG9ydBgCIAEoBRIUCgx2ZXJzaW9uX25hbWUYAyABKAkSEAoIcHJvdG9jb2wYBCABKAUSGAoQZGVzY3JpcHRpb25fanNvbhgFIAEoCRIWCg5wbGF5ZXJzX29ubGluZRgGIAEoBRITCgtwbGF5ZXJzX21heBgHIAEoBRIUCgxwbGF5ZXJfbmFtZXMYCCADKAkSFQoNcmVxdWlyZXNfbW9kcxgJIAEoCBIUCgdmYXZpY29uGAogASgJSACIAQESEQoEcGluZxgLIAEoA0gBiAEBEicKBWV4dHJhGAwgASgLMhMud29ya2VyLlNlcnZlckV4dHJhSAKIAQFCCgoIX2Zhdmljb25CBwoFX3BpbmdCCAoGX2V4dHJhImUKC1NlcnZlckV4dHJhEhYKDmlzX29ubGluZV9tb2RlGAEgASgIEiMKFmRpc2Nvbm5lY3RfcmVhc29uX2pzb24YAiABKAlIAIgBAUIZChdfZGlzY29ubmVjdF9yZWFzb25fanNvbiIbCg1TZXJ2ZXJPZmZsaW5lEgoKAmlwGAEgASgJIusBCg1TZXJ2ZXJDb21tYW5kEiAKBHBpbmcYASABKAsyEC53b3JrZXIuUGluZ1Rhc2tIABIgCgRzY2FuGAIgASgLMhAud29ya2VyLlNjYW5UYXNrSAASKgoKc2V0X2NvbmZpZxgDIAEoCzIULndvcmtlci5Xb3JrZXJDb25maWdIABIiCgdjb250cm9sGAQgASgOMg8ud29ya2VyLkNvbnRyb2xIABIjCghzZXRfbmFtZRgFIAEoCzIPLndvcmtlci5TZXROYW1lSAASGgoDYWNrGAYgASgLMgsud29ya2VyLkFja0gAQgUKA2NtZCIYCgNBY2sSEQoJcmVzdWx0X2lkGAEgASgJIiUKB1NldE5hbWUSEQoEbmFtZRgBIAEoCUgAiAEBQgcKBV9uYW1lIj0KCFBpbmdUYXNrEgoKAmlwGAEgASgJEgwKBHBvcnQYAiABKAUSFwoPd2l0aF9jb25uZWN0aW9uGAMgASgIIiQKCFNjYW5UYXNrEgoKAmlwGAEgASgJEgwKBHBvcnQYAiABKAUifgoZRmV0Y2hVcGRhdGVUYXJnZXRzUmVxdWVzdBIRCgl3b3JrZXJfaWQYASABKAkSJAoGZmlsdGVyGAQgASgLMhQud29ya2VyLlNlcnZlckZpbHRlckoECAIQA0oECAMQBFIOb25seV9zcG9vZmFibGVSDG9ubHlfY3JhY2tlZCJBCgxVcGRhdGVUYXJnZXQSCgoCaXAYASABKAkSDAoEcG9ydBgCIAEoBRIXCg93aXRoX2Nvbm5lY3Rpb24YAyABKAgiXQoaRmV0Y2hVcGRhdGVUYXJnZXRzUmVzcG9uc2USDwoFdG90YWwYASABKARIABImCgZ0YXJnZXQYAiABKAsyFC53b3JrZXIuVXBkYXRlVGFyZ2V0SABCBgoEa2luZCqjAQoHQ29udHJvbBIXChNDT05UUk9MX1VOU1BFQ0lGSUVEEAASGAoUQ09OVFJPTF9QQVVTRV9TRUFSQ0gQARIZChVDT05UUk9MX1JFU1VNRV9TRUFSQ0gQAhIUChBDT05UUk9MX1NIVVRET1dOEAMSGAoUQ09OVFJPTF9BQk9SVF9VUERBVEUQBBIaChZDT05UUk9MX1RSSUdHRVJfVVBEQVRFEAUyqwEKDVdvcmtlckNvbnRyb2wSOwoHU2Vzc2lvbhIVLndvcmtlci5Xb3JrZXJNZXNzYWdlGhUud29ya2VyLlNlcnZlckNvbW1hbmQoATABEl0KEkZldGNoVXBkYXRlVGFyZ2V0cxIhLndvcmtlci5GZXRjaFVwZGF0ZVRhcmdldHNSZXF1ZXN0GiIud29ya2VyLkZldGNoVXBkYXRlVGFyZ2V0c1Jlc3BvbnNlMAFiBnByb3RvMw");
+  fileDesc("Cgx3b3JrZXIucHJvdG8SBndvcmtlciLqAgoMU2VydmVyRmlsdGVyEhMKBm9ubGluZRgBIAEoCEgAiAEBEhUKCGxpY2Vuc2VkGAIgASgISAGIAQESFAoHY2hlY2tlZBgDIAEoCEgCiAEBEhQKB2NyYXNoZWQYBCABKAhIA4gBARIaCg1yZXF1aXJlc19tb2RzGAUgASgISASIAQESGAoLaGFzX3BsYXllcnMYBiABKAhIBYgBARIdChBoYXNfbm9uZV9wbGF5ZXJzGAcgASgISAaIAQESGAoLam9pbl9zdGF0dXMYCCABKAlIB4gBARISCgVxdWVyeRgJIAEoCUgIiAEBQgkKB19vbmxpbmVCCwoJX2xpY2Vuc2VkQgoKCF9jaGVja2VkQgoKCF9jcmFzaGVkQhAKDl9yZXF1aXJlc19tb2RzQg4KDF9oYXNfcGxheWVyc0ITChFfaGFzX25vbmVfcGxheWVyc0IOCgxfam9pbl9zdGF0dXNCCAoGX3F1ZXJ5Io0BCg9EaXNjb3ZlcnlGaWx0ZXISFQoIbGljZW5zZWQYASABKAhIAIgBARIaCg1yZXF1aXJlc19tb2RzGAIgASgISAGIAQESGAoLaGFzX3BsYXllcnMYAyABKAhIAogBAUILCglfbGljZW5zZWRCEAoOX3JlcXVpcmVzX21vZHNCDgoMX2hhc19wbGF5ZXJzIoQCCgxXb3JrZXJDb25maWcSDwoHdGhyZWFkcxgBIAEoBRIVCg1zZWFyY2hfbW9kdWxlGAIgASgIEhUKDXVwZGF0ZV9tb2R1bGUYAyABKAgSHgoWdXBkYXRlX3dpdGhfY29ubmVjdGlvbhgEIAEoCBIcChR1cGRhdGVfaW50ZXJ2YWxfc2VjcxgFIAEoDRIaChJ1cGRhdGVfY29uY3VycmVuY3kYBiABKA0SKwoNdXBkYXRlX2ZpbHRlchgHIAEoCzIULndvcmtlci5TZXJ2ZXJGaWx0ZXISLgoNc2VhcmNoX2ZpbHRlchgIIAEoCzIXLndvcmtlci5EaXNjb3ZlcnlGaWx0ZXIiiwEKDVdvcmtlck1lc3NhZ2USJAoIcmVnaXN0ZXIYASABKAsyEC53b3JrZXIuUmVnaXN0ZXJIABImCgloZWFydGJlYXQYAiABKAsyES53b3JrZXIuSGVhcnRiZWF0SAASJAoGcmVzdWx0GAMgASgLMhIud29ya2VyLlNjYW5SZXN1bHRIAEIGCgRraW5kIl8KCFJlZ2lzdGVyEhEKCXdvcmtlcl9pZBgBIAEoCRIRCgRuYW1lGAIgASgJSACIAQESJAoGY29uZmlnGAMgASgLMhQud29ya2VyLldvcmtlckNvbmZpZ0IHCgVfbmFtZSIzCglIZWFydGJlYXQSJgoHbWV0cmljcxgBIAEoCzIVLndvcmtlci5Xb3JrZXJNZXRyaWNzIs0BCg1Xb3JrZXJNZXRyaWNzEhUKDXNlcnZlcnNfZm91bmQYASABKAQSEQoJc2Nhbl9yYXRlGAIgASgBEhMKC3VwdGltZV9zZWNzGAMgASgEEhEKCXNlYXJjaGluZxgEIAEoCBIQCgh1cGRhdGluZxgFIAEoCBITCgt1cGRhdGVfZG9uZRgGIAEoBBIUCgx1cGRhdGVfdG90YWwYByABKAQSEwoLdXBkYXRlX3JhdGUYCCABKAESGAoQbGFzdF91cGRhdGVfdW5peBgJIAEoAyKpAQoKU2NhblJlc3VsdBIqCgpkaXNjb3ZlcmVkGAEgASgLMhQud29ya2VyLlNlcnZlclJlcG9ydEgAEicKB3VwZGF0ZWQYAiABKAsyFC53b3JrZXIuU2VydmVyUmVwb3J0SAASKAoHb2ZmbGluZRgDIAEoCzIVLndvcmtlci5TZXJ2ZXJPZmZsaW5lSAASEQoJcmVzdWx0X2lkGAQgASgJQgkKB291dGNvbWUitQIKDFNlcnZlclJlcG9ydBIKCgJpcBgBIAEoCRIMCgRwb3J0GAIgASgFEhQKDHZlcnNpb25fbmFtZRgDIAEoCRIQCghwcm90b2NvbBgEIAEoBRIYChBkZXNjcmlwdGlvbl9qc29uGAUgASgJEhYKDnBsYXllcnNfb25saW5lGAYgASgFEhMKC3BsYXllcnNfbWF4GAcgASgFEhQKDHBsYXllcl9uYW1lcxgIIAMoCRIVCg1yZXF1aXJlc19tb2RzGAkgASgIEhQKB2Zhdmljb24YCiABKAlIAIgBARIRCgRwaW5nGAsgASgDSAGIAQESJwoFZXh0cmEYDCABKAsyEy53b3JrZXIuU2VydmVyRXh0cmFIAogBAUIKCghfZmF2aWNvbkIHCgVfcGluZ0IICgZfZXh0cmEiZQoLU2VydmVyRXh0cmESFgoOaXNfb25saW5lX21vZGUYASABKAgSIwoWZGlzY29ubmVjdF9yZWFzb25fanNvbhgCIAEoCUgAiAEBQhkKF19kaXNjb25uZWN0X3JlYXNvbl9qc29uIhsKDVNlcnZlck9mZmxpbmUSCgoCaXAYASABKAki6wEKDVNlcnZlckNvbW1hbmQSIAoEcGluZxgBIAEoCzIQLndvcmtlci5QaW5nVGFza0gAEiAKBHNjYW4YAiABKAsyEC53b3JrZXIuU2NhblRhc2tIABIqCgpzZXRfY29uZmlnGAMgASgLMhQud29ya2VyLldvcmtlckNvbmZpZ0gAEiIKB2NvbnRyb2wYBCABKA4yDy53b3JrZXIuQ29udHJvbEgAEiMKCHNldF9uYW1lGAUgASgLMg8ud29ya2VyLlNldE5hbWVIABIaCgNhY2sYBiABKAsyCy53b3JrZXIuQWNrSABCBQoDY21kIhgKA0FjaxIRCglyZXN1bHRfaWQYASABKAkiJQoHU2V0TmFtZRIRCgRuYW1lGAEgASgJSACIAQFCBwoFX25hbWUiPQoIUGluZ1Rhc2sSCgoCaXAYASABKAkSDAoEcG9ydBgCIAEoBRIXCg93aXRoX2Nvbm5lY3Rpb24YAyABKAgiJAoIU2NhblRhc2sSCgoCaXAYASABKAkSDAoEcG9ydBgCIAEoBSJUChlGZXRjaFVwZGF0ZVRhcmdldHNSZXF1ZXN0EhEKCXdvcmtlcl9pZBgBIAEoCRIkCgZmaWx0ZXIYAiABKAsyFC53b3JrZXIuU2VydmVyRmlsdGVyIkEKDFVwZGF0ZVRhcmdldBIKCgJpcBgBIAEoCRIMCgRwb3J0GAIgASgFEhcKD3dpdGhfY29ubmVjdGlvbhgDIAEoCCJdChpGZXRjaFVwZGF0ZVRhcmdldHNSZXNwb25zZRIPCgV0b3RhbBgBIAEoBEgAEiYKBnRhcmdldBgCIAEoCzIULndvcmtlci5VcGRhdGVUYXJnZXRIAEIGCgRraW5kKo0BCgdDb250cm9sEhcKE0NPTlRST0xfVU5TUEVDSUZJRUQQABIYChRDT05UUk9MX1BBVVNFX1NFQVJDSBABEhkKFUNPTlRST0xfUkVTVU1FX1NFQVJDSBACEhgKFENPTlRST0xfQUJPUlRfVVBEQVRFEAMSGgoWQ09OVFJPTF9UUklHR0VSX1VQREFURRAEMqsBCg1Xb3JrZXJDb250cm9sEjsKB1Nlc3Npb24SFS53b3JrZXIuV29ya2VyTWVzc2FnZRoVLndvcmtlci5TZXJ2ZXJDb21tYW5kKAEwARJdChJGZXRjaFVwZGF0ZVRhcmdldHMSIS53b3JrZXIuRmV0Y2hVcGRhdGVUYXJnZXRzUmVxdWVzdBoiLndvcmtlci5GZXRjaFVwZGF0ZVRhcmdldHNSZXNwb25zZTABYgZwcm90bzM");
 
 /**
- * Mirrors the dashboard's server filters. Every field is tri-state via `optional`:
- * unset = "any". Reused for both the update target query (server-side WHERE) and the
- * search acceptance filter (worker-side, on freshly discovered servers). `join_status`
- * carries the DB enum text ("spoofable", "whitelist", ...); `query` is free-text over
- * ip/version/motd and only applies to the update path.
+ * Filter over rows of the backend's `servers` table, mirroring the dashboard's
+ * server filters. Every field is tri-state via `optional`: unset = "any".
+ * Evaluated server-side as a SQL WHERE clause: `join_status` carries the DB enum
+ * text ("spoofable", "whitelist", ...), `query` is free-text over
+ * ip / version_name / motd.
+ *
+ * This selects among servers the backend already knows about. The search
+ * module's acceptance filter, which judges servers that do not exist yet, is a
+ * separate and deliberately narrower message — see `DiscoveryFilter`.
  *
  * @generated from message worker.ServerFilter
  */
@@ -78,6 +82,49 @@ export const ServerFilterSchema: GenMessage<ServerFilter> = /*@__PURE__*/
   messageDesc(file_worker, 0);
 
 /**
+ * Acceptance filter applied worker-side to a freshly discovered server, before
+ * it is reported to the backend. Unset = "any".
+ *
+ * Narrower than `ServerFilter` by construction: a discovery is judged from its
+ * probe alone, so only properties the probe itself carries can be tested. The
+ * rest of what a `ServerFilter` expresses has nothing to evaluate against at
+ * discovery time — `online` is trivially true (the server just answered),
+ * `checked` / `crashed` / `join_status` are columns written later by other
+ * flows, `has_none_players` is a join against `players`, and `query` is a SQL
+ * text match. Keeping them out of this message makes an inert knob
+ * unrepresentable rather than silently ignored.
+ *
+ * @generated from message worker.DiscoveryFilter
+ */
+export type DiscoveryFilter = Message<"worker.DiscoveryFilter"> & {
+  /**
+   * is_online_mode, from the login handshake
+   *
+   * @generated from field: optional bool licensed = 1;
+   */
+  licensed?: boolean | undefined;
+
+  /**
+   * @generated from field: optional bool requires_mods = 2;
+   */
+  requiresMods?: boolean | undefined;
+
+  /**
+   * players_online > 0 in the probed status
+   *
+   * @generated from field: optional bool has_players = 3;
+   */
+  hasPlayers?: boolean | undefined;
+};
+
+/**
+ * Describes the message worker.DiscoveryFilter.
+ * Use `create(DiscoveryFilterSchema)` to create a new message.
+ */
+export const DiscoveryFilterSchema: GenMessage<DiscoveryFilter> = /*@__PURE__*/
+  messageDesc(file_worker, 1);
+
+/**
  * Mirrors `[worker]` in config.toml — the live-tunable knobs the frontend can edit.
  *
  * @generated from message worker.WorkerConfig
@@ -106,30 +153,30 @@ export type WorkerConfig = Message<"worker.WorkerConfig"> & {
   /**
    * seconds between update cycles
    *
-   * @generated from field: uint32 update_interval_secs = 7;
+   * @generated from field: uint32 update_interval_secs = 5;
    */
   updateIntervalSecs: number;
 
   /**
    * max concurrent re-probes during an update cycle
    *
-   * @generated from field: uint32 update_concurrency = 8;
+   * @generated from field: uint32 update_concurrency = 6;
    */
   updateConcurrency: number;
 
   /**
    * which existing servers the update cycle re-probes
    *
-   * @generated from field: worker.ServerFilter update_filter = 9;
+   * @generated from field: worker.ServerFilter update_filter = 7;
    */
   updateFilter?: ServerFilter | undefined;
 
   /**
-   * acceptance filter applied to freshly discovered servers
+   * acceptance filter for freshly discovered servers
    *
-   * @generated from field: worker.ServerFilter search_filter = 10;
+   * @generated from field: worker.DiscoveryFilter search_filter = 8;
    */
-  searchFilter?: ServerFilter | undefined;
+  searchFilter?: DiscoveryFilter | undefined;
 };
 
 /**
@@ -137,7 +184,7 @@ export type WorkerConfig = Message<"worker.WorkerConfig"> & {
  * Use `create(WorkerConfigSchema)` to create a new message.
  */
 export const WorkerConfigSchema: GenMessage<WorkerConfig> = /*@__PURE__*/
-  messageDesc(file_worker, 1);
+  messageDesc(file_worker, 2);
 
 /**
  * Worker -> backend, multiplexed over the Session stream.
@@ -174,7 +221,7 @@ export type WorkerMessage = Message<"worker.WorkerMessage"> & {
  * Use `create(WorkerMessageSchema)` to create a new message.
  */
 export const WorkerMessageSchema: GenMessage<WorkerMessage> = /*@__PURE__*/
-  messageDesc(file_worker, 2);
+  messageDesc(file_worker, 3);
 
 /**
  * @generated from message worker.Register
@@ -194,13 +241,6 @@ export type Register = Message<"worker.Register"> & {
    * @generated from field: worker.WorkerConfig config = 3;
    */
   config?: WorkerConfig | undefined;
-
-  /**
-   * worker crate version, for display
-   *
-   * @generated from field: string version = 4;
-   */
-  version: string;
 };
 
 /**
@@ -208,7 +248,7 @@ export type Register = Message<"worker.Register"> & {
  * Use `create(RegisterSchema)` to create a new message.
  */
 export const RegisterSchema: GenMessage<Register> = /*@__PURE__*/
-  messageDesc(file_worker, 3);
+  messageDesc(file_worker, 4);
 
 /**
  * @generated from message worker.Heartbeat
@@ -225,7 +265,7 @@ export type Heartbeat = Message<"worker.Heartbeat"> & {
  * Use `create(HeartbeatSchema)` to create a new message.
  */
 export const HeartbeatSchema: GenMessage<Heartbeat> = /*@__PURE__*/
-  messageDesc(file_worker, 4);
+  messageDesc(file_worker, 5);
 
 /**
  * @generated from message worker.WorkerMetrics
@@ -239,64 +279,52 @@ export type WorkerMetrics = Message<"worker.WorkerMetrics"> & {
   serversFound: bigint;
 
   /**
-   * total random IPs probed
-   *
-   * @generated from field: uint64 ips_scanned = 2;
-   */
-  ipsScanned: bigint;
-
-  /**
    * probes/sec, recent window
    *
-   * @generated from field: double scan_rate = 3;
+   * @generated from field: double scan_rate = 2;
    */
   scanRate: number;
 
   /**
-   * @generated from field: uint64 uptime_secs = 4;
+   * @generated from field: uint64 uptime_secs = 3;
    */
   uptimeSecs: bigint;
 
   /**
-   * @generated from field: bool searching = 5;
+   * @generated from field: bool searching = 4;
    */
   searching: boolean;
 
   /**
-   * @generated from field: bool updating = 6;
+   * @generated from field: bool updating = 5;
    */
   updating: boolean;
 
   /**
-   * @generated from field: uint32 active_threads = 7;
-   */
-  activeThreads: number;
-
-  /**
    * targets re-probed in the current/last update cycle
    *
-   * @generated from field: uint64 update_done = 8;
+   * @generated from field: uint64 update_done = 6;
    */
   updateDone: bigint;
 
   /**
    * total targets in the current/last update cycle
    *
-   * @generated from field: uint64 update_total = 9;
+   * @generated from field: uint64 update_total = 7;
    */
   updateTotal: bigint;
 
   /**
    * re-probes/sec, recent window
    *
-   * @generated from field: double update_rate = 10;
+   * @generated from field: double update_rate = 8;
    */
   updateRate: number;
 
   /**
    * epoch secs of last finished cycle; 0 = never
    *
-   * @generated from field: int64 last_update_unix = 11;
+   * @generated from field: int64 last_update_unix = 9;
    */
   lastUpdateUnix: bigint;
 };
@@ -306,7 +334,7 @@ export type WorkerMetrics = Message<"worker.WorkerMetrics"> & {
  * Use `create(WorkerMetricsSchema)` to create a new message.
  */
 export const WorkerMetricsSchema: GenMessage<WorkerMetrics> = /*@__PURE__*/
-  messageDesc(file_worker, 5);
+  messageDesc(file_worker, 6);
 
 /**
  * Worker -> backend: the outcome of probing a single address.
@@ -360,7 +388,7 @@ export type ScanResult = Message<"worker.ScanResult"> & {
  * Use `create(ScanResultSchema)` to create a new message.
  */
 export const ScanResultSchema: GenMessage<ScanResult> = /*@__PURE__*/
-  messageDesc(file_worker, 6);
+  messageDesc(file_worker, 7);
 
 /**
  * @generated from message worker.ServerReport
@@ -437,7 +465,7 @@ export type ServerReport = Message<"worker.ServerReport"> & {
  * Use `create(ServerReportSchema)` to create a new message.
  */
 export const ServerReportSchema: GenMessage<ServerReport> = /*@__PURE__*/
-  messageDesc(file_worker, 7);
+  messageDesc(file_worker, 8);
 
 /**
  * @generated from message worker.ServerExtra
@@ -459,7 +487,7 @@ export type ServerExtra = Message<"worker.ServerExtra"> & {
  * Use `create(ServerExtraSchema)` to create a new message.
  */
 export const ServerExtraSchema: GenMessage<ServerExtra> = /*@__PURE__*/
-  messageDesc(file_worker, 8);
+  messageDesc(file_worker, 9);
 
 /**
  * @generated from message worker.ServerOffline
@@ -476,7 +504,7 @@ export type ServerOffline = Message<"worker.ServerOffline"> & {
  * Use `create(ServerOfflineSchema)` to create a new message.
  */
 export const ServerOfflineSchema: GenMessage<ServerOffline> = /*@__PURE__*/
-  messageDesc(file_worker, 9);
+  messageDesc(file_worker, 10);
 
 /**
  * Backend -> worker, over the Session stream.
@@ -541,7 +569,7 @@ export type ServerCommand = Message<"worker.ServerCommand"> & {
  * Use `create(ServerCommandSchema)` to create a new message.
  */
 export const ServerCommandSchema: GenMessage<ServerCommand> = /*@__PURE__*/
-  messageDesc(file_worker, 10);
+  messageDesc(file_worker, 11);
 
 /**
  * Backend -> worker: confirms a ScanResult (by its `result_id`) is durably
@@ -561,7 +589,7 @@ export type Ack = Message<"worker.Ack"> & {
  * Use `create(AckSchema)` to create a new message.
  */
 export const AckSchema: GenMessage<Ack> = /*@__PURE__*/
-  messageDesc(file_worker, 11);
+  messageDesc(file_worker, 12);
 
 /**
  * Operator-supplied display name pushed from the frontend. The worker persists
@@ -582,7 +610,7 @@ export type SetName = Message<"worker.SetName"> & {
  * Use `create(SetNameSchema)` to create a new message.
  */
 export const SetNameSchema: GenMessage<SetName> = /*@__PURE__*/
-  messageDesc(file_worker, 12);
+  messageDesc(file_worker, 13);
 
 /**
  * @generated from message worker.PingTask
@@ -609,7 +637,7 @@ export type PingTask = Message<"worker.PingTask"> & {
  * Use `create(PingTaskSchema)` to create a new message.
  */
 export const PingTaskSchema: GenMessage<PingTask> = /*@__PURE__*/
-  messageDesc(file_worker, 13);
+  messageDesc(file_worker, 14);
 
 /**
  * @generated from message worker.ScanTask
@@ -631,7 +659,7 @@ export type ScanTask = Message<"worker.ScanTask"> & {
  * Use `create(ScanTaskSchema)` to create a new message.
  */
 export const ScanTaskSchema: GenMessage<ScanTask> = /*@__PURE__*/
-  messageDesc(file_worker, 14);
+  messageDesc(file_worker, 15);
 
 /**
  * @generated from message worker.FetchUpdateTargetsRequest
@@ -643,7 +671,7 @@ export type FetchUpdateTargetsRequest = Message<"worker.FetchUpdateTargetsReques
   workerId: string;
 
   /**
-   * @generated from field: worker.ServerFilter filter = 4;
+   * @generated from field: worker.ServerFilter filter = 2;
    */
   filter?: ServerFilter | undefined;
 };
@@ -653,7 +681,7 @@ export type FetchUpdateTargetsRequest = Message<"worker.FetchUpdateTargetsReques
  * Use `create(FetchUpdateTargetsRequestSchema)` to create a new message.
  */
 export const FetchUpdateTargetsRequestSchema: GenMessage<FetchUpdateTargetsRequest> = /*@__PURE__*/
-  messageDesc(file_worker, 15);
+  messageDesc(file_worker, 16);
 
 /**
  * @generated from message worker.UpdateTarget
@@ -680,7 +708,7 @@ export type UpdateTarget = Message<"worker.UpdateTarget"> & {
  * Use `create(UpdateTargetSchema)` to create a new message.
  */
 export const UpdateTargetSchema: GenMessage<UpdateTarget> = /*@__PURE__*/
-  messageDesc(file_worker, 16);
+  messageDesc(file_worker, 17);
 
 /**
  * One frame of the FetchUpdateTargets stream. The backend sends exactly one
@@ -714,9 +742,13 @@ export type FetchUpdateTargetsResponse = Message<"worker.FetchUpdateTargetsRespo
  * Use `create(FetchUpdateTargetsResponseSchema)` to create a new message.
  */
 export const FetchUpdateTargetsResponseSchema: GenMessage<FetchUpdateTargetsResponse> = /*@__PURE__*/
-  messageDesc(file_worker, 17);
+  messageDesc(file_worker, 18);
 
 /**
+ * Parameterless commands the operator triggers from the frontend. Every value
+ * has both a producer (frontend) and a handler (worker); `CONTROL_UNSPECIFIED`
+ * is the proto3 zero sentinel and is treated as a no-op.
+ *
  * @generated from enum worker.Control
  */
 export enum Control {
@@ -736,23 +768,18 @@ export enum Control {
   RESUME_SEARCH = 2,
 
   /**
-   * @generated from enum value: CONTROL_SHUTDOWN = 3;
-   */
-  SHUTDOWN = 3,
-
-  /**
    * interrupt the running update cycle
    *
-   * @generated from enum value: CONTROL_ABORT_UPDATE = 4;
+   * @generated from enum value: CONTROL_ABORT_UPDATE = 3;
    */
-  ABORT_UPDATE = 4,
+  ABORT_UPDATE = 3,
 
   /**
    * start an update cycle now, skipping the interval wait
    *
-   * @generated from enum value: CONTROL_TRIGGER_UPDATE = 5;
+   * @generated from enum value: CONTROL_TRIGGER_UPDATE = 4;
    */
-  TRIGGER_UPDATE = 5,
+  TRIGGER_UPDATE = 4,
 }
 
 /**
@@ -767,9 +794,10 @@ export const ControlSchema: GenEnum<Control> = /*@__PURE__*/
  * Workers DIAL the backend. The backend is the gRPC server; each worker opens
  * a long-lived bidirectional `Session` stream: it sends Register, periodic
  * Heartbeats and ScanResults, and receives ServerCommands (ping/scan tasks,
- * live config changes, pause/resume/shutdown). The unary `FetchUpdateTargets`
- * lets a worker pull the set of servers it should re-ping during an update
- * cycle (the backend owns the database, so the worker cannot read it directly).
+ * live config changes, pause/resume, update control). The unary
+ * `FetchUpdateTargets` lets a worker pull the set of servers it should re-ping
+ * during an update cycle (the backend owns the database, so the worker cannot
+ * read it directly).
  *
  * @generated from service worker.WorkerControl
  */
