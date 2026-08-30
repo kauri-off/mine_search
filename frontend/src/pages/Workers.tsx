@@ -110,17 +110,7 @@ const WorkerCard = ({ worker }: { worker: WorkerInfo }) => {
 
   const m = worker.metrics;
 
-  // Search productivity: discoveries per IP probed. Typically a tiny fraction on
-  // random-IP scanning, so keep extra precision below 1%.
-  const ipsScanned = m ? Number(m.ipsScanned) : 0;
   const serversFound = m ? Number(m.serversFound) : 0;
-  const hitRate =
-    m && ipsScanned > 0
-      ? (() => {
-          const pct = (serversFound / ipsScanned) * 100;
-          return `${pct >= 1 ? pct.toFixed(1) : pct.toPrecision(2)}%`;
-        })()
-      : "-";
 
   // Update-cycle progress → fill bar + percent.
   const updateDone = m ? Number(m.updateDone) : 0;
@@ -198,10 +188,8 @@ const WorkerCard = ({ worker }: { worker: WorkerInfo }) => {
       {rename.isError && <p className="text-xs text-red-400">{t.workers.renameError}</p>}
 
       {/* Tier 1 — worker-level facts (whole process, module-independent) */}
-      <div className="grid grid-cols-3 gap-3 border-b border-border pb-3">
+      <div className="border-b border-border pb-3">
         <Metric label={t.workers.uptime} value={m ? formatUptime(Number(m.uptimeSecs), t.workers.uptimeUnits) : "-"} />
-        <Metric label={t.workers.activeThreads} value={m ? String(m.activeThreads) : "-"} />
-        <Metric label={t.workers.version} value={worker.version ? `v${worker.version}` : "-"} />
       </div>
 
       {/* Tier 2 — Search module */}
@@ -218,9 +206,7 @@ const WorkerCard = ({ worker }: { worker: WorkerInfo }) => {
         />
         <div className="grid grid-cols-2 gap-3">
           <Metric label={t.workers.serversFound} value={m ? serversFound.toLocaleString() : "-"} />
-          <Metric label={t.workers.ipsScanned} value={m ? ipsScanned.toLocaleString() : "-"} />
           <Metric label={t.workers.scanRate} value={m ? `${m.scanRate.toFixed(1)}/s` : "-"} />
-          <Metric label={t.workers.hitRate} value={hitRate} accent="text-slate-100" />
         </div>
       </div>
 
