@@ -186,7 +186,6 @@ export const ru: Translations = {
     retry: "Повторить",
   },
   login: {
-    title: "MineSearch",
     token: "Пароль",
     login: "Войти",
     wrongPassword: "Неверный пароль",

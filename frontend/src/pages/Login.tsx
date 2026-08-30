@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Lock } from "lucide-react";
 import { ConnectError, Code } from "@connectrpc/connect";
 import { authApi } from "@/api/client";
+import { Wordmark } from "@/components";
 import { useTranslation } from "@/i18n";
 
 export const Login = () => {
@@ -41,19 +42,13 @@ export const Login = () => {
       <div className="w-full max-w-sm">
         {/* Logo */}
         <div className="text-center mb-8">
-          <span className="text-2xl font-bold text-slate-100 tracking-tight">
-            Mine<span className="text-indigo-400">Search</span>
-          </span>
+          <Wordmark className="text-2xl" />
         </div>
 
         <form
           onSubmit={handleLogin}
           className="bg-panel border border-border rounded-2xl p-8 shadow-2xl shadow-black/40"
         >
-          <h2 className="text-base font-semibold text-slate-200 mb-6 text-center">
-            {t.login.title}
-          </h2>
-
           {error && (
             <div className="mb-4 px-3 py-2 bg-red-950/40 border border-red-800/40 text-red-400 text-sm rounded-lg text-center">
               {error}
