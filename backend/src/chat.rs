@@ -4,15 +4,34 @@
 //! the backend (HTML rendering). The data model lives here; renderers live with their
 //! respective consumer so this crate stays presentation-free.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::Value;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum ChatObject {
     Object(Box<ChatComponentObject>),
     Array(Vec<ChatObject>),
     JsonPrimitive(Value),
+}
+
+// Dispatch on the JSON type so each nesting level is parsed once.
+impl<'de> Deserialize<'de> for ChatObject {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        match &value {
+            Value::Array(items) => items
+                .iter()
+                .map(ChatObject::deserialize)
+                .collect::<Result<Vec<_>, _>>()
+                .map(ChatObject::Array)
+                .map_err(D::Error::custom),
+            Value::Object(_) => Ok(ChatComponentObject::deserialize(&value)
+                .map(|component| ChatObject::Object(Box::new(component)))
+                .unwrap_or(ChatObject::JsonPrimitive(value))),
+            _ => Ok(ChatObject::JsonPrimitive(value)),
+        }
+    }
 }
 
 impl ChatObject {
@@ -105,6 +124,29 @@ mod tests {
     fn motd_flattens_nested_components() {
         let v = json!({"text": "a", "extra": ["b", {"text": "§ac"}, [{"text": "d"}]]});
         assert_eq!(motd(v), "abcd");
+    }
+
+    #[test]
+    fn deeply_nested_arrays_parse_in_linear_passes() {
+        let mut value = json!(0);
+        for _ in 0..60 {
+            let mut level = vec![Value::Null; 13];
+            level.push(value);
+            level.push(json!(0));
+            value = Value::Array(level);
+        }
+        let started = std::time::Instant::now();
+        assert_eq!(motd(value), "");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn invalid_component_falls_back_to_primitive() {
+        let value = json!({"text": 5});
+        assert!(matches!(
+            serde_json::from_value::<ChatObject>(value).unwrap(),
+            ChatObject::JsonPrimitive(_)
+        ));
     }
 
     #[test]
