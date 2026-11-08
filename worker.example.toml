@@ -1,6 +1,8 @@
 # Worker config. Copy to `worker.toml` and fill in your values.
 
 [worker]
+# Inside this compose stack: http://backend:3000
+# Remote worker: https://<host>:50051 (plain http sends the token unencrypted).
 backend_url = "http://backend:3000"
 token       = "change_me_worker_token"
 # name = "EU worker 1"

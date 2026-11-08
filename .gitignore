@@ -1,5 +1,10 @@
 config.toml
 worker.toml
+.env.*
+!.env.example
+*.pem
+*.key
+certs/
 /docker-compose-local.yml
 
 # Logs

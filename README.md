@@ -29,13 +29,19 @@ which it rewrites when retuned from the UI so those edits persist across restart
 ```bash
 cp config.example.toml config.toml
 cp worker.example.toml worker.toml
+cp .env.example .env
 ```
 
-Edit `config.toml` — at minimum set `[database].url`, `[backend].password`, and the postgres credentials.
+Generate a separate random value (`openssl rand -hex 32`) for each secret below. Do not start the stack with the `change_me` placeholders.
+
+Edit `config.toml` — set `[database].url`, `[backend].password`, `[backend].jwt_secret`, `[backend].worker_token`, and `[backend].watchtower_token`.
 Edit `worker.toml` — set `[worker].backend_url` and `[worker].token` (the token must match `[backend].worker_token`).
+Edit `.env` — set `POSTGRES_PASSWORD` (matching `[database].url`) and `WATCHTOWER_HTTP_API_TOKEN` (matching `[backend].watchtower_token`), plus `MINESEARCH_UID`/`MINESEARCH_GID` to the output of `id -u` / `id -g`.
+
+The backend and worker run as `MINESEARCH_UID`, so that user must be able to read `config.toml` and write `worker.toml`. Keep both private with `chmod 600 config.toml worker.toml`.
 
 > [!IMPORTANT]
-> The `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` values in `docker-compose.yml` are only applied **on first container creation**. If you change the password after the database volume already exists, you must update it manually inside the container:
+> The `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` values in `.env` are only applied **on first container creation**. If you change the password after the database volume already exists, you must update it manually inside the container:
 >
 > ```sql
 > ALTER ROLE <user> WITH PASSWORD 'new_password';
@@ -49,6 +55,17 @@ docker compose up -d
 
 The backend automatically runs any pending database migrations on startup. The app will be available at `http://localhost:8080`.
 
+To upgrade an existing checkout, run `git pull && docker compose pull && docker compose up -d`.
+
+## Network exposure
+
+| Port    | Purpose                                     | Default                     |
+| ------- | ------------------------------------------- | --------------------------- |
+| `8080`  | Web panel and gRPC-web API over plain HTTP  | All interfaces (`APP_BIND`) |
+| `50051` | Native gRPC for remote workers and `masscan_wrapper`, plaintext | All interfaces (`WORKER_GRPC_BIND`) |
+
+Neither port is encrypted by default, so passwords and tokens are sent in clear text. For anything beyond localhost, put HTTPS in front of `8080`, and either enable TLS on `50051` (mount a certificate and follow the comments in `nginx.conf`) or set `WORKER_GRPC_BIND=127.0.0.1` if you have no remote workers.
+
 ## Screenshots
 
 ![Dashboard](dashboard.png)
@@ -60,7 +77,7 @@ The backend automatically runs any pending database migrations on startup. The a
 
 > **Linux only** — `masscan` requires raw socket access and is only supported on Linux.
 
-`masscan_wrapper` is a CLI utility (written in Rust) that reads a `masscan` grepable output file and bulk-imports discovered IPs into the mine_search API.
+`masscan_wrapper` is a CLI utility (written in Rust) that reads a `masscan` grepable output file and asks a chosen worker to scan the discovered IPs over gRPC.
 
 ### Prerequisites
 
@@ -92,33 +109,38 @@ Replace `<range>` with the IP range you want to scan, e.g. `10.0.0.0/8`.
 
 ```bash
 ./target/release/masscan_wrapper \
-  --endpoint https://example.com \
+  --endpoint https://example.com:50051 \
   --password <your-password> \
+  --worker <worker-id> \
   --file output.txt
 ```
 
-| Flag         | Short | Description                                                  |
-| ------------ | ----- | ------------------------------------------------------------ |
-| `--endpoint` | `-e`  | Base URL of the mine_search API (e.g. `https://example.com`) |
-| `--password` | `-p`  | API login password                                           |
-| `--file`     | `-f`  | Path to the masscan `-oG` output file                        |
+| Flag         | Short | Description                                                        |
+| ------------ | ----- | ------------------------------------------------------------------ |
+| `--endpoint` | `-e`  | Native gRPC endpoint (e.g. `https://example.com:50051`), not `8080` |
+| `--password` | `-p`  | API login password                                                 |
+| `--worker`   | `-w`  | ID of the worker that should run the scans                         |
+| `--file`     | `-f`  | Path to the masscan `-oG` output file                              |
+
+The password is visible to other local users in the process list while the tool runs.
 
 The tool will:
 
 1. Log in to the API using the provided password.
 2. Parse the masscan output file and extract all discovered IPs.
 3. Show you how many IPs were found and prompt for confirmation before importing.
-4. POST the IP list to the API.
+4. Send the IP list to the backend for the chosen worker to scan.
 
 #### Example session
 
 ```
-[*] Logging in to https://example.com...
+[*] Connecting to https://example.com:50051...
+[*] Logging in...
 [+] Logged in successfully.
 [*] Reading masscan output from output.txt...
 [+] Found 42 IPs.
 
-Add these 42 IP(s) to https://example.com? [y/N] y
+Add these 42 IP(s) to https://example.com:50051? [y/N] y
 [*] Done.
 ```
 

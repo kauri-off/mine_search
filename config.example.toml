@@ -2,10 +2,11 @@
 # The backend owns the database; workers never connect to it directly.
 url = "postgres://user:change_me@postgres-container/mine_search_db"
 # Format: postgres://<POSTGRES_USER>:<POSTGRES_PASSWORD>@postgres-container/<POSTGRES_DB>
-# If you change user or password here, update the matching variables in docker-compose.yml:
-#   POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB
+# If you change these, set the matching POSTGRES_USER, POSTGRES_PASSWORD and
+# POSTGRES_DB in .env.
 
 [backend]
+# Protects the whole panel. Replace with a long random value.
 password   = "change_me"
 # Set a stable secret for production (e.g. `openssl rand -hex 32`). If left empty a
 # random one is generated at startup, which logs out every user on each restart/redeploy.
@@ -14,13 +15,14 @@ jwt_secret = ""
 # the worker control plane). Defaults to 0.0.0.0:3000.
 grpc_addr  = "0.0.0.0:3000"
 # Shared secret a worker must present to connect. Must match [worker].token.
-# Leave empty to accept unauthenticated workers (a warning is logged).
+# Required: the backend refuses to start without it unless
+# allow_insecure_workers = true is set (dev only).
 worker_token = "change_me_worker_token"
 # Optional direct TLS (alternative to terminating TLS at nginx). Set both to enable.
 # tls_cert = "/certs/server.pem"
 # tls_key  = "/certs/server.key"
 
 # Manual "update stack" button: points the backend at watchtower's HTTP API.
-# The token must match WATCHTOWER_HTTP_API_TOKEN in docker-compose.yml.
+# The token must match WATCHTOWER_HTTP_API_TOKEN in .env.
 watchtower_url = "http://watchtower:8080"
 watchtower_token = "change_me_watchtower_token"
