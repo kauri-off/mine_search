@@ -1,4 +1,50 @@
-use mc_protocol::{Packet, varint::VarInt};
+use anyhow::{Context, anyhow, bail};
+use mc_protocol::{
+    Packet,
+    packet::{RawPacket, UncompressedPacket},
+    varint::VarInt,
+};
+use tokio::io::{AsyncRead, AsyncReadExt};
+
+// Fits a maximal 32767-unit protocol string (3 UTF-8 bytes per unit) plus framing.
+pub const MAX_FRAME_LEN: usize = 128 * 1024;
+
+pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> anyhow::Result<RawPacket> {
+    let declared = VarInt::read_async(reader)
+        .await
+        .context("reading frame length")?
+        .0;
+    let len = checked_len(declared)?;
+    if len == 0 {
+        bail!("empty frame");
+    }
+    let mut data = vec![0u8; len];
+    reader
+        .read_exact(&mut data)
+        .await
+        .context("reading frame body")?;
+    Ok(RawPacket::new(data))
+}
+
+pub fn decode_frame(raw: &RawPacket, threshold: Option<i32>) -> anyhow::Result<UncompressedPacket> {
+    let threshold = threshold.filter(|t| *t >= 0);
+    if threshold.is_some() {
+        let mut cursor = std::io::Cursor::new(&raw.data);
+        checked_len(
+            VarInt::read_sync(&mut cursor)
+                .context("reading data length")?
+                .0,
+        )?;
+    }
+    Ok(raw.uncompress(threshold)?)
+}
+
+fn checked_len(declared: i32) -> anyhow::Result<usize> {
+    usize::try_from(declared)
+        .ok()
+        .filter(|len| *len <= MAX_FRAME_LEN)
+        .ok_or_else(|| anyhow!("invalid frame length {declared}"))
+}
 
 pub mod c2s {
     use mc_protocol::packet::{PacketError, RawPacket, UncompressedPacket};
@@ -47,7 +93,7 @@ pub mod c2s {
                 mc_protocol::ser::Serialize::serialize(&Some(self.uuid), &mut payload)?;
 
                 mc_protocol::packet::UncompressedPacket {
-                    packet_id: Self::PACKET_ID.clone(),
+                    packet_id: Self::PACKET_ID,
                     payload,
                 }
                 .to_raw_packet()
@@ -59,7 +105,7 @@ pub mod c2s {
                 mc_protocol::ser::Serialize::serialize(&Some(self.uuid), &mut payload)?; // has_uuid + UUID
 
                 mc_protocol::packet::UncompressedPacket {
-                    packet_id: Self::PACKET_ID.clone(),
+                    packet_id: Self::PACKET_ID,
                     payload,
                 }
                 .to_raw_packet()
@@ -70,7 +116,7 @@ pub mod c2s {
                 mc_protocol::ser::Serialize::serialize(&false, &mut payload)?; // has_uuid
 
                 mc_protocol::packet::UncompressedPacket {
-                    packet_id: Self::PACKET_ID.clone(),
+                    packet_id: Self::PACKET_ID,
                     payload,
                 }
                 .to_raw_packet()
@@ -80,7 +126,7 @@ pub mod c2s {
                 mc_protocol::ser::Serialize::serialize(&self.name, &mut payload)?;
 
                 mc_protocol::packet::UncompressedPacket {
-                    packet_id: Self::PACKET_ID.clone(),
+                    packet_id: Self::PACKET_ID,
                     payload,
                 }
                 .to_raw_packet()
@@ -97,6 +143,12 @@ pub mod s2c {
     #[packet(0x00)]
     pub struct StatusResponse {
         pub response: String,
+    }
+
+    #[derive(Packet)]
+    #[packet(0x01)]
+    pub struct PongResponse {
+        pub timestamp: i64,
     }
 
     // ----------- LOGIN -----------

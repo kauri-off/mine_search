@@ -1,9 +1,16 @@
+use std::{collections::HashSet, net::Ipv4Addr, time::Duration};
+
 use clap::Parser;
 use proto::api::{AddAddrRequest, AddTargetListRequest, LoginRequest, api_client::ApiClient};
 use tonic::{
     Request,
     transport::{Channel, ClientTlsConfig},
 };
+
+const DEFAULT_PORT: u16 = 25565;
+// The backend rejects gRPC messages over 4 MiB.
+const BATCH_SIZE: usize = 5000;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Parser, Debug)]
 #[command(
@@ -16,8 +23,8 @@ struct Args {
     #[arg(short, long)]
     endpoint: String,
 
-    /// Password for API login
-    #[arg(short, long)]
+    /// Password for API login (prefer MINESEARCH_PASSWORD: arguments are visible in ps)
+    #[arg(short, long, env = "MINESEARCH_PASSWORD", hide_env_values = true)]
     password: String,
 
     /// Path to masscan -oG output file
@@ -30,7 +37,7 @@ struct Args {
 }
 
 async fn connect(endpoint: &str) -> anyhow::Result<Channel> {
-    let mut ep = Channel::from_shared(endpoint.to_string())?;
+    let mut ep = Channel::from_shared(endpoint.to_string())?.connect_timeout(CONNECT_TIMEOUT);
     if endpoint.starts_with("https") {
         ep = ep.tls_config(ClientTlsConfig::new().with_webpki_roots())?;
     }
@@ -41,6 +48,9 @@ async fn connect(endpoint: &str) -> anyhow::Result<Channel> {
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
 
+    if args.endpoint.starts_with("http://") {
+        eprintln!("[!] Warning: plain http sends the password unencrypted");
+    }
     println!("[*] Connecting to {}...", args.endpoint);
     let channel = connect(&args.endpoint).await?;
     let mut client = ApiClient::new(channel);
@@ -71,7 +81,11 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    print!("\nAdd these {} IP(s) to {}? [y/N] ", ips.len(), args.endpoint);
+    print!(
+        "\nAdd these {} IP(s) to {}? [y/N] ",
+        ips.len(),
+        args.endpoint
+    );
     std::io::Write::flush(&mut std::io::stdout())?;
     let mut input = String::new();
     std::io::BufRead::read_line(&mut std::io::stdin().lock(), &mut input)?;
@@ -80,44 +94,124 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let targets = ips
-        .into_iter()
-        .map(|ip| AddAddrRequest {
-            addr: ip,
-            quick: false,
-        })
-        .collect();
-
-    // Attach the session token as Bearer metadata.
-    let mut req = Request::new(AddTargetListRequest {
-        targets,
-        worker_id: args.worker.clone(),
-    });
-    req.metadata_mut()
-        .insert("authorization", format!("Bearer {token}").parse()?);
-    client
-        .add_target_list(req)
-        .await
-        .map_err(|e| anyhow::anyhow!("import failed: {}", e.message()))?;
+    let total = ips.len();
+    let mut submitted = 0;
+    for batch in ips.chunks(BATCH_SIZE) {
+        let targets = batch
+            .iter()
+            .map(|addr| AddAddrRequest {
+                addr: addr.clone(),
+                quick: false,
+                worker_id: args.worker.clone(),
+            })
+            .collect();
+        let mut req = Request::new(AddTargetListRequest {
+            targets,
+            worker_id: args.worker.clone(),
+        });
+        req.metadata_mut()
+            .insert("authorization", format!("Bearer {token}").parse()?);
+        client.add_target_list(req).await.map_err(|e| {
+            anyhow::anyhow!(
+                "import failed after {submitted}/{total} targets: {}",
+                e.message()
+            )
+        })?;
+        submitted += batch.len();
+        println!("[*] Submitted {submitted}/{total}");
+    }
 
     println!("[*] Done.");
     Ok(())
 }
 
-/// Parse masscan grepable output lines like:
-/// Timestamp: 1771711220	Host: 192.168.1.3 ()	Ports: 25565/open/tcp//unknown//
 fn parse_masscan_output(output: &str) -> Vec<String> {
-    let mut ips = Vec::new();
-    for line in output.lines() {
-        if line.starts_with('#') {
-            continue;
-        }
-        if let Some(host_pos) = line.find("Host: ") {
-            let after_host = &line[host_pos + 6..];
-            if let Some(ip) = after_host.split_whitespace().next() {
-                ips.push(ip.to_string());
+    let mut seen = HashSet::new();
+    let mut addrs = Vec::new();
+    for line in output.lines().filter(|l| !l.starts_with('#')) {
+        for addr in parse_line(line) {
+            if seen.insert(addr.clone()) {
+                addrs.push(addr);
             }
         }
     }
-    ips
+    addrs
+}
+
+fn parse_line(line: &str) -> Vec<String> {
+    let Some((_, after_host)) = line.split_once("Host: ") else {
+        return Vec::new();
+    };
+    let Some(ip) = after_host
+        .split_whitespace()
+        .next()
+        .and_then(|ip| ip.parse::<Ipv4Addr>().ok())
+    else {
+        return Vec::new();
+    };
+    let Some((_, ports)) = after_host.split_once("Ports: ") else {
+        return vec![ip.to_string()];
+    };
+    ports
+        .split([',', ' ', '\t'])
+        .filter_map(open_tcp_port)
+        .map(|port| match port {
+            DEFAULT_PORT => ip.to_string(),
+            port => format!("{ip}:{port}"),
+        })
+        .collect()
+}
+
+fn open_tcp_port(entry: &str) -> Option<u16> {
+    let mut fields = entry.split('/');
+    let port = fields.next()?.parse().ok()?;
+    (fields.next()? == "open" && fields.next()? == "tcp").then_some(port)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LINE: &str = "Timestamp: 1771711220\tHost: 8.8.8.8 ()\tPorts: 25565/open/tcp//unknown//";
+
+    #[test]
+    fn default_port_is_a_bare_ip() {
+        assert_eq!(parse_masscan_output(LINE), vec!["8.8.8.8"]);
+    }
+
+    #[test]
+    fn other_ports_are_preserved() {
+        let line = "Host: 8.8.8.8 () Ports: 25566/open/tcp//unknown//";
+        assert_eq!(parse_masscan_output(line), vec!["8.8.8.8:25566"]);
+    }
+
+    #[test]
+    fn multiple_ports_on_one_line_are_all_read() {
+        let line = "Host: 8.8.8.8 () Ports: 25565/open/tcp//a//, 25566/open/tcp//b//";
+        assert_eq!(parse_masscan_output(line), vec!["8.8.8.8", "8.8.8.8:25566"]);
+    }
+
+    #[test]
+    fn duplicates_are_removed_in_order() {
+        let input = format!("{LINE}\nHost: 1.1.1.1 ()\n{LINE}");
+        assert_eq!(parse_masscan_output(&input), vec!["8.8.8.8", "1.1.1.1"]);
+    }
+
+    #[test]
+    fn comments_and_malformed_hosts_are_skipped() {
+        let input = "# masscan\nHost: not-an-ip ()\nHost: 999.1.1.1 ()\nHost: \nrandom";
+        assert!(parse_masscan_output(input).is_empty());
+    }
+
+    #[test]
+    fn closed_and_udp_ports_are_skipped() {
+        let input = "Host: 8.8.8.8 () Ports: 25565/closed/tcp//x//\n\
+                     Host: 9.9.9.9 () Ports: 25565/open/udp//x//";
+        assert!(parse_masscan_output(input).is_empty());
+    }
+
+    #[test]
+    fn host_without_ports_uses_default() {
+        assert_eq!(parse_masscan_output("Host: 8.8.8.8 ()"), vec!["8.8.8.8"]);
+    }
 }

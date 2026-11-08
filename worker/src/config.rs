@@ -2,7 +2,10 @@
 //! (it streams to the backend over gRPC), so this only needs to read a TOML file.
 
 use serde::Deserialize;
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug, Deserialize)]
 pub struct Config {
@@ -56,6 +59,9 @@ pub struct WorkerConfig {
     #[serde(default)]
     pub search_filter: DiscoveryFilter,
     pub log_level: Option<String>,
+    #[serde(default)]
+    pub exclude: Vec<String>,
+    pub exclude_file: Option<String>,
 
     // gRPC mode
     pub backend_url: Option<String>,
@@ -64,6 +70,18 @@ pub struct WorkerConfig {
     pub name: Option<String>,
     pub tls_ca: Option<String>,
     pub insecure: Option<bool>,
+}
+
+impl WorkerConfig {
+    pub fn exclusion_source(&self, config_path: &Path) -> worker::exclusions::ExclusionSource {
+        worker::exclusions::ExclusionSource {
+            inline: self.exclude.clone(),
+            file: self.exclude_file.as_ref().map(|file| {
+                let dir = config_path.parent().unwrap_or(Path::new(""));
+                dir.join(file)
+            }),
+        }
+    }
 }
 
 impl Config {
@@ -91,10 +109,12 @@ fn default_update_concurrency() -> u32 {
 /// `config.toml`.
 pub fn config_path() -> PathBuf {
     let args: Vec<String> = env::args().collect();
-    if let Some(pos) = args.iter().position(|a| a == "--config") {
-        if let Some(val) = args.get(pos + 1) {
-            return PathBuf::from(val);
-        }
+    if let Some(val) = args
+        .iter()
+        .position(|a| a == "--config")
+        .and_then(|pos| args.get(pos + 1))
+    {
+        return PathBuf::from(val);
     }
     if let Ok(val) = env::var("CONFIG_PATH") {
         return PathBuf::from(val);
