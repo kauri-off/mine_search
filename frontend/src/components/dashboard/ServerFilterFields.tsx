@@ -1,28 +1,21 @@
+import { useId } from "react";
 import { useTranslation } from "@/i18n";
 import type { JoinStatus } from "@/types";
 import { JOIN_STATUSES } from "@/constants/serverDetail";
-import type {
-  BoolFilterKey,
-  FilterFieldKey,
-  ServerFilterValue,
-} from "@/constants/dashboardFilters";
+import type { BoolFilterKey, FilterFieldKey, ServerFilterValue } from "@/constants/dashboardFilters";
 import { TriStateSelect } from "./TriStateSelect";
 
 interface ServerFilterFieldsProps {
   value: ServerFilterValue;
-  /** Which fields to render, in order. */
   fields: FilterFieldKey[];
   onBoolChange: (key: BoolFilterKey, value: boolean | null) => void;
   onJoinStatusChange: (value: JoinStatus | null) => void;
   onQueryChange: (value: string) => void;
 }
 
-/**
- * Renders a subset of the server-property filters (free-text query, tri-state
- * booleans, and the join-status dropdown). Shared by the dashboard
- * `FilterSidebar` and the worker Search/Update config panels so the two never
- * drift on controls or labels.
- */
+const inputBase =
+  "w-full bg-surface border border-border rounded-lg text-sm text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition-colors";
+
 export const ServerFilterFields = ({
   value,
   fields,
@@ -31,6 +24,7 @@ export const ServerFilterFields = ({
   onQueryChange,
 }: ServerFilterFieldsProps) => {
   const { t } = useTranslation();
+  const id = useId();
 
   return (
     <>
@@ -39,25 +33,28 @@ export const ServerFilterFields = ({
           return (
             <input
               key={key}
-              type="text"
+              type="search"
+              aria-label={t.toolbar.search}
               value={value.query ?? ""}
               onChange={(e) => onQueryChange(e.target.value)}
               placeholder={t.dashboard.searchPlaceholder}
-              className="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition-colors"
+              className={`${inputBase} px-3 py-2 placeholder-faint`}
             />
           );
         }
 
         if (key === "join_status") {
+          const selectId = `${id}-join`;
           return (
             <div key={key} className="flex flex-col gap-1">
-              <label className="text-xs text-slate-400">{t.joinStatus.label}</label>
+              <label htmlFor={selectId} className="text-xs text-slate-400">
+                {t.joinStatus.label}
+              </label>
               <select
+                id={selectId}
                 value={value.join_status ?? ""}
-                onChange={(e) =>
-                  onJoinStatusChange((e.target.value || null) as JoinStatus | null)
-                }
-                className="w-full bg-surface border border-border rounded-lg px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition-colors"
+                onChange={(e) => onJoinStatusChange((e.target.value || null) as JoinStatus | null)}
+                className={`${inputBase} px-2 py-1.5`}
               >
                 <option value="">{t.filters.triState.all}</option>
                 {JOIN_STATUSES.map((status) => (
@@ -71,15 +68,19 @@ export const ServerFilterFields = ({
         }
 
         const boolKey = key as BoolFilterKey;
+        const labelId = `${id}-${boolKey}`;
         return (
           <div key={key} className="flex flex-col gap-1">
-            <label className="text-xs text-slate-400">{t.filters.fields[boolKey]}</label>
+            <span id={labelId} className="text-xs text-slate-400">
+              {t.filters.fields[boolKey]}
+            </span>
             <TriStateSelect
               value={value[boolKey]}
               onChange={(next) => onBoolChange(boolKey, next)}
               labelAll={t.filters.triState.all}
               labelYes={t.filters.triState.yes}
               labelNo={t.filters.triState.no}
+              labelledBy={labelId}
             />
           </div>
         );

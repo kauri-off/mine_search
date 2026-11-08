@@ -1,12 +1,6 @@
 import type { JoinStatus, UpdateServerRequest } from "@/types";
 import type { ServerFlagField } from "@/constants/serverDetail";
 
-/**
- * Builds an UpdateServerRequest that flips a single boolean flag (checked /
- * crashed). The other fields are left null, and the backend skips null columns
- * (Diesel `AsChangeset` treats `None` as "don't touch"), so each flag is
- * independent — toggling one no longer clears the others.
- */
 export function buildFlagUpdate(
   serverIp: string,
   field: ServerFlagField,
@@ -20,10 +14,7 @@ export function buildFlagUpdate(
   };
 }
 
-export function buildJoinStatusUpdate(
-  serverIp: string,
-  status: JoinStatus,
-): UpdateServerRequest {
+export function buildJoinStatusUpdate(serverIp: string, status: JoinStatus): UpdateServerRequest {
   return {
     server_ip: serverIp,
     is_checked: null,
@@ -34,15 +25,19 @@ export function buildJoinStatusUpdate(
 
 export function buildChartData(
   history: Array<{ recorded_at: string; players_online: number }>,
+  locale: string,
 ) {
+  const short = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" });
+  const full = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   return history
-    .map((d) => ({
-      time: d.recorded_at,
-      online: d.players_online,
-      formattedTime: new Date(d.recorded_at).toLocaleTimeString("en-GB", {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-    }))
+    .map((d) => {
+      const date = new Date(d.recorded_at);
+      return {
+        time: d.recorded_at,
+        online: d.players_online,
+        formattedTime: short.format(date),
+        fullTime: full.format(date),
+      };
+    })
     .reverse();
 }

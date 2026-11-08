@@ -1,54 +1,39 @@
-import { useState, useEffect, useRef } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { InfiniteData } from "@tanstack/react-query";
+import { Code } from "@connectrpc/connect";
 import { ArrowLeft } from "lucide-react";
+import { toast } from "sonner";
 import type {
-  PlayerStatus,
   PlayerResponse,
   ServerInfoResponse,
   UpdatePlayerRequest,
   UpdateServerRequest,
   OverwriteServerRequest,
-  JoinStatus,
 } from "@/types";
-import { serverApi, workerApi } from "@/api/client";
-import type { ServerFlagField } from "@/constants/serverDetail";
-import {
-  buildChartData,
-  buildFlagUpdate,
-  buildJoinStatusUpdate,
-} from "@/utils/serverDetailHelpers";
+import { errorCode, serverApi } from "@/api/client";
+import { buildChartData, buildFlagUpdate, buildJoinStatusUpdate } from "@/utils/serverDetailHelpers";
 import { useTranslation } from "@/i18n";
 import { ServerInfoCard } from "@/components/serverDetail/ServerInfoCard";
 import { HtmlCard } from "@/components/serverDetail/HtmlCard";
-import { OnlineGraph } from "@/components/serverDetail/OnlineGraph";
 import { PlayersTable } from "@/components/serverDetail/PlayersTable";
-import { Spinner } from "@/components";
+import { ErrorState, Spinner } from "@/components";
+import { serverUpdateKey, useServerStream } from "@/hooks/useServerStream";
 
-export const ServerDetail = () => {
-  const { t } = useTranslation();
-  const { ip } = useParams<{ ip: string }>();
+const OnlineGraph = lazy(() =>
+  import("@/components/serverDetail/OnlineGraph").then((m) => ({ default: m.OnlineGraph })),
+);
+
+const STALE_MS = 10 * 60 * 1000;
+
+const ServerDetailView = ({ ip }: { ip: string }) => {
+  const { t, lang } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [isPinging, setIsPinging] = useState(false);
-  const [showWorkerSelect, setShowWorkerSelect] = useState(false);
-  const [showPingSplit, setShowPingSplit] = useState(false);
-  const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
-  const [editError, setEditError] = useState<string | null>(null);
-  const pingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { isPinging, startPing, stopPing } = useServerStream(ip);
 
-  // -- Queries ---------------------------------------------------------------
-
-  // The dashboard list returns the same full ServerInfo payload as the detail
-  // RPC, so seed from any cached ["servers", filters] page. This paints the
-  // page instantly on navigation from the dashboard; initialDataUpdatedAt
-  // keeps staleTime honest so old list data still refetches in the background,
-  // and the streamServerInfo subscription below overwrites the seed with
-  // authoritative state within one round-trip either way.
   const findCachedServer = () => {
     for (const query of queryClient.getQueryCache().findAll({ queryKey: ["servers"] })) {
       const data = query.state.data as InfiniteData<ServerInfoResponse[]> | undefined;
@@ -58,285 +43,199 @@ export const ServerDetail = () => {
     return undefined;
   };
 
-  const { data: server, isLoading: isInfoLoading } = useQuery({
+  const info = useQuery({
     queryKey: ["server", ip],
-    queryFn: () => serverApi.fetchServerInfo(ip!),
-    enabled: !!ip,
-    staleTime: 10 * 60 * 1000,
+    queryFn: () => serverApi.fetchServerInfo(ip),
+    staleTime: STALE_MS,
     initialData: () => findCachedServer()?.server,
     initialDataUpdatedAt: () => findCachedServer()?.updatedAt,
   });
+  const server = info.data;
+  const serverId = server?.id;
+  const playersKey = ["playerList", serverId];
 
-  const { data: history, isPending: isHistoryPending } = useQuery({
-    queryKey: ["serverData", server?.id],
-    queryFn: () =>
-      serverApi.fetchServerSnapshots({ server_id: server!.id, limit: 100 }),
-    enabled: !!server?.id,
-    staleTime: 10 * 60 * 1000,
+  const history = useQuery({
+    queryKey: ["serverData", serverId],
+    queryFn: () => serverApi.fetchServerSnapshots({ server_id: serverId!, limit: 100 }),
+    enabled: serverId !== undefined,
+    staleTime: STALE_MS,
   });
 
-  const { data: players, isPending: isPlayersPending } = useQuery({
-    queryKey: ["playerList", server?.id],
-    queryFn: () => serverApi.fetchPlayerList({ server_id: server!.id }),
-    enabled: !!server?.id,
-    staleTime: 10 * 60 * 1000,
+  const players = useQuery({
+    queryKey: playersKey,
+    queryFn: () => serverApi.fetchPlayerList({ server_id: serverId! }),
+    enabled: serverId !== undefined,
+    staleTime: STALE_MS,
   });
-
-  const { data: workers } = useQuery({
-    queryKey: ["workers"],
-    queryFn: workerApi.listWorkers,
-    refetchInterval: 3000,
-  });
-  const onlineWorkers = (workers ?? []).filter((w) => w.online);
-
-  // -- Mutations -------------------------------------------------------------
 
   const updateMutation = useMutation({
+    mutationKey: serverUpdateKey(ip),
     mutationFn: (body: UpdateServerRequest) => serverApi.updateServer(body),
-    onMutate: async (body: UpdateServerRequest) => {
+    onMutate: async (body) => {
       await queryClient.cancelQueries({ queryKey: ["server", ip] });
-      const previousServer = queryClient.getQueryData<ServerInfoResponse>(["server", ip]);
-      queryClient.setQueryData<ServerInfoResponse>(["server", ip], (old) => {
-        if (!old) return old;
-        return {
+      const previous = queryClient.getQueryData<ServerInfoResponse>(["server", ip]);
+      queryClient.setQueryData<ServerInfoResponse>(["server", ip], (old) =>
+        old && {
           ...old,
           ...(body.is_checked !== null && { is_checked: body.is_checked }),
           ...(body.join_status !== null && { join_status: body.join_status }),
           ...(body.is_crashed !== null && { is_crashed: body.is_crashed }),
-        };
-      });
-      return { previousServer };
+        },
+      );
+      return { previous };
     },
     onError: (_err, _body, context) => {
-      if (context?.previousServer) {
-        queryClient.setQueryData(["server", ip], context.previousServer);
+      if (context?.previous) queryClient.setQueryData(["server", ip], context.previous);
+      toast.error(t.feedback.updateError);
+    },
+    onSettled: () => {
+      if (queryClient.isMutating({ mutationKey: serverUpdateKey(ip) }) === 1) {
+        queryClient.invalidateQueries({ queryKey: ["server", ip] });
       }
     },
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id: number) => serverApi.deleteServer({ id }),
-    onSuccess: () => {
+    onSuccess: (_data, id) => {
+      queryClient.setQueriesData<InfiniteData<ServerInfoResponse[]>>({ queryKey: ["servers"] }, (old) =>
+        old && { ...old, pages: old.pages.map((page) => page.filter((s) => s.id !== id)) },
+      );
       queryClient.invalidateQueries({ queryKey: ["servers"] });
+      queryClient.invalidateQueries({ queryKey: ["stats"] });
+      queryClient.removeQueries({ queryKey: ["server", ip] });
       navigate("/");
     },
+    onError: () => toast.error(t.feedback.deleteError),
   });
 
   const updatePlayerMutation = useMutation({
     mutationFn: (body: UpdatePlayerRequest) => serverApi.updatePlayer(body),
-    onMutate: async (body: UpdatePlayerRequest) => {
-      const queryKey = ["playerList", server?.id];
-      await queryClient.cancelQueries({ queryKey });
-      const previousPlayers = queryClient.getQueryData<PlayerResponse[]>(queryKey);
-      queryClient.setQueryData<PlayerResponse[]>(queryKey, (old) =>
+    onMutate: async (body) => {
+      await queryClient.cancelQueries({ queryKey: playersKey });
+      const previous = queryClient.getQueryData<PlayerResponse[]>(playersKey);
+      queryClient.setQueryData<PlayerResponse[]>(playersKey, (old) =>
         old?.map((p) => (p.id === body.id ? { ...p, status: body.status } : p)),
       );
-      return { previousPlayers };
+      return { previous };
     },
     onError: (_err, _body, context) => {
-      if (context?.previousPlayers) {
-        queryClient.setQueryData(["playerList", server?.id], context.previousPlayers);
-      }
+      if (context?.previous) queryClient.setQueryData(playersKey, context.previous);
+      toast.error(t.feedback.playerUpdateError);
     },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["players"] }),
   });
 
   const deletePlayerMutation = useMutation({
     mutationFn: (id: number) => serverApi.deletePlayer({ id }),
-    onMutate: async (id: number) => {
-      const queryKey = ["playerList", server?.id];
-      await queryClient.cancelQueries({ queryKey });
-      const previousPlayers = queryClient.getQueryData<PlayerResponse[]>(queryKey);
-      queryClient.setQueryData<PlayerResponse[]>(queryKey, (old) =>
-        old?.filter((p) => p.id !== id),
-      );
-      return { previousPlayers };
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: playersKey });
+      const previous = queryClient.getQueryData<PlayerResponse[]>(playersKey);
+      queryClient.setQueryData<PlayerResponse[]>(playersKey, (old) => old?.filter((p) => p.id !== id));
+      return { previous };
     },
     onError: (_err, _id, context) => {
-      if (context?.previousPlayers) {
-        queryClient.setQueryData(["playerList", server?.id], context.previousPlayers);
-      }
+      if (context?.previous) queryClient.setQueryData(playersKey, context.previous);
+      toast.error(t.feedback.playerDeleteError);
     },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["players"] }),
   });
 
   const overwriteMutation = useMutation({
     mutationFn: (body: OverwriteServerRequest) => serverApi.overwriteServer(body),
     onSuccess: () => {
       setIsEditing(false);
-      setEditError(null);
+      toast.success(t.feedback.saved);
       queryClient.invalidateQueries({ queryKey: ["server", ip] });
-    },
-    onError: () => {
-      setEditError(t.serverInfo.editError);
+      queryClient.invalidateQueries({ queryKey: ["servers"] });
     },
   });
 
-  // -- Live updates ----------------------------------------------------------
-  // Subscribe to server-info pushes while mounted: the stream emits the current
-  // state, then re-emits on every change (manual ping or background re-probe),
-  // so the page reflects new data in real time without a fixed wait.
+  const chartData = history.data ? buildChartData(history.data, lang) : undefined;
 
-  useEffect(() => {
-    if (!ip) return;
-    const controller = new AbortController();
-    let cancelled = false;
-
-    (async () => {
-      while (!cancelled) {
-        try {
-          for await (const info of serverApi.streamServerInfo(ip, controller.signal)) {
-            queryClient.setQueryData<ServerInfoResponse>(["server", ip], info);
-            queryClient.invalidateQueries({ queryKey: ["serverData", info.id] });
-            queryClient.invalidateQueries({ queryKey: ["playerList", info.id] });
-            if (pingTimeoutRef.current) {
-              clearTimeout(pingTimeoutRef.current);
-              pingTimeoutRef.current = null;
-            }
-            setIsPinging(false);
-          }
-        } catch {
-          // Aborts and transient stream errors both land here.
-        }
-        if (cancelled) break;
-        // Brief backoff before reconnecting a dropped stream.
-        await new Promise((r) => setTimeout(r, 2000));
+  const content = () => {
+    if (info.isLoading) {
+      return (
+        <div className="flex items-center justify-center mt-20">
+          <Spinner className="w-8 h-8" />
+        </div>
+      );
+    }
+    if (!server) {
+      if (errorCode(info.error) === Code.NotFound || !info.isError) {
+        return <div className="text-muted text-center mt-20">{t.serverDetail.notFound}</div>;
       }
-    })();
+      return <ErrorState message={t.feedback.loadError} onRetry={() => info.refetch()} />;
+    }
+    return (
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div className="lg:col-span-1 space-y-4 min-w-0">
+          <ServerInfoCard
+            server={server}
+            isPinging={isPinging}
+            isDeletePending={deleteMutation.isPending}
+            isEditing={isEditing}
+            isEditPending={overwriteMutation.isPending}
+            editError={overwriteMutation.isError ? t.serverInfo.editError : null}
+            onFlagToggle={(field) => updateMutation.mutate(buildFlagUpdate(server.ip, field, server[field]))}
+            onJoinStatusChange={(status) => updateMutation.mutate(buildJoinStatusUpdate(server.ip, status))}
+            onPingStart={startPing}
+            onPingFailed={stopPing}
+            onDeleteConfirm={() => deleteMutation.mutate(server.id)}
+            onEditStart={() => {
+              overwriteMutation.reset();
+              setIsEditing(true);
+            }}
+            onEditSave={(data) => overwriteMutation.mutate(data)}
+            onEditCancel={() => setIsEditing(false)}
+          />
+          <HtmlCard title="MOTD" html={server.description_html} />
+          {server.disconnect_reason_html && (
+            <HtmlCard title={t.serverDetail.disconnectReason} html={server.disconnect_reason_html} />
+          )}
+        </div>
 
-    return () => {
-      cancelled = true;
-      controller.abort();
-      if (pingTimeoutRef.current) {
-        clearTimeout(pingTimeoutRef.current);
-        pingTimeoutRef.current = null;
-      }
-    };
-  }, [ip, queryClient]);
-
-  // -- Handlers --------------------------------------------------------------
-
-  const handleFlagToggle = (field: ServerFlagField) => {
-    if (!server) return;
-    updateMutation.mutate(buildFlagUpdate(server.ip, field, server[field]));
+        <div className="lg:col-span-2 space-y-4 min-w-0">
+          <Suspense fallback={<div className="bg-panel border border-border rounded-xl h-80" />}>
+            <OnlineGraph
+              data={chartData}
+              isLoading={history.isPending}
+              isError={history.isError}
+              onRetry={() => history.refetch()}
+            />
+          </Suspense>
+          <PlayersTable
+            players={players.data}
+            isLoading={players.isPending}
+            isError={players.isError}
+            onRetry={() => players.refetch()}
+            onUpdateStatus={(id, status) => updatePlayerMutation.mutate({ id, status })}
+            onDeletePlayer={(id) => deletePlayerMutation.mutate(id)}
+          />
+        </div>
+      </div>
+    );
   };
-
-  const handleJoinStatusChange = (status: JoinStatus) => {
-    if (!server) return;
-    updateMutation.mutate(buildJoinStatusUpdate(server.ip, status));
-  };
-
-  const handlePingRequest = () => {
-    if (!server || isPinging) return;
-    setShowWorkerSelect(true);
-  };
-
-  const handleWorkerSelect = (workerId: string) => {
-    setSelectedWorkerId(workerId);
-    setShowWorkerSelect(false);
-    setShowPingSplit(true);
-  };
-
-  const handlePing = (withConnection: boolean) => {
-    if (!server || isPinging || !selectedWorkerId) return;
-    const serverId = server.id;
-    setShowPingSplit(false);
-    serverApi.pingServer({
-      server_id: serverId,
-      with_connection: withConnection,
-      worker_id: selectedWorkerId,
-    });
-    setIsPinging(true);
-    if (pingTimeoutRef.current) clearTimeout(pingTimeoutRef.current);
-    // Fallback so the spinner can't get stuck if the probe yields no change.
-    pingTimeoutRef.current = setTimeout(() => {
-      setIsPinging(false);
-      pingTimeoutRef.current = null;
-    }, 15000);
-  };
-
-  // -- Derived data ----------------------------------------------------------
-
-  const chartData = history ? buildChartData(history) : undefined;
-
-  // -- Render ----------------------------------------------------------------
 
   return (
-    <div className="flex-1 overflow-y-auto">
+    <div className="flex-1 overflow-y-auto overscroll-contain">
       <div className="px-3 py-3 sm:px-6 sm:py-5 max-w-7xl mx-auto">
         <button
+          type="button"
           onClick={() => navigate(-1)}
-          className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-300 transition-colors mb-5"
+          className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-slate-300 mb-5"
         >
           <ArrowLeft className="w-4 h-4" />
           {t.serverDetail.back}
         </button>
-
-        {isInfoLoading ? (
-          <div className="flex items-center justify-center mt-20">
-            <Spinner className="w-8 h-8 text-indigo-500" />
-          </div>
-        ) : !server ? (
-          <div className="text-slate-500 text-center mt-20">
-            {t.serverDetail.notFound}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-            {/* Left column */}
-            <div className="lg:col-span-1 space-y-4">
-              <ServerInfoCard
-                server={server}
-                isPinging={isPinging}
-                showWorkerSelect={showWorkerSelect}
-                showPingSplit={showPingSplit}
-                workers={onlineWorkers}
-                showDeleteConfirm={showDeleteConfirm}
-                isDeletePending={deleteMutation.isPending}
-                isEditing={isEditing}
-                isEditPending={overwriteMutation.isPending}
-                editError={editError}
-                onFlagToggle={handleFlagToggle}
-                onJoinStatusChange={handleJoinStatusChange}
-                onPingRequest={handlePingRequest}
-                onWorkerSelect={handleWorkerSelect}
-                onPing={handlePing}
-                onDeleteRequest={() => setShowDeleteConfirm(true)}
-                onDeleteCancel={() => setShowDeleteConfirm(false)}
-                onDeleteConfirm={() => deleteMutation.mutate(server.id)}
-                onEditStart={() => {
-                  setIsEditing(true);
-                  setEditError(null);
-                }}
-                onEditSave={(data) => overwriteMutation.mutate(data)}
-                onEditCancel={() => {
-                  setIsEditing(false);
-                  setEditError(null);
-                }}
-              />
-
-              <HtmlCard title="MOTD" html={server.description_html} />
-
-              {server.disconnect_reason_html && (
-                <HtmlCard
-                  title={t.serverDetail.disconnectReason}
-                  html={server.disconnect_reason_html}
-                />
-              )}
-            </div>
-
-            {/* Right column */}
-            <div className="lg:col-span-2 space-y-4">
-              <OnlineGraph data={chartData} isLoading={isHistoryPending} />
-              <PlayersTable
-                players={players}
-                isLoading={isPlayersPending}
-                onUpdateStatus={(id, status: PlayerStatus) =>
-                  updatePlayerMutation.mutate({ id, status })
-                }
-                onDeletePlayer={(id) => deletePlayerMutation.mutate(id)}
-              />
-            </div>
-          </div>
-        )}
+        {content()}
       </div>
     </div>
   );
+};
+
+export const ServerDetail = () => {
+  const { ip } = useParams<{ ip: string }>();
+  if (!ip) return null;
+  return <ServerDetailView key={ip} ip={ip} />;
 };

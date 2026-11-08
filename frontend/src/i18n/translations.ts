@@ -2,6 +2,89 @@ import type { Locale } from "date-fns";
 
 export interface Translations {
   dateFnsLocale: Locale;
+  common: {
+    menu: string;
+    close: string;
+    loading: string;
+    retry: string;
+    notAvailable: string;
+    on: string;
+    off: string;
+    somethingWrong: string;
+    unexpectedError: string;
+    tryAgain: string;
+    backendUnreachable: string;
+    pageNotFound: string;
+    goToDashboard: string;
+    copyFailed: string;
+    copied: string;
+    cancel: string;
+    confirm: string;
+    optional: string;
+    mb: string;
+    ms: string;
+  };
+  card: {
+    mods: string;
+    cracked: string;
+    copyAddress: string;
+  };
+  toolbar: {
+    copyLink: string;
+    linkCopied: string;
+    density: string;
+    comfortable: string;
+    compact: string;
+    emptyFiltered: string;
+    clearFilters: string;
+    loadMoreError: string;
+    search: string;
+  };
+  feedback: {
+    targetQueued: string;
+    bulkValid: (n: number) => string;
+    pingError: string;
+    pingCancel: string;
+    updateError: string;
+    deleteError: string;
+    playerUpdateError: string;
+    playerDeleteError: string;
+    loadError: string;
+    historyError: string;
+    historyEmpty: string;
+    playersError: string;
+    statsError: string;
+    workersError: string;
+    rename: string;
+    saved: string;
+    chartSummary: (points: number, peak: number) => string;
+  };
+  palette: {
+    open: string;
+    placeholder: string;
+    pages: string;
+    servers: string;
+    actions: string;
+    searchDashboard: (query: string) => string;
+    empty: string;
+    searching: string;
+  };
+  shortcuts: {
+    title: string;
+    open: string;
+    palette: string;
+    focusSearch: string;
+    help: string;
+    goDashboard: string;
+    goStats: string;
+    goPlayers: string;
+    goWorkers: string;
+    then: string;
+  };
+  session: {
+    logout: string;
+    updateError: string;
+  };
   dashboard: {
     title: string;
     all: string;

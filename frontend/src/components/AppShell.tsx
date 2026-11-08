@@ -1,137 +1,208 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
-import { LayoutDashboard, BarChart3, Users, Cpu, Menu, X, RefreshCw } from "lucide-react";
+import { Code } from "@connectrpc/connect";
+import { toast } from "sonner";
+import { LayoutDashboard, BarChart3, Users, Cpu, Menu, X, RefreshCw, LogOut, Search, Keyboard } from "lucide-react";
 import { cn } from "@/cn";
-import { systemApi } from "@/api/client";
+import { errorCode, logout, systemApi } from "@/api/client";
 import { LanguageSwitcher } from "./LanguageSwitcher";
-import { Wordmark } from "@/components";
+import { Drawer } from "./Drawer";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { CommandPalette } from "./CommandPalette";
+import { ShortcutsHelp } from "./ShortcutsHelp";
+import { Kbd, Wordmark } from "@/components";
 import { useTranslation } from "@/i18n";
+import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 
-interface AppShellProps {
-  children: React.ReactNode;
+const RESTART_CODES = new Set([Code.Unavailable, Code.Unknown, Code.Canceled, Code.DeadlineExceeded, Code.Aborted]);
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const navLinkClass = ({ isActive }: { isActive: boolean }) =>
+  cn(
+    "flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium border transition-colors duration-150",
+    isActive
+      ? "bg-indigo-600/20 text-indigo-300 border-indigo-600/30"
+      : "text-slate-400 border-transparent hover:text-slate-200 hover:bg-white/5",
+  );
+
+interface SidebarProps {
+  onClose?: () => void;
+  onSearch: () => void;
+  onHelp: () => void;
+  onRequestUpdate: () => void;
+  updateBusy: boolean;
+  updateStarted: boolean;
+  waitingRestart: boolean;
 }
 
-export const AppShell = ({ children }: AppShellProps) => {
+const Sidebar = ({ onClose, onSearch, onHelp, onRequestUpdate, updateBusy, updateStarted, waitingRestart }: SidebarProps) => {
   const { t } = useTranslation();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [waitingRestart, setWaitingRestart] = useState(false);
+  const links = [
+    { to: "/", label: t.dashboard.title, icon: LayoutDashboard },
+    { to: "/stats", label: t.stats.title, icon: BarChart3 },
+    { to: "/players", label: t.players.title, icon: Users },
+    { to: "/workers", label: t.workers.title, icon: Cpu },
+  ];
 
-  // Triggers a watchtower run (pull new images + recreate containers). Shared by
-  // the desktop and mobile sidebars, so both reflect the in-flight state.
-  // The run usually recreates the backend itself, killing this request
-  // mid-flight — so on error we assume the stack is restarting, ping the
-  // backend until it answers again, then reload to pick up the new build.
-  const update = useMutation({
-    mutationFn: systemApi.triggerUpdate,
-    onError: async () => {
-      setWaitingRestart(true);
-      for (;;) {
-        try {
-          await systemApi.ping();
-          break;
-        } catch {
-          await new Promise((resolve) => setTimeout(resolve, 2000));
-        }
-      }
-      window.location.reload();
-    },
-  });
-  const updateBusy = update.isPending || waitingRestart;
-
-  const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    cn(
-      "flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors",
-      isActive
-        ? "bg-indigo-600/20 text-indigo-300 border border-indigo-600/30"
-        : "text-slate-400 hover:text-slate-200 hover:bg-white/5",
-    );
-
-  const sidebarContent = (onNav?: () => void) => (
+  return (
     <>
       <div className="px-5 py-5 border-b border-border flex items-center justify-between">
         <Wordmark className="text-lg" />
-        {onNav && (
-          <button
-            onClick={onNav}
-            className="p-1 text-slate-400 hover:text-slate-200 md:hidden"
-          >
+        {onClose && (
+          <button type="button" onClick={onClose} aria-label={t.common.close} className="p-1 text-slate-400 hover:text-slate-200">
             <X className="w-5 h-5" />
           </button>
         )}
       </div>
 
-      <nav className="flex-1 px-3 py-4 space-y-1">
-        <NavLink to="/" end className={navLinkClass} onClick={onNav}>
-          <LayoutDashboard className="w-4 h-4 flex-shrink-0" />
-          {t.dashboard.title}
-        </NavLink>
-        <NavLink to="/stats" className={navLinkClass} onClick={onNav}>
-          <BarChart3 className="w-4 h-4 flex-shrink-0" />
-          {t.stats.title}
-        </NavLink>
-        <NavLink to="/players" className={navLinkClass} onClick={onNav}>
-          <Users className="w-4 h-4 flex-shrink-0" />
-          {t.players.title}
-        </NavLink>
-        <NavLink to="/workers" className={navLinkClass} onClick={onNav}>
-          <Cpu className="w-4 h-4 flex-shrink-0" />
-          {t.workers.title}
-        </NavLink>
+      <div className="px-3 pt-3">
+        <button
+          type="button"
+          onClick={onSearch}
+          className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm bg-surface border border-border text-faint hover:text-slate-300 hover:border-border-hover"
+        >
+          <Search className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">{t.toolbar.search}</span>
+          <span className="ml-auto hidden md:flex gap-0.5">
+            <Kbd>Ctrl</Kbd>
+            <Kbd>K</Kbd>
+          </span>
+        </button>
+      </div>
+
+      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+        {links.map(({ to, label, icon: Icon }) => (
+          <NavLink key={to} to={to} end={to === "/"} className={navLinkClass} onClick={onClose}>
+            <Icon className="w-4 h-4 shrink-0" />
+            {label}
+          </NavLink>
+        ))}
       </nav>
 
-      <div className="px-3 py-4 border-t border-border space-y-2">
+      <div className="px-3 py-4 border-t border-border space-y-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <button
-          onClick={() => {
-            if (window.confirm(t.system.updateConfirm)) update.mutate();
-          }}
+          type="button"
+          onClick={onRequestUpdate}
           disabled={updateBusy}
-          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium bg-indigo-600/20 border border-indigo-600/40 text-indigo-300 hover:bg-indigo-600/30 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium bg-indigo-600/20 border border-indigo-600/40 text-indigo-300 hover:bg-indigo-600/30 disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          <RefreshCw className={cn("w-4 h-4 flex-shrink-0", updateBusy && "animate-spin")} />
+          <RefreshCw className={cn("w-4 h-4 shrink-0", updateBusy && "animate-spin")} />
           {updateBusy ? t.system.updating : t.system.updateStack}
         </button>
-        {update.isSuccess && (
-          <p className="text-xs text-green-400 text-center">{t.system.updateStarted}</p>
+        {updateStarted && (
+          <p role="status" className="enter text-xs text-green-400 text-center">
+            {t.system.updateStarted}
+          </p>
         )}
         {waitingRestart && (
-          <p className="text-xs text-amber-400 text-center">{t.system.updateWaiting}</p>
+          <p role="status" className="enter text-xs text-amber-400 text-center">
+            {t.system.updateWaiting}
+          </p>
         )}
         <LanguageSwitcher />
+        <div className="flex gap-1">
+          <button
+            type="button"
+            onClick={onHelp}
+            title={t.shortcuts.open}
+            aria-label={t.shortcuts.open}
+            className="hidden md:flex p-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/5"
+          >
+            <Keyboard className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={logout}
+            className="flex-1 flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-slate-400 hover:text-slate-200 hover:bg-white/5"
+          >
+            <LogOut className="w-4 h-4 shrink-0" />
+            {t.session.logout}
+          </button>
+        </div>
       </div>
     </>
   );
+};
+
+export const AppShell = ({ children }: { children: React.ReactNode }) => {
+  const { t } = useTranslation();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [waitingRestart, setWaitingRestart] = useState(false);
+  const [confirmUpdate, setConfirmUpdate] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+
+  const togglePalette = useCallback(() => setPaletteOpen((o) => !o), []);
+  const openHelp = useCallback(() => setHelpOpen(true), []);
+  useGlobalShortcuts(togglePalette, openHelp);
+
+  const update = useMutation({
+    mutationFn: systemApi.triggerUpdate,
+    onError: async (error) => {
+      const code = errorCode(error);
+      if (code === null || !RESTART_CODES.has(code)) {
+        toast.error(t.session.updateError);
+        return;
+      }
+      setWaitingRestart(true);
+      for (;;) {
+        await wait(2000);
+        try {
+          await systemApi.ping();
+          break;
+        } catch {
+          continue;
+        }
+      }
+      window.location.reload();
+    },
+  });
+
+  const sidebarProps = {
+    onSearch: () => {
+      setSidebarOpen(false);
+      setPaletteOpen(true);
+    },
+    onHelp: openHelp,
+    onRequestUpdate: () => setConfirmUpdate(true),
+    updateBusy: update.isPending || waitingRestart,
+    updateStarted: update.isSuccess,
+    waitingRestart,
+  };
 
   return (
-    <div className="flex h-screen flex-col md:flex-row">
-      {/* Mobile header */}
-      <header className="flex md:hidden items-center px-4 h-12 bg-panel border-b border-border flex-shrink-0">
-        <button
-          onClick={() => setSidebarOpen(true)}
-          className="p-1 text-slate-400 hover:text-slate-200 mr-3"
-        >
+    <div className="flex h-dvh flex-col md:flex-row">
+      <header className="flex md:hidden items-center gap-3 px-4 box-content h-12 pt-[env(safe-area-inset-top)] bg-panel border-b border-border shrink-0">
+        <button type="button" onClick={() => setSidebarOpen(true)} aria-label={t.common.menu} className="p-1 text-slate-400 hover:text-slate-200">
           <Menu className="w-5 h-5" />
         </button>
         <Wordmark className="text-base" />
+        <button type="button" onClick={togglePalette} aria-label={t.toolbar.search} className="ml-auto p-1 text-slate-400 hover:text-slate-200">
+          <Search className="w-5 h-5" />
+        </button>
       </header>
 
-      {/* Desktop sidebar */}
-      <aside className="hidden md:flex w-56 flex-shrink-0 bg-panel border-r border-border flex-col">
-        {sidebarContent()}
+      <aside className="hidden md:flex w-56 shrink-0 bg-panel border-r border-border flex-col">
+        <Sidebar {...sidebarProps} />
       </aside>
 
-      {/* Mobile sidebar overlay */}
-      <div
-        className={`fixed inset-0 z-40 bg-black/60 md:hidden transition-opacity duration-200 ${sidebarOpen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"}`}
-        onClick={() => setSidebarOpen(false)}
+      <Drawer isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} label={t.dashboard.title}>
+        <div className="w-56 bg-panel border-r border-border flex flex-col h-dvh">
+          <Sidebar {...sidebarProps} onClose={() => setSidebarOpen(false)} />
+        </div>
+      </Drawer>
+
+      <main className="flex-1 overflow-hidden flex flex-col min-w-0">{children}</main>
+
+      <ConfirmDialog
+        isOpen={confirmUpdate}
+        title={t.system.updateConfirm}
+        onClose={() => setConfirmUpdate(false)}
+        onConfirm={() => update.mutate()}
       />
-      <aside className={`fixed inset-y-0 left-0 z-50 w-56 bg-panel border-r border-border flex flex-col md:hidden transition-transform duration-200 ease-in-out ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
-        {sidebarContent(() => setSidebarOpen(false))}
-      </aside>
-
-      <main className="flex-1 overflow-hidden flex flex-col min-w-0">
-        {children}
-      </main>
+      {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} onShowHelp={openHelp} />}
+      <ShortcutsHelp isOpen={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>
   );
 };

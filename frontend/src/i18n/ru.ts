@@ -1,8 +1,98 @@
 import { ru as ruLocale } from "date-fns/locale";
 import type { Translations } from "./translations";
 
+const rules = new Intl.PluralRules("ru");
+
+const plural = (n: number, one: string, few: string, many: string) => {
+  const form = rules.select(n);
+  return `${n} ${form === "one" ? one : form === "few" ? few : many}`;
+};
+
 export const ru: Translations = {
   dateFnsLocale: ruLocale,
+  common: {
+    menu: "Меню",
+    close: "Закрыть",
+    loading: "Загрузка",
+    retry: "Повторить",
+    notAvailable: "Н/Д",
+    on: "ВКЛ",
+    off: "ВЫКЛ",
+    somethingWrong: "Что-то пошло не так",
+    unexpectedError: "Произошла непредвиденная ошибка.",
+    tryAgain: "Попробовать снова",
+    backendUnreachable: "Не удалось связаться с сервером.",
+    pageNotFound: "Страница не найдена",
+    goToDashboard: "На дашборд",
+    copyFailed: "Не удалось скопировать",
+    copied: "Скопировано",
+    cancel: "Отмена",
+    confirm: "Подтвердить",
+    optional: "необязательно",
+    mb: "МБ",
+    ms: "мс",
+  },
+  card: {
+    mods: "Моды",
+    cracked: "Пиратский",
+    copyAddress: "Скопировать адрес",
+  },
+  toolbar: {
+    copyLink: "Скопировать ссылку на эти фильтры",
+    linkCopied: "Ссылка скопирована",
+    density: "Плотность карточек",
+    comfortable: "Обычная",
+    compact: "Компактная",
+    emptyFiltered: "Нет серверов по этим фильтрам",
+    clearFilters: "Сбросить фильтры",
+    loadMoreError: "Не удалось загрузить ещё",
+    search: "Поиск",
+  },
+  feedback: {
+    targetQueued: "Цель поставлена в очередь сканирования",
+    bulkValid: (n) => `${plural(n, "корректный адрес", "корректных адреса", "корректных адресов")}`,
+    pingError: "Не удалось отправить пинг",
+    pingCancel: "Отмена",
+    updateError: "Не удалось сохранить изменение",
+    deleteError: "Не удалось удалить сервер",
+    playerUpdateError: "Не удалось обновить игрока",
+    playerDeleteError: "Не удалось удалить игрока",
+    loadError: "Не удалось загрузить сервер",
+    historyError: "Не удалось загрузить историю игроков",
+    historyEmpty: "История пока не записана",
+    playersError: "Не удалось загрузить игроков",
+    statsError: "Не удалось загрузить статистику",
+    workersError: "Не удалось загрузить воркеры",
+    rename: "Переименовать воркер",
+    saved: "Сохранено",
+    chartSummary: (points, peak) => `Число игроков, замеров: ${points}, пик: ${peak}`,
+  },
+  palette: {
+    open: "Поиск и переход…",
+    placeholder: "Поиск серверов и страниц…",
+    pages: "Страницы",
+    servers: "Серверы",
+    actions: "Действия",
+    searchDashboard: (query) => `Фильтровать дашборд по «${query}»`,
+    empty: "Ничего не найдено",
+    searching: "Поиск…",
+  },
+  shortcuts: {
+    title: "Горячие клавиши",
+    open: "Горячие клавиши",
+    palette: "Открыть палитру команд",
+    focusSearch: "Перейти к поиску",
+    help: "Показать этот список",
+    goDashboard: "Перейти на дашборд",
+    goStats: "Перейти к статистике",
+    goPlayers: "Перейти к игрокам",
+    goWorkers: "Перейти к воркерам",
+    then: "затем",
+  },
+  session: {
+    logout: "Выйти",
+    updateError: "Не удалось запустить обновление",
+  },
   dashboard: {
     title: "Дашборд",
     all: "Всего",
@@ -65,11 +155,11 @@ export const ru: Translations = {
     title: "Массовый импорт целей",
     placeholder: "Вставьте IP-адреса, по одному на строку\n192.168.1.1:25565\n10.0.0.1",
     parse: "Разобрать",
-    importN: (n) => `Импортировать ${n} серверов`,
+    importN: (n) => `Импортировать ${plural(n, "сервер", "сервера", "серверов")}`,
     importing: "Импортирую...",
-    success: (n) => `Импортировано ${n} целей`,
+    success: (n) => `Импортировано: ${plural(n, "цель", "цели", "целей")}`,
     error: "Ошибка импорта. Проверьте формат.",
-    invalidLines: (n) => `${n} строк пропущено (неверный формат)`,
+    invalidLines: (n) => `Пропущено: ${plural(n, "строка", "строки", "строк")} (неверный формат)`,
     quickMode: "Быстрое сканирование",
   },
   serverGrid: {

@@ -10,15 +10,26 @@ const STORAGE_KEY = "lang";
 export const TRANSLATIONS: Record<Language, Translations> = { en, ru };
 
 export function detectLanguage(): Language {
-  const saved = localStorage.getItem(STORAGE_KEY) as Language | null;
-  if (saved && saved in TRANSLATIONS) return saved;
+  const isLanguage = (v: string | null): v is Language =>
+    v !== null && Object.hasOwn(TRANSLATIONS, v);
+
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (isLanguage(saved)) return saved;
+  } catch {
+    // storage blocked: fall through to the browser language
+  }
 
   const browserLang = navigator.language.split("-")[0];
-  return browserLang in TRANSLATIONS ? (browserLang as Language) : "en";
+  return isLanguage(browserLang) ? browserLang : "en";
 }
 
 export function storeLanguage(lang: Language) {
-  localStorage.setItem(STORAGE_KEY, lang);
+  try {
+    localStorage.setItem(STORAGE_KEY, lang);
+  } catch {
+    return;
+  }
 }
 
 export interface LanguageContextValue {

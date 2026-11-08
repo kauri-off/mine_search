@@ -10,6 +10,19 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
     },
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'react', test: /node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/ },
+            { name: 'rpc', test: /node_modules[\\/]@(connectrpc|bufbuild)[\\/]|src[\\/]gen[\\/]/ },
+            { name: 'ui', test: /node_modules[\\/](@headlessui|@floating-ui|@react-aria|@tanstack|sonner)[\\/]/ },
+          ],
+        },
+      },
+    },
+  },
   preview: {
     port: 8080,
     strictPort: true,

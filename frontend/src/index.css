@@ -1,11 +1,5 @@
 @import "tailwindcss";
 
-/* Design tokens. The March-2026 rewrite referred to "design tokens" but the
-   palette was in fact hardcoded hex literals repeated across dozens of files.
-   These are the real thing: Tailwind v4 `@theme` colors, which both generate
-   utility classes (`bg-panel`, `border-border`, `text-muted`, …) and expose
-   CSS custom properties (`var(--color-panel)`) for use in inline styles and
-   chart props. Change a surface color here, not in 60 files. */
 @theme {
   --color-app: #0a0a0f;
   --color-app-elevated: #0d0d14;
@@ -14,5 +8,182 @@
   --color-border: #2a2a3a;
   --color-border-hover: #3a3a4a;
   --color-accent: #6366f1;
-  --color-muted: #64748b;
+  --color-muted: #8a97ac;
+  --color-faint: #7f8ca2;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --animate-spin: spin 0.75s linear infinite;
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}
+
+@layer base {
+  :where(a, button, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-indigo-400);
+    outline-offset: 2px;
+  }
+}
+
+html {
+  color-scheme: dark;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+button {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+button:not([role="radio"], [role="switch"]),
+.press {
+  transition-property: color, background-color, border-color, opacity, transform;
+  transition-duration: 150ms, 150ms, 150ms, 150ms, 160ms;
+  transition-timing-function: ease, ease, ease, ease, var(--ease-out);
+}
+
+button:not([role="radio"], [role="switch"], :disabled):active,
+.press:active {
+  transform: scale(0.97);
+}
+
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+.enter {
+  transition: opacity 150ms var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.overlay-fade {
+  transition: opacity 200ms var(--ease-out);
+}
+
+.overlay-fade[data-closed] {
+  opacity: 0;
+}
+
+.overlay-fade[data-leave] {
+  transition-duration: 150ms;
+}
+
+.modal-panel {
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 200ms var(--ease-out);
+}
+
+.modal-panel[data-closed] {
+  opacity: 0;
+  transform: scale(0.96);
+}
+
+.modal-panel[data-leave] {
+  transition-duration: 150ms;
+}
+
+.drawer-panel {
+  transition: transform 300ms var(--ease-drawer);
+}
+
+.drawer-panel[data-closed] {
+  transform: translateX(-100%);
+}
+
+.drawer-panel[data-leave] {
+  transition-duration: 200ms;
+}
+
+.menu-panel {
+  transform-origin: bottom center;
+  transition:
+    opacity 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+.menu-panel[data-closed] {
+  opacity: 0;
+  transform: scale(0.96);
+}
+
+.segment-pill {
+  transition:
+    transform 160ms var(--ease-in-out),
+    background-color 150ms ease;
+}
+
+.icon-swap {
+  transition:
+    opacity 150ms var(--ease-out),
+    transform 150ms var(--ease-out),
+    filter 150ms var(--ease-out);
+}
+
+.icon-swap[data-hidden="true"] {
+  opacity: 0;
+  transform: scale(0.6);
+  filter: blur(2px);
+}
+
+.progress-fill {
+  transform-origin: left;
+  transition: transform 300ms var(--ease-out);
+}
+
+.motd {
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button:not([role="radio"], [role="switch"], :disabled):active,
+  .press:active {
+    transform: none;
+  }
+
+  .modal-panel[data-closed],
+  .menu-panel[data-closed],
+  .icon-swap[data-hidden="true"] {
+    transform: none;
+    filter: none;
+  }
+
+  .drawer-panel {
+    transition: opacity 200ms ease;
+  }
+
+  .drawer-panel[data-closed] {
+    transform: none;
+    opacity: 0;
+  }
+
+  .segment-pill,
+  .progress-fill {
+    transition: background-color 150ms ease;
+  }
+
+  .animate-pulse {
+    animation: none;
+  }
 }

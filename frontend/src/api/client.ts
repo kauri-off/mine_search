@@ -44,12 +44,26 @@ const authInterceptor: Interceptor = (next) => async (req) => {
     if (e instanceof ConnectError && e.code === Code.Unauthenticated) {
       clearToken();
       if (!window.location.pathname.startsWith("/login")) {
-        window.location.href = "/login";
+        const next = window.location.pathname + window.location.search;
+        window.location.href = `/login?next=${encodeURIComponent(next)}`;
       }
     }
     throw e;
   }
 };
+
+export const logout = () => {
+  clearToken();
+  window.location.href = "/login";
+};
+
+export const safeNextPath = (next: string | null): string => {
+  if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return "/";
+  return next.startsWith("/login") ? "/" : next;
+};
+
+export const errorCode = (e: unknown): Code | null =>
+  e instanceof ConnectError ? e.code : null;
 
 const transport = createGrpcWebTransport({
   baseUrl: window.location.origin,
