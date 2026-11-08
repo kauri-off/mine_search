@@ -38,6 +38,8 @@ pub struct ServerModel {
     pub updated_at: chrono::DateTime<Utc>,
     pub favicon: Option<String>,
     pub ping: Option<i64>,
+    pub players_online: i16,
+    pub players_max: i16,
 }
 
 #[derive(Queryable, Selectable, Identifiable, Clone)]
@@ -67,6 +69,8 @@ pub struct ServerInsert<'a> {
     pub requires_mods: bool,
     pub favicon: Option<&'a str>,
     pub ping: Option<i64>,
+    pub players_online: i16,
+    pub players_max: i16,
 }
 
 #[derive(Insertable, AsChangeset)]
@@ -83,10 +87,13 @@ pub struct ServerUpdate<'a> {
     pub requires_mods: bool,
     pub favicon: Option<&'a str>,
     pub ping: Option<i64>,
+    pub players_online: i16,
+    pub players_max: i16,
 }
 
-#[derive(Insertable, AsChangeset)]
+#[derive(AsChangeset)]
 #[diesel(table_name = crate::schema::servers)]
+#[diesel(treat_none_as_null = true)]
 #[diesel(check_for_backend(diesel::pg::Pg))]
 pub struct ServerExtraUpdate {
     pub is_online_mode: bool,

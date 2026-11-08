@@ -31,6 +31,9 @@ lazy_static = "1.5.0"
 # HTTP API over the docker network. default-features=false drops the TLS backends.
 reqwest = { version = "0.13.4", default-features = false }
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
 # Windows has no system libpq, so we compile it from source. `bundled_without_openssl`
 # skips libpq's TLS support, which avoids pulling in (and source-building) openssl-sys
 # entirely. Local dev talks to a non-TLS Postgres, so no TLS is needed here. Linux/Docker

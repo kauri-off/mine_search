@@ -1,8 +1,4 @@
-//! WorkerControl gRPC service: the worker-facing control plane. Workers dial in
-//! and open the `Session` stream; the backend persists their results and pushes
-//! commands. `FetchUpdateTargets` serves the per-cycle re-probe list.
-
-use std::{pin::Pin, sync::Arc};
+use std::{pin::Pin, sync::Arc, time::Duration};
 
 use futures::Stream;
 use proto::worker::{
@@ -14,20 +10,37 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
 
-use crate::{auth, persistence, server_filters::ServerFilters, state::AppState};
+use crate::{
+    auth, persistence,
+    registry::CommandSender,
+    server_filters::{self, ServerFilters},
+    state::AppState,
+};
 
-/// Capacity of the per-session result queue feeding the writer task. Sized to
-/// absorb short DB hiccups; on overflow results are dropped and replayed from
-/// the worker's outbox.
 const WRITER_QUEUE: usize = 1024;
+const UPDATE_TARGET_BATCH: i64 = 1000;
+const ACK_SEND_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_WORKER_ID_CHARS: usize = 128;
+const MAX_WORKER_NAME_CHARS: usize = 128;
 
 pub struct WorkerService {
     pub state: Arc<AppState>,
 }
 
-/// Rows per keyset page when streaming update targets. Big enough to amortise
-/// round-trips, small enough that each page is a bounded gRPC message.
-const UPDATE_TARGET_BATCH: i64 = 1000;
+fn validate_register(id: &str, name: Option<&str>) -> Result<(), Status> {
+    if id.is_empty() || id.chars().count() > MAX_WORKER_ID_CHARS {
+        return Err(Status::invalid_argument("invalid worker_id"));
+    }
+    if name.is_some_and(|n| n.chars().count() > MAX_WORKER_NAME_CHARS) {
+        return Err(Status::invalid_argument("worker name too long"));
+    }
+    Ok(())
+}
+
+fn internal_stream_error(context: &str, e: impl std::fmt::Display) -> Status {
+    tracing::error!("{context}: {e}");
+    Status::internal("database error")
+}
 
 #[tonic::async_trait]
 impl WorkerControl for WorkerService {
@@ -48,11 +61,6 @@ impl WorkerControl for WorkerService {
         tokio::spawn(async move {
             let mut worker_id: Option<String> = None;
 
-            // Persistence runs on a dedicated writer task fed by this channel, so
-            // a slow/unreachable DB never blocks the read loop below (which also
-            // processes heartbeats — a stall there would make the worker look
-            // offline). Results that don't fit are dropped; the worker's outbox
-            // replays anything left un-acked.
             let (result_tx, result_rx) = mpsc::channel::<ScanResult>(WRITER_QUEUE);
             let writer = tokio::spawn(writer_task(state.clone(), cmd_tx.clone(), result_rx));
 
@@ -60,7 +68,16 @@ impl WorkerControl for WorkerService {
                 match inbound.message().await {
                     Ok(Some(msg)) => match msg.kind {
                         Some(worker_message::Kind::Register(reg)) => {
+                            if let Err(status) =
+                                validate_register(&reg.worker_id, reg.name.as_deref())
+                            {
+                                let _ = cmd_tx.send(Err(status)).await;
+                                break;
+                            }
                             let id = reg.worker_id.clone();
+                            if let Some(previous) = worker_id.as_ref().filter(|p| **p != id) {
+                                state.registry.mark_offline(previous, &cmd_tx).await;
+                            }
                             let config = reg.config.unwrap_or_default();
                             let effective = state
                                 .registry
@@ -68,8 +85,6 @@ impl WorkerControl for WorkerService {
                                 .await;
                             worker_id = Some(id.clone());
                             tracing::info!(worker = %id, "worker registered");
-                            // Echo the effective config so a worker re-tuned by the
-                            // operator while it was offline picks the change back up.
                             let _ = cmd_tx
                                 .send(Ok(ServerCommand {
                                     cmd: Some(server_command::Cmd::SetConfig(effective)),
@@ -78,7 +93,7 @@ impl WorkerControl for WorkerService {
                         }
                         Some(worker_message::Kind::Heartbeat(hb)) => {
                             if let (Some(id), Some(metrics)) = (worker_id.as_ref(), hb.metrics) {
-                                state.registry.heartbeat(id, metrics).await;
+                                state.registry.heartbeat(id, &cmd_tx, metrics).await;
                             }
                         }
                         Some(worker_message::Kind::Result(result)) => {
@@ -100,13 +115,12 @@ impl WorkerControl for WorkerService {
                 }
             }
 
-            // Close the queue so the writer task drains and exits.
             drop(result_tx);
             let _ = writer.await;
 
             if let Some(id) = worker_id {
                 tracing::info!(worker = %id, "worker disconnected");
-                state.registry.mark_offline(&id).await;
+                state.registry.mark_offline(&id, &cmd_tx).await;
             }
         });
 
@@ -130,14 +144,15 @@ impl WorkerControl for WorkerService {
             .map(|c| c.update_with_connection)
             .unwrap_or(false);
 
-        // Which existing servers this cycle re-probes. Absent filter = re-probe all.
-        let filters: ServerFilters = req.filter.as_ref().map(ServerFilters::from).unwrap_or_default();
+        if let Some(filter) = req.filter.as_ref() {
+            server_filters::validate_join_status(filter.join_status.as_deref())?;
+        }
+        let filters: ServerFilters = req
+            .filter
+            .as_ref()
+            .map(ServerFilters::from)
+            .unwrap_or_default();
 
-        // Page through the servers table and stream one target per row. Each
-        // batch re-acquires (and releases) a pooled connection, so a slow worker
-        // draining the stream never pins a connection for the whole cycle. The
-        // leading frame carries the total count so the worker's progress has a
-        // fixed denominator from the start.
         let (tx, rx) = mpsc::channel::<Result<FetchUpdateTargetsResponse, Status>>(256);
         let state = self.state.clone();
         tokio::spawn(async move {
@@ -145,7 +160,7 @@ impl WorkerControl for WorkerService {
                 Ok(n) => n.max(0) as u64,
                 Err(e) => {
                     let _ = tx
-                        .send(Err(Status::internal(format!("db error: {e}"))))
+                        .send(Err(internal_stream_error("update targets", e)))
                         .await;
                     return;
                 }
@@ -157,7 +172,7 @@ impl WorkerControl for WorkerService {
                 .await
                 .is_err()
             {
-                return; // worker dropped the stream
+                return;
             }
 
             let mut after_id: Option<i32> = None;
@@ -173,7 +188,7 @@ impl WorkerControl for WorkerService {
                     Ok(rows) => rows,
                     Err(e) => {
                         let _ = tx
-                            .send(Err(Status::internal(format!("db error: {e}"))))
+                            .send(Err(internal_stream_error("update targets", e)))
                             .await;
                         return;
                     }
@@ -194,7 +209,7 @@ impl WorkerControl for WorkerService {
                         .await
                         .is_err()
                     {
-                        return; // worker dropped the stream
+                        return;
                     }
                 }
 
@@ -208,13 +223,9 @@ impl WorkerControl for WorkerService {
     }
 }
 
-/// Drains the per-session result queue, persisting each result and acking it
-/// back to the worker once durable. Persist failures are logged and left
-/// un-acked, so the worker replays them later. Exits when the queue is closed
-/// (the session ended).
 async fn writer_task(
     state: Arc<AppState>,
-    cmd_tx: mpsc::Sender<Result<ServerCommand, Status>>,
+    cmd_tx: CommandSender,
     mut result_rx: mpsc::Receiver<ScanResult>,
 ) {
     while let Some(result) = result_rx.recv().await {
@@ -236,17 +247,32 @@ async fn writer_task(
                 if let Some(server_id) = maybe_id {
                     state.events.notify(server_id);
                 }
-                // Ack even on `None` (replay / vanished server): the result is
-                // durably accounted for, so the worker should drop it.
+                // A replay or vanished server is still accounted for, so it is acked too.
                 if !result_id.is_empty() {
                     let _ = cmd_tx
-                        .send(Ok(ServerCommand {
-                            cmd: Some(server_command::Cmd::Ack(Ack { result_id })),
-                        }))
+                        .send_timeout(
+                            Ok(ServerCommand {
+                                cmd: Some(server_command::Cmd::Ack(Ack { result_id })),
+                            }),
+                            ACK_SEND_TIMEOUT,
+                        )
                         .await;
                 }
             }
             Err(e) => tracing::error!("failed to persist scan result: {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn register_rejects_empty_or_oversized_identity() {
+        assert!(validate_register("id", Some("name")).is_ok());
+        assert!(validate_register("", None).is_err());
+        assert!(validate_register(&"x".repeat(MAX_WORKER_ID_CHARS + 1), None).is_err());
+        assert!(validate_register("id", Some(&"x".repeat(MAX_WORKER_NAME_CHARS + 1))).is_err());
     }
 }

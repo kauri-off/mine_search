@@ -59,10 +59,10 @@ impl Config {
 
 fn config_path() -> PathBuf {
     let args: Vec<String> = env::args().collect();
-    if let Some(pos) = args.iter().position(|a| a == "--config") {
-        if let Some(val) = args.get(pos + 1) {
-            return PathBuf::from(val);
-        }
+    if let Some(pos) = args.iter().position(|a| a == "--config")
+        && let Some(val) = args.get(pos + 1)
+    {
+        return PathBuf::from(val);
     }
     if let Ok(val) = env::var("CONFIG_PATH") {
         return PathBuf::from(val);

@@ -1,27 +1,14 @@
-//! Database writes for results streamed in from workers. The backend is the
-//! sole writer and workers only report structured outcomes.
-//!
-//! Delivery from workers is at-least-once (they replay un-acked results on
-//! reconnect / a periodic sweep), so every write is made idempotent: each
-//! result carries a stable `result_id`, recorded in `processed_results` as the
-//! first statement of the write transaction. A result whose id is already
-//! present is a replay and is skipped (returning `Ok(None)`), which keeps the
-//! append-only `player_count_snapshots` from accumulating duplicates. All
-//! statements for one result run on a single connection inside one transaction,
-//! so a mid-write failure rolls back cleanly with no partial state.
-
 use std::time::Duration;
 
 use crate::{
-    chat::ChatObject,
     models::{
         player_count_snapshots::SnapshotInsert,
         players::PlayerInsert,
-        servers::{
-            ServerExtraUpdate, ServerInsert, ServerModel, ServerModelMini, ServerUpdate,
-        },
+        servers::{ServerExtraUpdate, ServerInsert, ServerModelMini, ServerUpdate},
     },
+    sanitize::{CleanReport, clean_ip},
     schema,
+    server_filters::ServerFilters,
 };
 use chrono::Utc;
 use diesel::{dsl::insert_into, pg::Pg, prelude::*, sql_types::Bool};
@@ -32,7 +19,6 @@ use crate::database::DatabaseWrapper;
 
 pub type DbResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-/// Keeps only the 100 newest snapshots for a server.
 const PRUNE_SQL: &str = "DELETE FROM player_count_snapshots \
      WHERE server_id = $1 \
      AND recorded_at < ( \
@@ -42,37 +28,20 @@ const PRUNE_SQL: &str = "DELETE FROM player_count_snapshots \
          LIMIT 1 OFFSET 99 \
      )";
 
-/// How long to keep `processed_results` idempotency rows. Must comfortably
-/// exceed the worker's outbox replay horizon so a replayed result is always
-/// recognised as a duplicate. Kept in sync with the worker's outbox max age.
-const PROCESSED_RETENTION_HOURS: i64 = 24;
+// Must exceed the worker outbox MAX_AGE (24h) so a replay is always recognised.
+const PROCESSED_RETENTION_HOURS: i64 = 48;
 
-/// Per-write retry policy for transient DB errors (connection dropped, pool
-/// timeout). Safe because the transaction is atomic and idempotent.
 const RETRY_ATTEMPTS: usize = 3;
 const RETRY_BASE_DELAY: Duration = Duration::from_millis(100);
 
-fn parse_json(s: &str) -> serde_json::Value {
-    serde_json::from_str(s).unwrap_or(serde_json::Value::Null)
-}
-
-/// Flattens a server description JSON into plaintext MOTD for the queryable
-/// `motd` column. Returns an empty string when the JSON isn't a chat component.
-fn motd_from_description(description: &serde_json::Value) -> String {
-    serde_json::from_value::<ChatObject>(description.clone())
-        .map(|chat| chat.get_motd())
-        .unwrap_or_default()
-}
-
-/// Runs `op` up to [`RETRY_ATTEMPTS`] times with exponential backoff. Intended
-/// for whole write transactions, which are idempotent and so safe to retry.
 async fn with_retry<F, Fut, T>(mut op: F) -> DbResult<T>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = DbResult<T>>,
 {
     let mut delay = RETRY_BASE_DELAY;
-    for attempt in 1..=RETRY_ATTEMPTS {
+    let mut attempt = 1;
+    loop {
         match op().await {
             Ok(v) => return Ok(v),
             Err(e) if attempt < RETRY_ATTEMPTS => {
@@ -81,20 +50,15 @@ where
                 );
                 tokio::time::sleep(delay).await;
                 delay *= 2;
+                attempt += 1;
             }
             Err(e) => return Err(e),
         }
     }
-    unreachable!("loop returns on the final attempt")
 }
 
-/// Records `result_id` in the idempotency ledger. Returns `true` if this is the
-/// first time we have seen it (caller should apply the write), `false` if it is
-/// a replay (caller should skip). Run as the first statement of the write txn.
+// An empty id opts out of idempotency and is never written to the ledger.
 async fn claim_result(conn: &mut AsyncPgConnection, result_id: &str) -> QueryResult<bool> {
-    // An empty id (no outbox / legacy worker) opts out of idempotency: always
-    // apply, and never write `""` to the ledger (which would poison all future
-    // empty-id results into being skipped as "replays").
     if result_id.is_empty() {
         return Ok(true);
     }
@@ -106,19 +70,33 @@ async fn claim_result(conn: &mut AsyncPgConnection, result_id: &str) -> QueryRes
     Ok(inserted == 1)
 }
 
-/// Upsert-by-ip; conflict only bumps updated_at/is_online/favicon (rediscovery
-/// does not overwrite version/description).
 pub async fn persist_discovered(
     db: &DatabaseWrapper,
     report: ServerReport,
     result_id: &str,
 ) -> DbResult<Option<i32>> {
-    with_retry(|| discovered_txn(db, &report, result_id)).await
+    let clean = CleanReport::from(&report);
+    with_retry(|| {
+        discovered_txn(
+            db,
+            &clean,
+            report.port,
+            report.protocol,
+            report.requires_mods,
+            report.ping,
+            result_id,
+        )
+    })
+    .await
 }
 
 async fn discovered_txn(
     db: &DatabaseWrapper,
-    report: &ServerReport,
+    report: &CleanReport<'_>,
+    port: i32,
+    protocol: i32,
+    requires_mods: bool,
+    ping: Option<i64>,
     result_id: &str,
 ) -> DbResult<Option<i32>> {
     let mut conn = db.conn().await?;
@@ -126,66 +104,77 @@ async fn discovered_txn(
     let server_id = conn
         .transaction::<Option<i32>, diesel::result::Error, _>(async |conn| {
             if !claim_result(conn, result_id).await? {
-                return Ok(None); // replay — already persisted
+                return Ok(None);
             }
 
-            let description = parse_json(&report.description_json);
-            let motd = motd_from_description(&description);
             let (is_online_mode, disconnect_reason) = match &report.extra {
-                Some(e) => (
-                    e.is_online_mode,
-                    e.disconnect_reason_json.as_deref().map(parse_json),
-                ),
+                Some(e) => (e.is_online_mode, e.disconnect_reason.clone()),
                 None => (false, None),
             };
-            let favicon = report.favicon.as_deref();
 
             let server_insert = ServerInsert {
                 ip: &report.ip,
-                port: report.port,
+                port,
                 version_name: &report.version_name,
-                protocol: report.protocol,
-                description: &description,
-                motd: &motd,
+                protocol,
+                description: &report.description,
+                motd: &report.motd,
                 is_online_mode,
                 disconnect_reason,
-                requires_mods: report.requires_mods,
-                favicon,
-                ping: report.ping,
+                requires_mods,
+                favicon: report.favicon,
+                ping,
+                players_online: report.players_online,
+                players_max: report.players_max,
             };
 
-            let server: ServerModel = insert_into(schema::servers::table)
+            let server_id: i32 = insert_into(schema::servers::table)
                 .values(&server_insert)
                 .on_conflict(schema::servers::ip)
                 .do_update()
                 .set((
                     schema::servers::updated_at.eq(Utc::now()),
                     schema::servers::is_online.eq(true),
-                    schema::servers::favicon.eq(favicon),
+                    schema::servers::favicon.eq(report.favicon),
+                    schema::servers::players_online.eq(report.players_online),
+                    schema::servers::players_max.eq(report.players_max),
                 ))
-                .returning(ServerModel::as_returning())
+                .returning(schema::servers::id)
                 .get_result(conn)
                 .await?;
 
-            write_snapshot_and_players(conn, server.id, report, false).await?;
-            Ok(Some(server.id))
+            write_snapshot_and_players(conn, server_id, report, false).await?;
+            Ok(Some(server_id))
         })
         .await?;
     Ok(server_id)
 }
 
-/// Full field update by ip (reachable path).
 pub async fn persist_updated(
     db: &DatabaseWrapper,
     report: ServerReport,
     result_id: &str,
 ) -> DbResult<Option<i32>> {
-    with_retry(|| updated_txn(db, &report, result_id)).await
+    let clean = CleanReport::from(&report);
+    with_retry(|| {
+        updated_txn(
+            db,
+            &clean,
+            report.protocol,
+            report.requires_mods,
+            report.ping,
+            result_id,
+        )
+    })
+    .await
 }
 
 async fn updated_txn(
     db: &DatabaseWrapper,
-    report: &ServerReport,
+    report: &CleanReport<'_>,
+    protocol: i32,
+    requires_mods: bool,
+    ping: Option<i64>,
     result_id: &str,
 ) -> DbResult<Option<i32>> {
     let mut conn = db.conn().await?;
@@ -193,50 +182,41 @@ async fn updated_txn(
     let server_id = conn
         .transaction::<Option<i32>, diesel::result::Error, _>(async |conn| {
             if !claim_result(conn, result_id).await? {
-                return Ok(None); // replay — already persisted
-            }
-
-            let Some(server_id) = schema::servers::table
-                .filter(schema::servers::ip.eq(&report.ip))
-                .select(schema::servers::id)
-                .first::<i32>(conn)
-                .await
-                .optional()?
-            else {
-                // Server vanished between scheduling and reporting.
                 return Ok(None);
-            };
-
-            let description = parse_json(&report.description_json);
-            let motd = motd_from_description(&description);
-            let favicon = report.favicon.as_deref();
+            }
 
             let server_change = ServerUpdate {
                 version_name: &report.version_name,
-                protocol: report.protocol,
-                description: &description,
-                motd: &motd,
+                protocol,
+                description: &report.description,
+                motd: &report.motd,
                 updated_at: Utc::now(),
                 is_online: true,
-                requires_mods: report.requires_mods,
-                favicon,
-                ping: report.ping,
+                requires_mods,
+                favicon: report.favicon,
+                ping,
+                players_online: report.players_online,
+                players_max: report.players_max,
             };
 
-            diesel::update(schema::servers::table)
-                .filter(schema::servers::id.eq(server_id))
+            let Some(server_id) = diesel::update(schema::servers::table)
+                .filter(schema::servers::ip.eq(&report.ip))
                 .set(server_change)
-                .execute(conn)
-                .await?;
+                .returning(schema::servers::id)
+                .get_result::<i32>(conn)
+                .await
+                .optional()?
+            else {
+                return Ok(None);
+            };
 
             if let Some(extra) = &report.extra {
-                let server_extra_change = ServerExtraUpdate {
-                    is_online_mode: extra.is_online_mode,
-                    disconnect_reason: extra.disconnect_reason_json.as_deref().map(parse_json),
-                };
                 diesel::update(schema::servers::table)
                     .filter(schema::servers::id.eq(server_id))
-                    .set(server_extra_change)
+                    .set(ServerExtraUpdate {
+                        is_online_mode: extra.is_online_mode,
+                        disconnect_reason: extra.disconnect_reason.clone(),
+                    })
                     .execute(conn)
                     .await?;
             }
@@ -248,13 +228,13 @@ async fn updated_txn(
     Ok(server_id)
 }
 
-/// Marks a server offline after a failed re-probe.
 pub async fn persist_offline(
     db: &DatabaseWrapper,
     ip: &str,
     result_id: &str,
 ) -> DbResult<Option<i32>> {
-    with_retry(|| offline_txn(db, ip, result_id)).await
+    let ip = clean_ip(ip);
+    with_retry(|| offline_txn(db, &ip, result_id)).await
 }
 
 async fn offline_txn(db: &DatabaseWrapper, ip: &str, result_id: &str) -> DbResult<Option<i32>> {
@@ -263,7 +243,7 @@ async fn offline_txn(db: &DatabaseWrapper, ip: &str, result_id: &str) -> DbResul
     let id = conn
         .transaction::<Option<i32>, diesel::result::Error, _>(async |conn| {
             if !claim_result(conn, result_id).await? {
-                return Ok(None); // replay — already persisted
+                return Ok(None);
             }
             diesel::update(schema::servers::table)
                 .filter(schema::servers::ip.eq(ip))
@@ -277,23 +257,18 @@ async fn offline_txn(db: &DatabaseWrapper, ip: &str, result_id: &str) -> DbResul
     Ok(id)
 }
 
-/// Inserts a player-count snapshot, prunes old ones, and records players. When
-/// `update_last_seen` is set, existing players have their `last_seen_at` bumped
-/// (update cycle); otherwise duplicates are ignored (discovery). Runs on the
-/// caller's transaction connection.
 async fn write_snapshot_and_players(
     conn: &mut AsyncPgConnection,
     server_id: i32,
-    report: &ServerReport,
+    report: &CleanReport<'_>,
     update_last_seen: bool,
 ) -> QueryResult<()> {
-    let snapshot_insert = SnapshotInsert {
-        server_id,
-        players_online: report.players_online as i16,
-        players_max: report.players_max as i16,
-    };
     insert_into(schema::player_count_snapshots::table)
-        .values(snapshot_insert)
+        .values(SnapshotInsert {
+            server_id,
+            players_online: report.players_online,
+            players_max: report.players_max,
+        })
         .execute(conn)
         .await?;
 
@@ -302,12 +277,12 @@ async fn write_snapshot_and_players(
         .execute(conn)
         .await?;
 
-    // De-duplicate names within this report.
-    let mut seen = std::collections::HashSet::new();
+    if report.player_names.is_empty() {
+        return Ok(());
+    }
     let inserts: Vec<PlayerInsert> = report
         .player_names
         .iter()
-        .filter(|n| seen.insert(n.as_str()))
         .map(|n| PlayerInsert { server_id, name: n })
         .collect();
 
@@ -330,8 +305,6 @@ async fn write_snapshot_and_players(
     Ok(())
 }
 
-/// Deletes idempotency rows older than [`PROCESSED_RETENTION_HOURS`]. Safe to
-/// call periodically; pruned ids are well past any replay window.
 pub async fn prune_processed_results(db: &DatabaseWrapper) -> DbResult<usize> {
     let mut conn = db.conn().await?;
     let cutoff = Utc::now() - chrono::Duration::hours(PROCESSED_RETENTION_HOURS);
@@ -343,14 +316,7 @@ pub async fn prune_processed_results(db: &DatabaseWrapper) -> DbResult<usize> {
     Ok(n)
 }
 
-/// Counts the servers a worker should re-probe this cycle, honouring the same
-/// filters as `fetch_update_targets_batch`. Run once at the start of a cycle so
-/// the worker can report a fixed total instead of a count that climbs as rows
-/// stream in.
-pub async fn count_update_targets(
-    db: &DatabaseWrapper,
-    filters: &crate::server_filters::ServerFilters,
-) -> DbResult<i64> {
+pub async fn count_update_targets(db: &DatabaseWrapper, filters: &ServerFilters) -> DbResult<i64> {
     let mut conn = db.conn().await?;
     let n: i64 = crate::apply_server_filters!(schema::servers::table, filters)
         .count()
@@ -359,15 +325,9 @@ pub async fn count_update_targets(
     Ok(n)
 }
 
-/// Fetches one keyset-paginated batch of servers a worker should re-probe this
-/// cycle, honouring the spoofable/cracked filters. Rows are ordered by ascending
-/// id and start strictly after `after_id`; the caller pages by passing the last
-/// returned id back as `after_id` until a short batch signals the end. The
-/// streaming RPC therefore never has to buffer every server at once, and the
-/// pooled connection is held only for the duration of this one batch query.
 pub async fn fetch_update_targets_batch(
     db: &DatabaseWrapper,
-    filters: &crate::server_filters::ServerFilters,
+    filters: &ServerFilters,
     after_id: Option<i32>,
     limit: i64,
 ) -> DbResult<Vec<ServerModelMini>> {
@@ -378,8 +338,6 @@ pub async fn fetch_update_targets_batch(
         None => Box::new(diesel::dsl::sql::<Bool>("TRUE")),
     };
 
-    // Same server-property predicates as the dashboard list query, via the shared
-    // macro, so update targeting and the UI filter set stay in lockstep.
     let servers: Vec<ServerModelMini> =
         crate::apply_server_filters!(schema::servers::table, filters)
             .filter(cursor_filter)
@@ -392,8 +350,6 @@ pub async fn fetch_update_targets_batch(
     Ok(servers)
 }
 
-/// Looks up a server's address by id (used to translate a frontend PingServer
-/// request, which is keyed by id, into a worker ping task keyed by ip/port).
 pub async fn server_addr_by_id(db: &DatabaseWrapper, id: i32) -> DbResult<Option<(String, i32)>> {
     let mut conn = db.conn().await?;
     let row = schema::servers::table

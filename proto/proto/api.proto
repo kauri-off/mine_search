@@ -30,6 +30,8 @@ service Api {
   rpc PingServer(PingServerRequest) returns (Empty);
   rpc AddTarget(AddAddrRequest) returns (Empty);
   rpc AddTargetList(AddTargetListRequest) returns (Empty);
+  rpc GetServerSummary(ServerSummaryRequest) returns (ServerSummary);
+  rpc ExportServers(ExportServersRequest) returns (stream ExportChunk);
 
   // Players
   rpc ListPlayers(PlayerListRequest) returns (PlayerListResponse);
@@ -63,6 +65,13 @@ enum JoinStatus {
   JOIN_STATUS_PASSWORD = 3;    // blocked by a login/password plugin
   JOIN_STATUS_MODDED = 4;      // kicked for missing mods on join
   JOIN_STATUS_BROKEN = 5;      // server responds but cannot be joined (broken/misconfigured)
+}
+
+enum ServerSort {
+  SERVER_SORT_NEWEST = 0;
+  SERVER_SORT_PLAYERS_DESC = 1;
+  SERVER_SORT_PING_ASC = 2; // servers without a ping sort last
+  SERVER_SORT_RECENTLY_UPDATED = 3;
 }
 
 // ----- Auth -----
@@ -107,6 +116,12 @@ message ServerListRequest {
   optional bool has_none_players = 10;
   // Free-text search matched against IP, version name, and plain-text MOTD.
   optional string query = 11;
+  optional ServerSort sort = 12;
+  // Opaque `next_cursor` from the previous page; required to page a non-default sort.
+  optional string cursor = 13;
+  optional int32 min_players = 14;
+  optional int64 max_ping = 15;
+  optional string version = 16; // substring of version_name
 }
 
 message ServerInfo {
@@ -127,10 +142,12 @@ message ServerInfo {
   bool requires_mods = 15;
   optional string favicon = 16;
   optional int64 ping = 17;
+  string created = 18; // RFC3339
 }
 
 message ServerListResponse {
   repeated ServerInfo servers = 1;
+  optional string next_cursor = 2; // set when another page may exist
 }
 
 message ServerInfoRequest {
@@ -149,6 +166,32 @@ message ServerSnapshot {
 }
 message ServerSnapshotsResponse {
   repeated ServerSnapshot snapshots = 1;
+}
+
+message ServerSummaryRequest {
+  int32 server_id = 1;
+}
+// Aggregates cover the retained snapshots (the newest 100 per server).
+message ServerSummary {
+  int32 server_id = 1;
+  string first_seen = 2; // RFC3339
+  int32 peak_online = 3;
+  double avg_online = 4;
+  int64 samples = 5;
+  optional string first_sample_at = 6; // RFC3339
+  optional string last_sample_at = 7;  // RFC3339
+  int64 known_players = 8;
+  int64 admin_players = 9;
+}
+
+message ExportServersRequest {
+  // Filters only; limit, offset_id, sort and cursor are ignored.
+  ServerListRequest filters = 1;
+  optional int64 max_rows = 2; // default and maximum 100000
+}
+// Concatenate `csv` from every frame to get the file; the first frame is the header.
+message ExportChunk {
+  string csv = 1;
 }
 
 message UpdateServerRequest {

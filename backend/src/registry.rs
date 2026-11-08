@@ -1,9 +1,4 @@
-//! In-memory registry of connected workers. Each worker that opens a `Session`
-//! stream gets a [`WorkerHandle`] holding its latest config/metrics and an
-//! outbound command channel. The frontend's worker-management RPCs read and
-//! mutate this registry; `dispatch_*` routes scan/ping work to a live worker.
-
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 use chrono::Utc;
 use proto::{
@@ -15,24 +10,23 @@ use proto::{
 use tokio::sync::{RwLock, mpsc};
 use tonic::Status;
 
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub type CommandSender = mpsc::Sender<Result<ServerCommand, Status>>;
+
 pub struct WorkerHandle {
     pub name: Option<String>,
     pub online: bool,
     pub last_seen: i64,
     pub config: WorkerConfig,
     pub metrics: Option<WorkerMetrics>,
-    pub cmd_tx: mpsc::Sender<Result<ServerCommand, Status>>,
+    pub cmd_tx: Option<CommandSender>,
 }
 
 #[derive(Default)]
 pub struct WorkerRegistry {
     workers: RwLock<HashMap<String, WorkerHandle>>,
-    /// Config the operator wants applied, retained across reconnects so a worker
-    /// that drops and comes back is re-tuned to its last requested settings.
     desired: RwLock<HashMap<String, WorkerConfig>>,
-    /// Display name the operator pinned via the UI, retained across reconnects so
-    /// a rename survives a worker dropping and re-registering with its old name
-    /// before it has persisted the change to its own config file.
     desired_name: RwLock<HashMap<String, Option<String>>>,
 }
 
@@ -40,16 +34,28 @@ fn now() -> i64 {
     Utc::now().timestamp()
 }
 
+async fn send_command(tx: CommandSender, cmd: server_command::Cmd) -> Result<(), Status> {
+    match tx
+        .send_timeout(Ok(ServerCommand { cmd: Some(cmd) }), SEND_TIMEOUT)
+        .await
+    {
+        Ok(()) => Ok(()),
+        Err(mpsc::error::SendTimeoutError::Timeout(_)) => {
+            Err(Status::unavailable("worker is not accepting commands"))
+        }
+        Err(mpsc::error::SendTimeoutError::Closed(_)) => {
+            Err(Status::unavailable("worker disconnected"))
+        }
+    }
+}
+
 impl WorkerRegistry {
-    /// Registers (or replaces) a worker. Returns the config the worker should
-    /// actually run: its own reported config, unless the operator previously
-    /// pinned a different one via the UI.
     pub async fn register(
         &self,
         id: String,
         name: Option<String>,
         reported: WorkerConfig,
-        cmd_tx: mpsc::Sender<Result<ServerCommand, Status>>,
+        cmd_tx: CommandSender,
     ) -> WorkerConfig {
         let effective = self
             .desired
@@ -59,8 +65,6 @@ impl WorkerRegistry {
             .cloned()
             .unwrap_or(reported);
 
-        // An operator-pinned name overrides whatever the worker reports on
-        // (re)register, until the worker has persisted the rename itself.
         let name = match self.desired_name.read().await.get(&id) {
             Some(pinned) => pinned.clone(),
             None => name,
@@ -75,35 +79,34 @@ impl WorkerRegistry {
                 last_seen: now(),
                 config: effective.clone(),
                 metrics: None,
-                cmd_tx,
+                cmd_tx: Some(cmd_tx),
             },
         );
         effective
     }
 
-    pub async fn mark_offline(&self, id: &str) {
-        if let Some(h) = self.workers.write().await.get_mut(id) {
+    // Only the session that owns the handle may change it: a reconnect replaces the sender.
+    pub async fn mark_offline(&self, id: &str, session: &CommandSender) {
+        if let Some(h) = self.workers.write().await.get_mut(id)
+            && h.owned_by(session)
+        {
             h.online = false;
             h.last_seen = now();
+            h.cmd_tx = None;
         }
     }
 
-    pub async fn heartbeat(&self, id: &str, metrics: WorkerMetrics) {
-        if let Some(h) = self.workers.write().await.get_mut(id) {
+    pub async fn heartbeat(&self, id: &str, session: &CommandSender, metrics: WorkerMetrics) {
+        if let Some(h) = self.workers.write().await.get_mut(id)
+            && h.owned_by(session)
+        {
             h.metrics = Some(metrics);
             h.last_seen = now();
             h.online = true;
         }
     }
 
-    /// Records the operator's desired config and pushes it to the worker if it
-    /// is currently connected. Returns an error if the worker is unknown.
     pub async fn set_config(&self, id: &str, config: WorkerConfig) -> Result<(), Status> {
-        self.desired
-            .write()
-            .await
-            .insert(id.to_string(), config.clone());
-
         let tx = {
             let mut workers = self.workers.write().await;
             let handle = workers
@@ -112,24 +115,19 @@ impl WorkerRegistry {
             handle.config = config.clone();
             handle.cmd_tx.clone()
         };
-
-        tx.send(Ok(ServerCommand {
-            cmd: Some(server_command::Cmd::SetConfig(config)),
-        }))
-        .await
-        .map_err(|_| Status::unavailable("worker is offline"))
-    }
-
-    /// Records the operator's desired display name, updates the live handle, and
-    /// pushes it to the worker so it can persist the rename to its config file.
-    /// `name` of `None` (or empty) clears the override. Errors if the worker is
-    /// unknown.
-    pub async fn set_name(&self, id: &str, name: Option<String>) -> Result<(), Status> {
-        self.desired_name
+        self.desired
             .write()
             .await
-            .insert(id.to_string(), name.clone());
+            .insert(id.to_string(), config.clone());
 
+        // An offline worker picks the pinned config up when it re-registers.
+        match tx {
+            Some(tx) => send_command(tx, server_command::Cmd::SetConfig(config)).await,
+            None => Ok(()),
+        }
+    }
+
+    pub async fn set_name(&self, id: &str, name: Option<String>) -> Result<(), Status> {
         let tx = {
             let mut workers = self.workers.write().await;
             let handle = workers
@@ -138,12 +136,15 @@ impl WorkerRegistry {
             handle.name = name.clone();
             handle.cmd_tx.clone()
         };
+        self.desired_name
+            .write()
+            .await
+            .insert(id.to_string(), name.clone());
 
-        tx.send(Ok(ServerCommand {
-            cmd: Some(server_command::Cmd::SetName(SetName { name })),
-        }))
-        .await
-        .map_err(|_| Status::unavailable("worker is offline"))
+        match tx {
+            Some(tx) => send_command(tx, server_command::Cmd::SetName(SetName { name })).await,
+            None => Ok(()),
+        }
     }
 
     pub async fn list(&self) -> WorkerList {
@@ -162,23 +163,18 @@ impl WorkerRegistry {
             .ok_or_else(|| Status::not_found("unknown worker"))
     }
 
-    /// Sends a command to a specific worker by id. Errors when the worker is
-    /// unknown or currently offline.
     async fn dispatch_to(&self, worker_id: &str, cmd: server_command::Cmd) -> Result<(), Status> {
         let tx = {
             let workers = self.workers.read().await;
             let handle = workers
                 .get(worker_id)
                 .ok_or_else(|| Status::not_found("unknown worker"))?;
-            if !handle.online {
-                return Err(Status::unavailable("worker offline"));
-            }
-            handle.cmd_tx.clone()
+            handle
+                .cmd_tx
+                .clone()
+                .ok_or_else(|| Status::unavailable("worker offline"))?
         };
-
-        tx.send(Ok(ServerCommand { cmd: Some(cmd) }))
-            .await
-            .map_err(|_| Status::unavailable("worker disconnected"))
+        send_command(tx, cmd).await
     }
 
     pub async fn dispatch_ping(
@@ -199,8 +195,6 @@ impl WorkerRegistry {
         .await
     }
 
-    /// Sends a scan task to a specific operator-chosen worker. Errors (fail-fast)
-    /// when the worker is unknown or currently offline.
     pub async fn dispatch_scan_to(
         &self,
         worker_id: &str,
@@ -211,8 +205,6 @@ impl WorkerRegistry {
             .await
     }
 
-    /// Sends a parameterless control command (pause/resume search, abort/trigger
-    /// update) to a specific worker. `control` is the `worker.Control` enum value.
     pub async fn send_control(&self, worker_id: &str, control: i32) -> Result<(), Status> {
         self.dispatch_to(worker_id, server_command::Cmd::Control(control))
             .await
@@ -220,6 +212,12 @@ impl WorkerRegistry {
 }
 
 impl WorkerHandle {
+    fn owned_by(&self, session: &CommandSender) -> bool {
+        self.cmd_tx
+            .as_ref()
+            .is_some_and(|t| t.same_channel(session))
+    }
+
     fn to_info(&self, id: &str) -> WorkerInfo {
         WorkerInfo {
             worker_id: id.to_string(),
@@ -227,7 +225,121 @@ impl WorkerHandle {
             online: self.online,
             last_seen_unix: self.last_seen,
             config: Some(self.config.clone()),
-            metrics: self.metrics.clone(),
+            metrics: self.metrics,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tonic::Code;
+
+    fn channel() -> (CommandSender, mpsc::Receiver<Result<ServerCommand, Status>>) {
+        mpsc::channel(4)
+    }
+
+    #[tokio::test]
+    async fn stale_session_teardown_does_not_take_down_a_reconnect() {
+        let reg = WorkerRegistry::default();
+        let (old, _old_rx) = channel();
+        let (new, _new_rx) = channel();
+        reg.register("w".into(), None, WorkerConfig::default(), old.clone())
+            .await;
+        reg.register("w".into(), None, WorkerConfig::default(), new.clone())
+            .await;
+
+        reg.mark_offline("w", &old).await;
+        assert!(reg.get("w").await.unwrap().online);
+
+        reg.mark_offline("w", &new).await;
+        assert!(!reg.get("w").await.unwrap().online);
+    }
+
+    #[tokio::test]
+    async fn stale_heartbeat_is_ignored() {
+        let reg = WorkerRegistry::default();
+        let (old, _old_rx) = channel();
+        let (new, _new_rx) = channel();
+        reg.register("w".into(), None, WorkerConfig::default(), old.clone())
+            .await;
+        reg.register("w".into(), None, WorkerConfig::default(), new)
+            .await;
+
+        reg.heartbeat("w", &old, WorkerMetrics::default()).await;
+        assert!(reg.get("w").await.unwrap().metrics.is_none());
+    }
+
+    #[tokio::test]
+    async fn teardown_releases_the_command_sender() {
+        let reg = WorkerRegistry::default();
+        let (tx, mut rx) = channel();
+        reg.register("w".into(), None, WorkerConfig::default(), tx.clone())
+            .await;
+        reg.mark_offline("w", &tx).await;
+        drop(tx);
+        assert!(rx.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn config_for_unknown_worker_is_not_pinned() {
+        let reg = WorkerRegistry::default();
+        let cfg = WorkerConfig {
+            threads: 9,
+            ..Default::default()
+        };
+        let err = reg.set_config("ghost", cfg).await.unwrap_err();
+        assert_eq!(err.code(), Code::NotFound);
+
+        let (tx, _rx) = channel();
+        let reported = WorkerConfig {
+            threads: 3,
+            ..Default::default()
+        };
+        let effective = reg.register("ghost".into(), None, reported, tx).await;
+        assert_eq!(effective.threads, 3);
+    }
+
+    #[tokio::test]
+    async fn config_for_offline_worker_applies_on_reconnect() {
+        let reg = WorkerRegistry::default();
+        let (tx, _rx) = channel();
+        reg.register("w".into(), None, WorkerConfig::default(), tx.clone())
+            .await;
+        reg.mark_offline("w", &tx).await;
+
+        let cfg = WorkerConfig {
+            threads: 9,
+            ..Default::default()
+        };
+        reg.set_config("w", cfg).await.unwrap();
+
+        let (tx2, _rx2) = channel();
+        let effective = reg
+            .register("w".into(), None, WorkerConfig::default(), tx2)
+            .await;
+        assert_eq!(effective.threads, 9);
+    }
+
+    #[tokio::test]
+    async fn dispatch_to_offline_worker_is_unavailable() {
+        let reg = WorkerRegistry::default();
+        let (tx, _rx) = channel();
+        reg.register("w".into(), None, WorkerConfig::default(), tx.clone())
+            .await;
+        reg.mark_offline("w", &tx).await;
+        let err = reg.send_control("w", 1).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dispatch_times_out_when_worker_stops_reading() {
+        let reg = WorkerRegistry::default();
+        let (tx, _rx) = mpsc::channel(1);
+        reg.register("w".into(), None, WorkerConfig::default(), tx)
+            .await;
+        reg.send_control("w", 1).await.unwrap();
+        let err = reg.send_control("w", 1).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
     }
 }

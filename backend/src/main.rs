@@ -25,6 +25,7 @@ mod html;
 mod models;
 mod persistence;
 mod registry;
+mod sanitize;
 mod schema;
 #[macro_use]
 mod server_filters;
@@ -56,6 +57,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .expect("Failed to run database migrations");
 
     let db = Arc::new(DatabaseWrapper::establish(&database_cfg.url));
+
+    if backend_cfg.password.is_empty() {
+        return Err("[backend].password must not be empty".into());
+    }
 
     // Install shared secrets used by the auth helpers.
     {

@@ -1,14 +1,27 @@
-//! Renders a Minecraft MOTD/chat JSON object to HTML. Output is HTML-escaped
-//! here; the frontend additionally sanitizes with DOMPurify.
-
 use crate::chat::{ChatComponentObject, ChatObject};
 use serde_json::Value;
 
+const MAX_HTML_BYTES: usize = 64 * 1024;
+const FALLBACK_TEXT_CHARS: usize = 2048;
+const DEFAULT_COLOR: &str = "#FFFFFF";
+
 pub fn parse_html(value: Value) -> String {
-    match serde_json::from_value::<ChatObject>(value) {
-        Ok(t) => chat_object_to_html(&t),
-        Err(_) => "<span></span>".to_string(),
+    let Ok(chat) = serde_json::from_value::<ChatObject>(value) else {
+        return "<span></span>".to_string();
+    };
+    let mut html = String::new();
+    render(&chat, &Style::default(), &mut html);
+    if html.len() > MAX_HTML_BYTES {
+        let plain: String = chat.get_motd().chars().take(FALLBACK_TEXT_CHARS).collect();
+        return push_plain_span(&plain);
     }
+    html
+}
+
+fn push_plain_span(text: &str) -> String {
+    let mut html = String::new();
+    push_span(&mut html, &Style::default(), text);
+    html
 }
 
 fn html_escape(input: &str) -> String {
@@ -17,12 +30,9 @@ fn html_escape(input: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
-/// Canonical Minecraft foreground palette. Accepts both the legacy single-char
-/// codes (`0`-`9`, `a`-`f`) and the modern color names (`dark_red`, `gold`, …).
-/// Returns `None` for anything else (e.g. an already-hex `#rrggbb` value or a
-/// custom name) so callers can pass it through unchanged.
 fn mc_color(name: &str) -> Option<&'static str> {
     let hex = match name {
         "0" | "black" => "#000000",
@@ -46,10 +56,19 @@ fn mc_color(name: &str) -> Option<&'static str> {
     Some(hex)
 }
 
-/// Active legacy formatting state, emitted as inline CSS per styled run.
+// The value lands in a style attribute, so anything but a palette name or hex is dropped.
+fn resolve_color(name: &str) -> Option<String> {
+    if let Some(hex) = mc_color(name) {
+        return Some(hex.to_string());
+    }
+    let digits = name.strip_prefix('#')?;
+    (matches!(digits.len(), 3 | 6) && digits.chars().all(|c| c.is_ascii_hexdigit()))
+        .then(|| name.to_string())
+}
+
 #[derive(Clone, Default)]
-struct LegacyStyle {
-    color: Option<&'static str>,
+struct Style {
+    color: Option<String>,
     bold: bool,
     italic: bool,
     underline: bool,
@@ -57,7 +76,22 @@ struct LegacyStyle {
     obfuscated: bool,
 }
 
-impl LegacyStyle {
+impl Style {
+    fn inherit(&self, c: &ChatComponentObject) -> Style {
+        Style {
+            color: c
+                .color
+                .as_deref()
+                .and_then(resolve_color)
+                .or_else(|| self.color.clone()),
+            bold: c.bold.unwrap_or(self.bold),
+            italic: c.italic.unwrap_or(self.italic),
+            underline: c.underlined.unwrap_or(self.underline),
+            strikethrough: c.strikethrough.unwrap_or(self.strikethrough),
+            obfuscated: c.obfuscated.unwrap_or(self.obfuscated),
+        }
+    }
+
     fn css(&self) -> String {
         let mut style = String::new();
         if self.bold {
@@ -66,53 +100,48 @@ impl LegacyStyle {
         if self.italic {
             style.push_str("font-style: italic;");
         }
-        if self.underline {
-            style.push_str("text-decoration: underline;");
+        let decorations: Vec<&str> = [
+            (self.underline, "underline"),
+            (self.strikethrough, "line-through"),
+            (self.obfuscated, "blink"),
+        ]
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect();
+        if !decorations.is_empty() {
+            style.push_str(&format!("text-decoration: {};", decorations.join(" ")));
         }
-        if self.strikethrough {
-            style.push_str("text-decoration: line-through;");
-        }
-        if self.obfuscated {
-            style.push_str("text-decoration: blink;");
-        }
-        // Default to white when no color code has been applied.
-        style.push_str(&format!("color: {}; ", self.color.unwrap_or("#FFFFFF")));
+        let color = self.color.as_deref().unwrap_or(DEFAULT_COLOR);
+        style.push_str(&format!("color: {color}; "));
         style
     }
 }
 
-/// Renders a string containing legacy `§` (section-sign) color/format codes into
-/// styled HTML spans. A string with no codes yields a single white span.
-fn legacy_to_html(input: &str) -> String {
-    let mut html = String::new();
-    let mut style = LegacyStyle::default();
+fn push_span(html: &mut String, style: &Style, text: &str) {
+    let text = html_escape(text).replace('\n', "<br>");
+    html.push_str(&format!("<span style=\"{}\">{}</span>", style.css(), text));
+}
+
+fn legacy_to_html_with(input: &str, base: &Style, html: &mut String) {
+    let start = html.len();
+    let mut style = base.clone();
     let mut run = String::new();
-
-    let flush = |html: &mut String, style: &LegacyStyle, run: &mut String| {
-        if run.is_empty() {
-            return;
-        }
-        let text = html_escape(run).replace('\n', "<br>");
-        html.push_str(&format!("<span style=\"{}\">{}</span>", style.css(), text));
-        run.clear();
-    };
-
-    let mut chars = input.chars().peekable();
+    let mut chars = input.chars();
     while let Some(ch) = chars.next() {
         if ch != '\u{00a7}' {
             run.push(ch);
             continue;
         }
-        // A `§` introduces a formatting code; consume the following char.
         let Some(code) = chars.next() else { break };
-        // The style changes here, so emit everything accumulated so far first.
-        flush(&mut html, &style, &mut run);
+        if !run.is_empty() {
+            push_span(html, &style, &run);
+            run.clear();
+        }
         match code.to_ascii_lowercase() {
             c @ ('0'..='9' | 'a'..='f') => {
-                // A color code also resets active formatting (vanilla behavior).
-                style = LegacyStyle {
-                    color: mc_color(&c.to_string()),
-                    ..LegacyStyle::default()
+                style = Style {
+                    color: mc_color(&c.to_string()).map(str::to_string),
+                    ..Style::default()
                 };
             }
             'l' => style.bold = true,
@@ -120,92 +149,54 @@ fn legacy_to_html(input: &str) -> String {
             'n' => style.underline = true,
             'm' => style.strikethrough = true,
             'k' => style.obfuscated = true,
-            'r' => style = LegacyStyle::default(),
-            _ => {} // unknown code: drop it
+            'r' => style = base.clone(),
+            _ => {}
         }
     }
-    flush(&mut html, &style, &mut run);
-
-    if html.is_empty() {
-        "<span style=\"color: #FFFFFF; \"></span>".to_string()
-    } else {
-        html
+    if !run.is_empty() {
+        push_span(html, &style, &run);
+    }
+    if html.len() == start {
+        push_span(html, base, "");
     }
 }
 
-fn chat_object_to_html(chat: &ChatObject) -> String {
+fn render(chat: &ChatObject, inherited: &Style, html: &mut String) {
     match chat {
-        ChatObject::Object(component) => chat_component_object_to_html(component),
-        ChatObject::Array(array) => array.iter().map(chat_object_to_html).collect(),
-        ChatObject::JsonPrimitive(value) => {
-            if value.is_string() {
-                legacy_to_html(value.as_str().unwrap_or_default())
-            } else {
-                html_escape(&value.to_string())
-            }
+        ChatObject::Object(component) => render_component(component, inherited, html),
+        ChatObject::Array(items) => items.iter().for_each(|o| render(o, inherited, html)),
+        ChatObject::JsonPrimitive(Value::String(s)) => legacy_to_html_with(s, inherited, html),
+        ChatObject::JsonPrimitive(v @ (Value::Number(_) | Value::Bool(_))) => {
+            html.push_str(&html_escape(&v.to_string()));
         }
+        ChatObject::JsonPrimitive(_) => {}
     }
 }
 
-fn chat_component_object_to_html(component: &ChatComponentObject) -> String {
-    let mut html = String::new();
-
+fn render_component(component: &ChatComponentObject, inherited: &Style, html: &mut String) {
+    let style = inherited.inherit(component);
     if let Some(text) = &component.text {
-        // Some servers embed legacy `§` codes inside a structured component's
-        // text; decode those into their own styled spans.
         if text.contains('\u{00a7}') {
-            html.push_str(&legacy_to_html(text));
+            legacy_to_html_with(text, &style, html);
         } else {
-            let text = html_escape(text).replace('\n', "<br>");
-            let tag = "span";
-
-            let mut style = String::new();
-            if component.bold.unwrap_or(false) {
-                style.push_str("font-weight: bold;");
-            }
-            if component.italic.unwrap_or(false) {
-                style.push_str("font-style: italic;");
-            }
-            if component.underlined.unwrap_or(false) {
-                style.push_str("text-decoration: underline;");
-            }
-            if component.strikethrough.unwrap_or(false) {
-                style.push_str("text-decoration: line-through;");
-            }
-            if component.obfuscated.unwrap_or(false) {
-                style.push_str("text-decoration: blink;");
-            }
-            // Map Minecraft named colors (e.g. "dark_red") to real hex; pass
-            // through anything else (a hex value or CSS keyword) unchanged.
-            match component.color.as_deref() {
-                Some(color) => {
-                    let resolved = mc_color(color)
-                        .map(str::to_string)
-                        .unwrap_or_else(|| html_escape(color));
-                    style.push_str(&format!("color: {}; ", resolved));
-                }
-                None => style.push_str("color: white; "),
-            }
-
-            html.push_str(&format!("<{} style=\"{}\">", tag, style));
-            html.push_str(&text);
-            html.push_str(&format!("</{}>", tag));
+            push_span(html, &style, text);
         }
     }
-
-    if let Some(extra) = &component.extra {
-        for sub_object in extra {
-            html.push_str(&chat_object_to_html(sub_object));
-        }
+    for child in component.extra.iter().flatten() {
+        render(child, &style, html);
     }
-
-    html
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn legacy_to_html(input: &str) -> String {
+        let mut html = String::new();
+        legacy_to_html_with(input, &Style::default(), &mut html);
+        html
+    }
 
     #[test]
     fn legacy_string_motd_renders_colored_spans() {
@@ -270,5 +261,67 @@ mod tests {
             .unwrap_or("");
         assert!(y_span.contains("color: #55FF55"), "got: {html}");
         assert!(!y_span.contains("font-weight: bold;"), "got: {html}");
+    }
+
+    #[test]
+    fn hostile_color_cannot_inject_css() {
+        let html = parse_html(json!({
+            "text": "x",
+            "color": "red;background:url(https://evil.test/a);position:fixed"
+        }));
+        assert!(!html.contains("evil.test"), "got: {html}");
+        assert!(!html.contains("position"), "got: {html}");
+        assert!(html.contains("color: #FFFFFF"), "got: {html}");
+    }
+
+    #[test]
+    fn html_in_text_is_escaped() {
+        let html = parse_html(json!({"text": "<img src=x onerror='a'>"}));
+        assert!(!html.contains("<img"), "got: {html}");
+        assert!(!html.contains('\''), "got: {html}");
+    }
+
+    #[test]
+    fn children_inherit_and_can_override_parent_style() {
+        let html = parse_html(json!({
+            "text": "",
+            "color": "red",
+            "bold": true,
+            "extra": [{"text": "a"}, {"text": "b", "bold": false, "color": "blue"}]
+        }));
+        let span = |t: &str| {
+            html.split("<span")
+                .find(|s| s.contains(&format!(">{t}</span>")))
+                .unwrap_or("")
+                .to_string()
+        };
+        assert!(
+            span("a").contains("color: #FF5555") && span("a").contains("bold"),
+            "{html}"
+        );
+        assert!(
+            span("b").contains("color: #5555FF") && !span("b").contains("bold"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn decorations_combine_instead_of_overwriting() {
+        let html = parse_html(json!({"text": "x", "underlined": true, "strikethrough": true}));
+        assert!(
+            html.contains("text-decoration: underline line-through;"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn null_description_renders_nothing() {
+        assert_eq!(parse_html(Value::Null), "");
+    }
+
+    #[test]
+    fn amplified_output_falls_back_to_bounded_plain_text() {
+        let html = parse_html(json!("§a§bx".repeat(40_000)));
+        assert!(html.len() <= MAX_HTML_BYTES, "len {}", html.len());
     }
 }

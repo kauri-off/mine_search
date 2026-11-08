@@ -62,6 +62,8 @@ diesel::table! {
         ping -> Nullable<Int8>,
         motd -> Text,
         join_status -> JoinStatus,
+        players_online -> Int2,
+        players_max -> Int2,
     }
 }
 

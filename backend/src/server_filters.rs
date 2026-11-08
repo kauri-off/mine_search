@@ -19,6 +19,9 @@ pub struct ServerFilters {
     pub has_none_players: Option<bool>,
     pub join_status: Option<JoinStatus>,
     pub query: Option<String>,
+    pub min_players: Option<i16>,
+    pub max_ping: Option<i64>,
+    pub version: Option<String>,
 }
 
 impl From<&proto::worker::ServerFilter> for ServerFilters {
@@ -33,6 +36,7 @@ impl From<&proto::worker::ServerFilter> for ServerFilters {
             has_none_players: f.has_none_players,
             join_status: f.join_status.as_deref().and_then(parse_join_status),
             query: f.query.clone(),
+            ..Default::default()
         }
     }
 }
@@ -44,6 +48,15 @@ pub fn escape_like(input: &str) -> String {
         .replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_")
+}
+
+pub fn validate_join_status(raw: Option<&str>) -> Result<(), tonic::Status> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) if parse_join_status(s).is_none() => Err(tonic::Status::invalid_argument(format!(
+            "unknown join_status: {s}"
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// Parses the DB enum text of a `join_status` (case-insensitive, matching either
@@ -82,7 +95,8 @@ macro_rules! apply_server_filters {
             Some(v) => Box::new(servers::is_online.eq(v)),
             None => Box::new(sql::<Bool>("TRUE")),
         };
-        let licensed: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> = match f.licensed {
+        let licensed: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> = match f.licensed
+        {
             Some(v) => Box::new(servers::is_online_mode.eq(v)),
             None => Box::new(sql::<Bool>("TRUE")),
         };
@@ -128,21 +142,39 @@ macro_rules! apply_server_filters {
                 Some(v) => Box::new(servers::join_status.eq(v)),
                 None => Box::new(sql::<Bool>("TRUE")),
             };
-        let search: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> = match f
-            .query
+        let search: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> =
+            match f.query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(n) => {
+                    let pattern = format!("%{}%", $crate::server_filters::escape_like(n));
+                    Box::new(
+                        servers::ip
+                            .ilike(pattern.clone())
+                            .or(servers::version_name.ilike(pattern.clone()))
+                            .or(servers::motd.ilike(pattern)),
+                    )
+                }
+                None => Box::new(sql::<Bool>("TRUE")),
+            };
+        let min_players: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> =
+            match f.min_players {
+                Some(v) => Box::new(servers::players_online.ge(v)),
+                None => Box::new(sql::<Bool>("TRUE")),
+            };
+        let max_ping: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> = match f.max_ping
+        {
+            Some(v) => Box::new(servers::ping.assume_not_null().le(v)),
+            None => Box::new(sql::<Bool>("TRUE")),
+        };
+        let version: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> = match f
+            .version
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            Some(n) => {
-                let pattern = format!("%{}%", $crate::server_filters::escape_like(n));
-                Box::new(
-                    servers::ip
-                        .ilike(pattern.clone())
-                        .or(servers::version_name.ilike(pattern.clone()))
-                        .or(servers::motd.ilike(pattern)),
-                )
-            }
+            Some(v) => Box::new(
+                servers::version_name
+                    .ilike(format!("%{}%", $crate::server_filters::escape_like(v))),
+            ),
             None => Box::new(sql::<Bool>("TRUE")),
         };
 
@@ -156,5 +188,27 @@ macro_rules! apply_server_filters {
             .filter(has_none_players)
             .filter(join_status)
             .filter(search)
+            .filter(min_players)
+            .filter(max_ping)
+            .filter(version)
     }};
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_like_neutralises_wildcards() {
+        assert_eq!(escape_like(r"100%_a\b"), r"100\%\_a\\b");
+    }
+
+    #[test]
+    fn unknown_join_status_is_rejected_not_widened() {
+        assert!(validate_join_status(Some("spoofable")).is_ok());
+        assert!(validate_join_status(Some("Spoofable")).is_ok());
+        assert!(validate_join_status(Some("  ")).is_ok());
+        assert!(validate_join_status(None).is_ok());
+        assert!(validate_join_status(Some("spofable")).is_err());
+    }
 }

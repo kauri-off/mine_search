@@ -10,40 +10,45 @@ use serde_json::Value;
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ChatObject {
-    Object(ChatComponentObject),
+    Object(Box<ChatComponentObject>),
     Array(Vec<ChatObject>),
     JsonPrimitive(Value),
 }
 
 impl ChatObject {
-    /// Flattens the component tree into plain text, discarding all formatting.
-    #[allow(dead_code)]
     pub fn get_motd(&self) -> String {
+        let mut raw = String::new();
+        self.push_text(&mut raw);
+        strip_legacy_codes(&raw)
+    }
+
+    fn push_text(&self, out: &mut String) {
         match self {
             ChatObject::Object(component) => {
-                let mut result = String::new();
                 if let Some(text) = &component.text {
-                    result += text.as_str();
+                    out.push_str(text);
                 }
-                if let Some(extra) = &component.extra {
-                    for object in extra {
-                        result += &object.get_motd();
-                    }
+                for object in component.extra.iter().flatten() {
+                    object.push_text(out);
                 }
-                result
             }
-            ChatObject::Array(vec) => {
-                let mut result = String::new();
-                for object in vec {
-                    result += &object.get_motd();
-                }
-                result
-            }
-            ChatObject::JsonPrimitive(value) => {
-                value.as_str().map(|s| s.to_string()).unwrap_or_default()
-            }
+            ChatObject::Array(items) => items.iter().for_each(|o| o.push_text(out)),
+            ChatObject::JsonPrimitive(value) => out.push_str(value.as_str().unwrap_or_default()),
         }
     }
+}
+
+fn strip_legacy_codes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\u{00a7}' {
+            chars.next();
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -80,4 +85,30 @@ pub struct ChatHoverEvent {
     pub value: Option<Box<ChatObject>>,
     pub show_item: Option<String>,
     pub show_entity: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn motd(v: Value) -> String {
+        serde_json::from_value::<ChatObject>(v).unwrap().get_motd()
+    }
+
+    #[test]
+    fn motd_strips_legacy_codes_so_words_stay_searchable() {
+        assert_eq!(motd(json!("§cM§eI§lL §rok")), "MIL ok");
+    }
+
+    #[test]
+    fn motd_flattens_nested_components() {
+        let v = json!({"text": "a", "extra": ["b", {"text": "§ac"}, [{"text": "d"}]]});
+        assert_eq!(motd(v), "abcd");
+    }
+
+    #[test]
+    fn motd_handles_trailing_section_sign() {
+        assert_eq!(motd(json!("end§")), "end");
+    }
 }
