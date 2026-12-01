@@ -1,16 +1,25 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
-use diesel::{Connection, PgConnection, sql_query};
+use diesel::{
+    Connection, PgConnection,
+    connection::SimpleConnection,
+    dsl::sql,
+    select, sql_query,
+    sql_types::{Bool, Integer},
+};
 use diesel_async::RunQueryDsl;
 use diesel_migrations::MigrationHarness;
 use futures::StreamExt;
 use proto::{
-    api::{ExportServersRequest, PlayerSearchRequest, ServerListRequest, ServerSort},
+    api::{
+        ExportServersRequest, PlayerSearchRequest, ServerListRequest, ServerSnapshotsRequest,
+        ServerSort,
+    },
     worker::{ServerExtra, ServerReport},
 };
 
 use super::{export, players, servers};
-use crate::{database::DatabaseWrapper, persistence};
+use crate::{database::DatabaseWrapper, persistence, test_database::TestDatabase};
 
 fn report(ip: &str, online: i32, ping: Option<i64>) -> ServerReport {
     ServerReport {
@@ -28,6 +37,74 @@ fn report(ip: &str, online: i32, ping: Option<i64>) -> ServerReport {
 
 fn ips(list: &proto::api::ServerListResponse) -> Vec<&str> {
     list.servers.iter().map(|s| s.ip.as_str()).collect()
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
+async fn runtime_snapshots_follow_report_write_order() {
+    let database = TestDatabase::create();
+    let mut blocker = database.connect();
+    blocker.run_pending_migrations(crate::MIGRATIONS).unwrap();
+    let db = DatabaseWrapper::establish(database.url());
+    let ip = "192.0.2.1";
+    let server_id = persistence::persist_discovered(&db, report(ip, 5, None), "initial")
+        .await
+        .unwrap()
+        .unwrap();
+
+    blocker
+        .batch_execute("BEGIN; INSERT INTO processed_results (result_id) VALUES ('delayed');")
+        .unwrap();
+    let blocker_pid: i32 =
+        diesel::RunQueryDsl::get_result(select(sql::<Integer>("pg_backend_pid()")), &mut blocker)
+            .unwrap();
+    let delayed = persistence::persist_updated(&db, report(ip, 17, None), "delayed");
+    tokio::pin!(delayed);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut observer = db.conn().await.unwrap();
+        tokio::select! {
+            result = &mut delayed => panic!("delayed report finished while its claim was blocked: {result:?}"),
+            () = async {
+                loop {
+                    let waiting = select(sql::<Bool>(
+                        "EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                         AND ",
+                    ).bind::<Integer, _>(blocker_pid).sql(" = ANY(pg_blocking_pids(pid)))"))
+                        .get_result::<bool>(&mut observer)
+                        .await
+                        .unwrap();
+                    if waiting {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                assert_eq!(
+                    persistence::persist_discovered(&db, report(ip, 11, None), "concurrent")
+                        .await
+                        .unwrap(),
+                    Some(server_id)
+                );
+            } => {}
+        }
+        blocker.batch_execute("ROLLBACK").unwrap();
+        assert_eq!(delayed.await.unwrap(), Some(server_id));
+    })
+    .await
+    .expect("complete the reports in a controlled write order");
+
+    let current = servers::load_info(&db, ip).await.unwrap();
+    assert_eq!(current.online, 17);
+    let history = servers::snapshots(
+        &db,
+        ServerSnapshotsRequest {
+            server_id,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let counts: Vec<_> = history.snapshots.iter().map(|s| s.players_online).collect();
+    assert_eq!(counts, [current.online, 11, 5]);
 }
 
 // Runs only when TEST_DATABASE_URL points at a disposable Postgres.

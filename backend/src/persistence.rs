@@ -2,7 +2,6 @@ use std::time::Duration;
 
 use crate::{
     models::{
-        player_count_snapshots::SnapshotInsert,
         players::PlayerInsert,
         servers::{ServerExtraUpdate, ServerInsert, ServerModelMini, ServerUpdate},
     },
@@ -11,7 +10,12 @@ use crate::{
     server_filters::ServerFilters,
 };
 use chrono::Utc;
-use diesel::{dsl::insert_into, pg::Pg, prelude::*, sql_types::Bool};
+use diesel::{
+    dsl::insert_into,
+    pg::Pg,
+    prelude::*,
+    sql_types::{Bool, Integer, SmallInt},
+};
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 use proto::worker::ServerReport;
 
@@ -263,17 +267,21 @@ async fn write_snapshot_and_players(
     report: &CleanReport<'_>,
     update_last_seen: bool,
 ) -> QueryResult<()> {
-    insert_into(schema::player_count_snapshots::table)
-        .values(SnapshotInsert {
-            server_id,
-            players_online: report.players_online,
-            players_max: report.players_max,
-        })
-        .execute(conn)
-        .await?;
+    diesel::sql_query(
+        "INSERT INTO player_count_snapshots (server_id, players_online, players_max, recorded_at)
+         VALUES ($1, $2, $3, GREATEST(clock_timestamp(), (
+             SELECT MAX(recorded_at) + INTERVAL '1 microsecond'
+             FROM player_count_snapshots WHERE server_id = $1
+         )))",
+    )
+    .bind::<Integer, _>(server_id)
+    .bind::<SmallInt, _>(report.players_online)
+    .bind::<SmallInt, _>(report.players_max)
+    .execute(conn)
+    .await?;
 
     diesel::sql_query(PRUNE_SQL)
-        .bind::<diesel::sql_types::Integer, _>(server_id)
+        .bind::<Integer, _>(server_id)
         .execute(conn)
         .await?;
 
