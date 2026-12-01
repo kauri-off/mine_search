@@ -330,5 +330,6 @@ export interface Translations {
     updateConfirm: string;
     updateStarted: string;
     updateWaiting: string;
+    updateUnknown: string;
   };
 }

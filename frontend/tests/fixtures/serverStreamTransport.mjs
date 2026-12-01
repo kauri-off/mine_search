@@ -3,6 +3,11 @@ import { Code, ConnectError } from "@connectrpc/connect";
 
 export const streams = [];
 export const errorCode = (error) => error instanceof ConnectError ? error.code : null;
+export const logout = () => assert.fail("unexpected logout");
+export const systemApi = {
+  triggerUpdate: async () => assert.fail("unexpected update"),
+  ping: async () => assert.fail("unexpected liveness check"),
+};
 
 export const first = {
   id: 1,

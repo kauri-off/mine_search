@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { Code } from "@connectrpc/connect";
@@ -16,7 +16,8 @@ import { useTranslation } from "@/i18n";
 import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 
 const RESTART_CODES = new Set([Code.Unavailable, Code.Unknown, Code.Canceled, Code.DeadlineExceeded, Code.Aborted]);
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const RESTART_POLL_MS = 2_000;
+const RESTART_DEADLINE_MS = 60_000;
 
 const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   cn(
@@ -137,27 +138,39 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
   const openHelp = useCallback(() => setHelpOpen(true), []);
   useGlobalShortcuts(togglePalette, openHelp);
 
-  const update = useMutation({
-    mutationFn: systemApi.triggerUpdate,
-    onError: async (error) => {
-      const code = errorCode(error);
-      if (code === null || !RESTART_CODES.has(code)) {
-        toast.error(t.session.updateError);
+  const update = useMutation({ mutationFn: systemApi.triggerUpdate });
+
+  useEffect(() => {
+    if (!waitingRestart) return;
+    let active = true;
+    let nextPoll = setTimeout(poll, RESTART_POLL_MS);
+    const deadline = setTimeout(() => {
+      active = false;
+      clearTimeout(nextPoll);
+      setWaitingRestart(false);
+      toast.error(t.system.updateUnknown);
+    }, RESTART_DEADLINE_MS);
+
+    async function poll() {
+      try {
+        await systemApi.ping();
+      } catch {
+        if (active) nextPoll = setTimeout(poll, RESTART_POLL_MS);
         return;
       }
-      setWaitingRestart(true);
-      for (;;) {
-        await wait(2000);
-        try {
-          await systemApi.ping();
-          break;
-        } catch {
-          continue;
-        }
+      if (active) {
+        active = false;
+        clearTimeout(deadline);
+        window.location.reload();
       }
-      window.location.reload();
-    },
-  });
+    }
+
+    return () => {
+      active = false;
+      clearTimeout(deadline);
+      clearTimeout(nextPoll);
+    };
+  }, [waitingRestart, t.system.updateUnknown]);
 
   const sidebarProps = {
     onSearch: () => {
@@ -199,7 +212,16 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
         isOpen={confirmUpdate}
         title={t.system.updateConfirm}
         onClose={() => setConfirmUpdate(false)}
-        onConfirm={() => update.mutate()}
+        onConfirm={() => update.mutate(undefined, {
+          onError: (error) => {
+            const code = errorCode(error);
+            if (code !== null && RESTART_CODES.has(code)) {
+              setWaitingRestart(true);
+            } else {
+              toast.error(t.session.updateError);
+            }
+          },
+        })}
       />
       {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} onShowHelp={openHelp} />}
       <ShortcutsHelp isOpen={helpOpen} onClose={() => setHelpOpen(false)} />

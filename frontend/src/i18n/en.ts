@@ -326,6 +326,7 @@ export const en: Translations = {
     updating: "Updating...",
     updateConfirm: "Pull new images and restart all containers now?",
     updateStarted: "Update triggered",
-    updateWaiting: "Restarting — waiting for the backend...",
+    updateWaiting: "Update unconfirmed — waiting for the backend...",
+    updateUnknown: "Could not confirm the update. The backend did not respond in time.",
   },
 };
