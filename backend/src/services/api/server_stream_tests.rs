@@ -27,9 +27,10 @@ fn setup() -> (TestDatabase, Arc<AppState>) {
         .connect()
         .run_pending_migrations(crate::MIGRATIONS)
         .unwrap();
+    let db = Arc::new(DatabaseWrapper::establish(database.url()));
     let state = Arc::new(AppState {
-        db: Arc::new(DatabaseWrapper::establish(database.url())),
-        registry: Default::default(),
+        registry: Arc::new(crate::registry::WorkerRegistry::new(db.clone())),
+        db,
         events: Default::default(),
         watchtower: None,
     });
