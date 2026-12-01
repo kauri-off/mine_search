@@ -12,6 +12,8 @@ mod catalog_tests;
 mod db_tests;
 #[cfg(test)]
 mod migration_tests;
+#[cfg(test)]
+mod server_stream_tests;
 
 use std::{pin::Pin, sync::Arc, time::Duration};
 
@@ -168,7 +170,7 @@ impl Api for ApiService {
 
     async fn delete_server(&self, request: Request<ServerDeleteRequest>) -> Reply<Empty> {
         auth::require_session(&request)?;
-        servers::delete(&self.state.db, request.into_inner().id).await?;
+        servers::delete(&self.state, request.into_inner().id).await?;
         empty()
     }
 

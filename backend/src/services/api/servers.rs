@@ -8,13 +8,14 @@ use diesel::{
     sql_types::{BigInt, Bool, Double, Integer, Nullable, Timestamptz},
 };
 use diesel_async::RunQueryDsl;
-use futures::Stream;
+use futures::{Stream, stream};
 use proto::api::{
     OverwriteServerRequest, ServerInfo, ServerListRequest, ServerListResponse, ServerSnapshot,
     ServerSnapshotsRequest, ServerSnapshotsResponse, ServerSort, ServerSummary,
     UpdateServerRequest,
 };
-use tokio_stream::{StreamExt, wrappers::BroadcastStream};
+use tokio::sync::broadcast::error::RecvError;
+use tokio_stream::StreamExt;
 use tonic::Status;
 
 use super::{
@@ -125,6 +126,14 @@ pub async fn list(
 }
 
 pub async fn load_info(db: &DatabaseWrapper, ip: &str) -> Result<ServerInfo, Status> {
+    load_info_for_row(db, ip, None).await
+}
+
+async fn load_info_for_row(
+    db: &DatabaseWrapper,
+    ip: &str,
+    server_id: Option<i32>,
+) -> Result<ServerInfo, Status> {
     let mut conn = conn(db).await?;
     let server = servers::table
         .filter(servers::ip.eq(ip))
@@ -133,6 +142,7 @@ pub async fn load_info(db: &DatabaseWrapper, ip: &str) -> Result<ServerInfo, Sta
         .await
         .optional()
         .map_err(|e| db_err("load server", e))?
+        .filter(|server| server_id.is_none_or(|id| id == server.id))
         .ok_or_else(|| Status::not_found(format!("server '{ip}' not found")))?;
     Ok(server_info(server))
 }
@@ -141,21 +151,24 @@ pub async fn stream_info(
     state: Arc<AppState>,
     ip: String,
 ) -> Result<impl Stream<Item = Result<ServerInfo, Status>> + Send + 'static, Status> {
+    let rx = state.events.subscribe();
     let initial = load_info(&state.db, &ip).await?;
     let server_id = initial.id;
-    let rx = state.events.subscribe();
-    let db = state.db.clone();
 
-    let updates = BroadcastStream::new(rx)
-        .filter_map(move |r| match r {
-            Ok(id) => (id == server_id).then_some(()),
-            Err(_) => Some(()),
-        })
-        .then(move |_| {
-            let db = db.clone();
-            let ip = ip.clone();
-            async move { load_info(&db, &ip).await }
-        });
+    let updates = stream::try_unfold(
+        (rx, state.db.clone(), ip),
+        move |(mut rx, db, ip)| async move {
+            loop {
+                match rx.recv().await {
+                    Ok(id) if id != server_id => continue,
+                    Ok(_) | Err(RecvError::Lagged(_)) => break,
+                    Err(RecvError::Closed) => return Ok(None),
+                }
+            }
+            let info = load_info_for_row(&db, &ip, Some(server_id)).await?;
+            Ok(Some((info, (rx, db, ip))))
+        },
+    );
 
     Ok(tokio_stream::once(Ok(initial)).chain(updates))
 }
@@ -350,13 +363,15 @@ pub async fn overwrite(state: &AppState, body: OverwriteServerRequest) -> Result
     Ok(())
 }
 
-pub async fn delete(db: &DatabaseWrapper, id: i32) -> Result<(), Status> {
-    let mut conn = conn(db).await?;
+pub async fn delete(state: &AppState, id: i32) -> Result<(), Status> {
+    let mut conn = conn(&state.db).await?;
     let affected = diesel::delete(servers::table.filter(servers::id.eq(id)))
         .execute(&mut conn)
         .await
         .map_err(|e| db_err("delete server", e))?;
-    require_affected(affected, "server")
+    require_affected(affected, "server")?;
+    state.events.notify(id);
+    Ok(())
 }
 
 #[cfg(test)]
