@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file api.proto.
  */
 export const file_api: GenFile = /*@__PURE__*/
-  fileDesc("CglhcGkucHJvdG8SA2FwaSIHCgVFbXB0eSIgCgxMb2dpblJlcXVlc3QSEAoIcGFzc3dvcmQYASABKAkiHgoNTG9naW5SZXNwb25zZRINCgV0b2tlbhgBIAEoCSItCgtWZXJzaW9uU3RhdBIPCgd2ZXJzaW9uGAEgASgJEg0KBWNvdW50GAIgASgDItgCCg1TdGF0c1Jlc3BvbnNlEhUKDXRvdGFsX3NlcnZlcnMYASABKAMSFwoPY3JhY2tlZF9zZXJ2ZXJzGAIgASgDEhYKDm9ubGluZV9zZXJ2ZXJzGAMgASgDEhcKD2NyYXNoZWRfc2VydmVycxgEIAEoAxIcChRtb2RfcmVxdWlyZWRfc2VydmVycxgFIAEoAxIZChFzcG9vZmFibGVfc2VydmVycxgGIAEoAxIVCg10b3RhbF9wbGF5ZXJzGAcgASgDEhUKDWFkbWluX3BsYXllcnMYCCABKAMSFQoIYXZnX3BpbmcYCSABKAFIAIgBARIuChR2ZXJzaW9uX2Rpc3RyaWJ1dGlvbhgKIAMoCzIQLmFwaS5WZXJzaW9uU3RhdBISCgpkYl9zaXplX21iGAsgASgBEhcKD2Zhdmljb25fc2l6ZV9tYhgMIAEoAUILCglfYXZnX3BpbmcitQMKEVNlcnZlckxpc3RSZXF1ZXN0Eg0KBWxpbWl0GAEgASgDEhYKCW9mZnNldF9pZBgCIAEoBUgAiAEBEhUKCGxpY2Vuc2VkGAMgASgISAGIAQESFAoHY2hlY2tlZBgEIAEoCEgCiAEBEikKC2pvaW5fc3RhdHVzGAUgASgOMg8uYXBpLkpvaW5TdGF0dXNIA4gBARIUCgdjcmFzaGVkGAYgASgISASIAQESGAoLaGFzX3BsYXllcnMYByABKAhIBYgBARITCgZvbmxpbmUYCCABKAhIBogBARIaCg1yZXF1aXJlc19tb2RzGAkgASgISAeIAQESHQoQaGFzX25vbmVfcGxheWVycxgKIAEoCEgIiAEBEhIKBXF1ZXJ5GAsgASgJSAmIAQFCDAoKX29mZnNldF9pZEILCglfbGljZW5zZWRCCgoIX2NoZWNrZWRCDgoMX2pvaW5fc3RhdHVzQgoKCF9jcmFzaGVkQg4KDF9oYXNfcGxheWVyc0IJCgdfb25saW5lQhAKDl9yZXF1aXJlc19tb2RzQhMKEV9oYXNfbm9uZV9wbGF5ZXJzQggKBl9xdWVyeSKcAwoKU2VydmVySW5mbxIKCgJpZBgBIAEoBRIKCgJpcBgCIAEoCRIOCgZvbmxpbmUYAyABKAUSCwoDbWF4GAQgASgFEhQKDHZlcnNpb25fbmFtZRgFIAEoCRIQCghwcm90b2NvbBgGIAEoBRIPCgdsaWNlbnNlGAcgASgIEiMKFmRpc2Nvbm5lY3RfcmVhc29uX2h0bWwYCCABKAlIAIgBARIPCgd1cGRhdGVkGAkgASgJEhgKEGRlc2NyaXB0aW9uX2h0bWwYCiABKAkSEgoKd2FzX29ubGluZRgLIAEoCBISCgppc19jaGVja2VkGAwgASgIEiQKC2pvaW5fc3RhdHVzGA0gASgOMg8uYXBpLkpvaW5TdGF0dXMSEgoKaXNfY3Jhc2hlZBgOIAEoCBIVCg1yZXF1aXJlc19tb2RzGA8gASgIEhQKB2Zhdmljb24YECABKAlIAYgBARIRCgRwaW5nGBEgASgDSAKIAQFCGQoXX2Rpc2Nvbm5lY3RfcmVhc29uX2h0bWxCCgoIX2Zhdmljb25CBwoFX3BpbmciNgoSU2VydmVyTGlzdFJlc3BvbnNlEiAKB3NlcnZlcnMYASADKAsyDy5hcGkuU2VydmVySW5mbyIfChFTZXJ2ZXJJbmZvUmVxdWVzdBIKCgJpcBgBIAEoCSI6ChZTZXJ2ZXJTbmFwc2hvdHNSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoBRINCgVsaW1pdBgCIAEoAyJlCg5TZXJ2ZXJTbmFwc2hvdBIRCglzZXJ2ZXJfaWQYASABKAUSFgoOcGxheWVyc19vbmxpbmUYAiABKAUSEwoLcGxheWVyc19tYXgYAyABKAUSEwoLcmVjb3JkZWRfYXQYBCABKAkiQQoXU2VydmVyU25hcHNob3RzUmVzcG9uc2USJgoJc25hcHNob3RzGAEgAygLMhMuYXBpLlNlcnZlclNuYXBzaG90IrMBChNVcGRhdGVTZXJ2ZXJSZXF1ZXN0EhEKCXNlcnZlcl9pcBgBIAEoCRIXCgppc19jaGVja2VkGAIgASgISACIAQESKQoLam9pbl9zdGF0dXMYAyABKA4yDy5hcGkuSm9pblN0YXR1c0gBiAEBEhcKCmlzX2NyYXNoZWQYBCABKAhIAogBAUINCgtfaXNfY2hlY2tlZEIOCgxfam9pbl9zdGF0dXNCDQoLX2lzX2NyYXNoZWQi5AMKFk92ZXJ3cml0ZVNlcnZlclJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgFEhEKBHBvcnQYAiABKAVIAIgBARIZCgx2ZXJzaW9uX25hbWUYAyABKAlIAYgBARIVCghwcm90b2NvbBgEIAEoBUgCiAEBEhsKDmlzX29ubGluZV9tb2RlGAUgASgISAOIAQESGgoNcmVxdWlyZXNfbW9kcxgGIAEoCEgEiAEBEhYKCWlzX29ubGluZRgHIAEoCEgFiAEBEhEKBHBpbmcYCCABKANIBogBARIUCgdmYXZpY29uGAkgASgJSAeIAQESFwoKaXNfY2hlY2tlZBgKIAEoCEgIiAEBEikKC2pvaW5fc3RhdHVzGAsgASgOMg8uYXBpLkpvaW5TdGF0dXNICYgBARIXCgppc19jcmFzaGVkGAwgASgISAqIAQFCBwoFX3BvcnRCDwoNX3ZlcnNpb25fbmFtZUILCglfcHJvdG9jb2xCEQoPX2lzX29ubGluZV9tb2RlQhAKDl9yZXF1aXJlc19tb2RzQgwKCl9pc19vbmxpbmVCBwoFX3BpbmdCCgoIX2Zhdmljb25CDQoLX2lzX2NoZWNrZWRCDgoMX2pvaW5fc3RhdHVzQg0KC19pc19jcmFzaGVkIiEKE1NlcnZlckRlbGV0ZVJlcXVlc3QSCgoCaWQYASABKAUiUgoRUGluZ1NlcnZlclJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgFEhcKD3dpdGhfY29ubmVjdGlvbhgCIAEoCBIRCgl3b3JrZXJfaWQYAyABKAkiQAoOQWRkQWRkclJlcXVlc3QSDAoEYWRkchgBIAEoCRINCgVxdWljaxgCIAEoCBIRCgl3b3JrZXJfaWQYAyABKAkiTwoUQWRkVGFyZ2V0TGlzdFJlcXVlc3QSJAoHdGFyZ2V0cxgBIAMoCzITLmFwaS5BZGRBZGRyUmVxdWVzdBIRCgl3b3JrZXJfaWQYAiABKAkiJgoRUGxheWVyTGlzdFJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgFIm4KBlBsYXllchIKCgJpZBgBIAEoBRIRCglzZXJ2ZXJfaWQYAiABKAUSDAoEbmFtZRgDIAEoCRIhCgZzdGF0dXMYBCABKA4yES5hcGkuUGxheWVyU3RhdHVzEhQKDGxhc3Rfc2Vlbl9hdBgFIAEoCSIyChJQbGF5ZXJMaXN0UmVzcG9uc2USHAoHcGxheWVycxgBIAMoCzILLmFwaS5QbGF5ZXIizwEKE1BsYXllclNlYXJjaFJlcXVlc3QSDQoFbGltaXQYASABKAMSFgoJb2Zmc2V0X2lkGAIgASgFSACIAQESGgoNbmFtZV9jb250YWlucxgDIAEoCUgBiAEBEiYKBnN0YXR1cxgEIAEoDjIRLmFwaS5QbGF5ZXJTdGF0dXNIAogBARIVCghsaWNlbnNlZBgFIAEoCEgDiAEBQgwKCl9vZmZzZXRfaWRCEAoOX25hbWVfY29udGFpbnNCCQoHX3N0YXR1c0ILCglfbGljZW5zZWQinwEKElBsYXllclNlYXJjaFJlc3VsdBIKCgJpZBgBIAEoBRIRCglzZXJ2ZXJfaWQYAiABKAUSEQoJc2VydmVyX2lwGAMgASgJEgwKBG5hbWUYBCABKAkSIQoGc3RhdHVzGAUgASgOMhEuYXBpLlBsYXllclN0YXR1cxIUCgxsYXN0X3NlZW5fYXQYBiABKAkSEAoIbGljZW5zZWQYByABKAgiQAoUUGxheWVyU2VhcmNoUmVzcG9uc2USKAoHcGxheWVycxgBIAMoCzIXLmFwaS5QbGF5ZXJTZWFyY2hSZXN1bHQiRAoTVXBkYXRlUGxheWVyUmVxdWVzdBIKCgJpZBgBIAEoBRIhCgZzdGF0dXMYAiABKA4yES5hcGkuUGxheWVyU3RhdHVzIiEKE0RlbGV0ZVBsYXllclJlcXVlc3QSCgoCaWQYASABKAUisQEKCldvcmtlckluZm8SEQoJd29ya2VyX2lkGAEgASgJEhEKBG5hbWUYAiABKAlIAIgBARIOCgZvbmxpbmUYAyABKAgSFgoObGFzdF9zZWVuX3VuaXgYBCABKAMSJAoGY29uZmlnGAUgASgLMhQud29ya2VyLldvcmtlckNvbmZpZxImCgdtZXRyaWNzGAYgASgLMhUud29ya2VyLldvcmtlck1ldHJpY3NCBwoFX25hbWUiLgoKV29ya2VyTGlzdBIgCgd3b3JrZXJzGAEgAygLMg8uYXBpLldvcmtlckluZm8iJQoQR2V0V29ya2VyUmVxdWVzdBIRCgl3b3JrZXJfaWQYASABKAkiVAoZVXBkYXRlV29ya2VyQ29uZmlnUmVxdWVzdBIRCgl3b3JrZXJfaWQYASABKAkSJAoGY29uZmlnGAIgASgLMhQud29ya2VyLldvcmtlckNvbmZpZyJFChRTZXRXb3JrZXJOYW1lUmVxdWVzdBIRCgl3b3JrZXJfaWQYASABKAkSEQoEbmFtZRgCIAEoCUgAiAEBQgcKBV9uYW1lIksKFENvbnRyb2xXb3JrZXJSZXF1ZXN0EhEKCXdvcmtlcl9pZBgBIAEoCRIgCgdjb250cm9sGAIgASgOMg8ud29ya2VyLkNvbnRyb2wqWgoMUGxheWVyU3RhdHVzEhYKElBMQVlFUl9TVEFUVVNfTk9ORRAAEhkKFVBMQVlFUl9TVEFUVVNfUkVHVUxBUhABEhcKE1BMQVlFUl9TVEFUVVNfQURNSU4QAiqqAQoKSm9pblN0YXR1cxIcChhKT0lOX1NUQVRVU19VTkRFVEVSTUlORUQQABIZChVKT0lOX1NUQVRVU19TUE9PRkFCTEUQARIZChVKT0lOX1NUQVRVU19XSElURUxJU1QQAhIYChRKT0lOX1NUQVRVU19QQVNTV09SRBADEhYKEkpPSU5fU1RBVFVTX01PRERFRBAEEhYKEkpPSU5fU1RBVFVTX0JST0tFThAFMqcKCgNBcGkSLgoFTG9naW4SES5hcGkuTG9naW5SZXF1ZXN0GhIuYXBpLkxvZ2luUmVzcG9uc2USHAoCTWUSCi5hcGkuRW1wdHkaCi5hcGkuRW1wdHkSKgoIR2V0U3RhdHMSCi5hcGkuRW1wdHkaEi5hcGkuU3RhdHNSZXNwb25zZRInCg1UcmlnZ2VyVXBkYXRlEgouYXBpLkVtcHR5GgouYXBpLkVtcHR5Ej4KC0xpc3RTZXJ2ZXJzEhYuYXBpLlNlcnZlckxpc3RSZXF1ZXN0GhcuYXBpLlNlcnZlckxpc3RSZXNwb25zZRI4Cg1HZXRTZXJ2ZXJJbmZvEhYuYXBpLlNlcnZlckluZm9SZXF1ZXN0Gg8uYXBpLlNlcnZlckluZm8SPQoQU3RyZWFtU2VydmVySW5mbxIWLmFwaS5TZXJ2ZXJJbmZvUmVxdWVzdBoPLmFwaS5TZXJ2ZXJJbmZvMAESTwoSR2V0U2VydmVyU25hcHNob3RzEhsuYXBpLlNlcnZlclNuYXBzaG90c1JlcXVlc3QaHC5hcGkuU2VydmVyU25hcHNob3RzUmVzcG9uc2USNAoMVXBkYXRlU2VydmVyEhguYXBpLlVwZGF0ZVNlcnZlclJlcXVlc3QaCi5hcGkuRW1wdHkSOgoPT3ZlcndyaXRlU2VydmVyEhsuYXBpLk92ZXJ3cml0ZVNlcnZlclJlcXVlc3QaCi5hcGkuRW1wdHkSNAoMRGVsZXRlU2VydmVyEhguYXBpLlNlcnZlckRlbGV0ZVJlcXVlc3QaCi5hcGkuRW1wdHkSMAoKUGluZ1NlcnZlchIWLmFwaS5QaW5nU2VydmVyUmVxdWVzdBoKLmFwaS5FbXB0eRIsCglBZGRUYXJnZXQSEy5hcGkuQWRkQWRkclJlcXVlc3QaCi5hcGkuRW1wdHkSNgoNQWRkVGFyZ2V0TGlzdBIZLmFwaS5BZGRUYXJnZXRMaXN0UmVxdWVzdBoKLmFwaS5FbXB0eRI+CgtMaXN0UGxheWVycxIWLmFwaS5QbGF5ZXJMaXN0UmVxdWVzdBoXLmFwaS5QbGF5ZXJMaXN0UmVzcG9uc2USRAoNU2VhcmNoUGxheWVycxIYLmFwaS5QbGF5ZXJTZWFyY2hSZXF1ZXN0GhkuYXBpLlBsYXllclNlYXJjaFJlc3BvbnNlEjQKDFVwZGF0ZVBsYXllchIYLmFwaS5VcGRhdGVQbGF5ZXJSZXF1ZXN0GgouYXBpLkVtcHR5EjQKDERlbGV0ZVBsYXllchIYLmFwaS5EZWxldGVQbGF5ZXJSZXF1ZXN0GgouYXBpLkVtcHR5EioKC0xpc3RXb3JrZXJzEgouYXBpLkVtcHR5Gg8uYXBpLldvcmtlckxpc3QSLgoNU3RyZWFtV29ya2VycxIKLmFwaS5FbXB0eRoPLmFwaS5Xb3JrZXJMaXN0MAESMwoJR2V0V29ya2VyEhUuYXBpLkdldFdvcmtlclJlcXVlc3QaDy5hcGkuV29ya2VySW5mbxJAChJVcGRhdGVXb3JrZXJDb25maWcSHi5hcGkuVXBkYXRlV29ya2VyQ29uZmlnUmVxdWVzdBoKLmFwaS5FbXB0eRI2Cg1TZXRXb3JrZXJOYW1lEhkuYXBpLlNldFdvcmtlck5hbWVSZXF1ZXN0GgouYXBpLkVtcHR5EjYKDUNvbnRyb2xXb3JrZXISGS5hcGkuQ29udHJvbFdvcmtlclJlcXVlc3QaCi5hcGkuRW1wdHliBnByb3RvMw", [file_worker]);
+  fileDesc("CglhcGkucHJvdG8SA2FwaSIHCgVFbXB0eSIgCgxMb2dpblJlcXVlc3QSEAoIcGFzc3dvcmQYASABKAkiHgoNTG9naW5SZXNwb25zZRINCgV0b2tlbhgBIAEoCSItCgtWZXJzaW9uU3RhdBIPCgd2ZXJzaW9uGAEgASgJEg0KBWNvdW50GAIgASgDItgCCg1TdGF0c1Jlc3BvbnNlEhUKDXRvdGFsX3NlcnZlcnMYASABKAMSFwoPY3JhY2tlZF9zZXJ2ZXJzGAIgASgDEhYKDm9ubGluZV9zZXJ2ZXJzGAMgASgDEhcKD2NyYXNoZWRfc2VydmVycxgEIAEoAxIcChRtb2RfcmVxdWlyZWRfc2VydmVycxgFIAEoAxIZChFzcG9vZmFibGVfc2VydmVycxgGIAEoAxIVCg10b3RhbF9wbGF5ZXJzGAcgASgDEhUKDWFkbWluX3BsYXllcnMYCCABKAMSFQoIYXZnX3BpbmcYCSABKAFIAIgBARIuChR2ZXJzaW9uX2Rpc3RyaWJ1dGlvbhgKIAMoCzIQLmFwaS5WZXJzaW9uU3RhdBISCgpkYl9zaXplX21iGAsgASgBEhcKD2Zhdmljb25fc2l6ZV9tYhgMIAEoAUILCglfYXZnX3Bpbmci8gQKEVNlcnZlckxpc3RSZXF1ZXN0Eg0KBWxpbWl0GAEgASgDEhYKCW9mZnNldF9pZBgCIAEoBUgAiAEBEhUKCGxpY2Vuc2VkGAMgASgISAGIAQESFAoHY2hlY2tlZBgEIAEoCEgCiAEBEikKC2pvaW5fc3RhdHVzGAUgASgOMg8uYXBpLkpvaW5TdGF0dXNIA4gBARIUCgdjcmFzaGVkGAYgASgISASIAQESGAoLaGFzX3BsYXllcnMYByABKAhIBYgBARITCgZvbmxpbmUYCCABKAhIBogBARIaCg1yZXF1aXJlc19tb2RzGAkgASgISAeIAQESHQoQaGFzX25vbmVfcGxheWVycxgKIAEoCEgIiAEBEhIKBXF1ZXJ5GAsgASgJSAmIAQESIgoEc29ydBgMIAEoDjIPLmFwaS5TZXJ2ZXJTb3J0SAqIAQESEwoGY3Vyc29yGA0gASgJSAuIAQESGAoLbWluX3BsYXllcnMYDiABKAVIDIgBARIVCghtYXhfcGluZxgPIAEoA0gNiAEBEhQKB3ZlcnNpb24YECABKAlIDogBAUIMCgpfb2Zmc2V0X2lkQgsKCV9saWNlbnNlZEIKCghfY2hlY2tlZEIOCgxfam9pbl9zdGF0dXNCCgoIX2NyYXNoZWRCDgoMX2hhc19wbGF5ZXJzQgkKB19vbmxpbmVCEAoOX3JlcXVpcmVzX21vZHNCEwoRX2hhc19ub25lX3BsYXllcnNCCAoGX3F1ZXJ5QgcKBV9zb3J0QgkKB19jdXJzb3JCDgoMX21pbl9wbGF5ZXJzQgsKCV9tYXhfcGluZ0IKCghfdmVyc2lvbiKtAwoKU2VydmVySW5mbxIKCgJpZBgBIAEoBRIKCgJpcBgCIAEoCRIOCgZvbmxpbmUYAyABKAUSCwoDbWF4GAQgASgFEhQKDHZlcnNpb25fbmFtZRgFIAEoCRIQCghwcm90b2NvbBgGIAEoBRIPCgdsaWNlbnNlGAcgASgIEiMKFmRpc2Nvbm5lY3RfcmVhc29uX2h0bWwYCCABKAlIAIgBARIPCgd1cGRhdGVkGAkgASgJEhgKEGRlc2NyaXB0aW9uX2h0bWwYCiABKAkSEgoKd2FzX29ubGluZRgLIAEoCBISCgppc19jaGVja2VkGAwgASgIEiQKC2pvaW5fc3RhdHVzGA0gASgOMg8uYXBpLkpvaW5TdGF0dXMSEgoKaXNfY3Jhc2hlZBgOIAEoCBIVCg1yZXF1aXJlc19tb2RzGA8gASgIEhQKB2Zhdmljb24YECABKAlIAYgBARIRCgRwaW5nGBEgASgDSAKIAQESDwoHY3JlYXRlZBgSIAEoCUIZChdfZGlzY29ubmVjdF9yZWFzb25faHRtbEIKCghfZmF2aWNvbkIHCgVfcGluZyJgChJTZXJ2ZXJMaXN0UmVzcG9uc2USIAoHc2VydmVycxgBIAMoCzIPLmFwaS5TZXJ2ZXJJbmZvEhgKC25leHRfY3Vyc29yGAIgASgJSACIAQFCDgoMX25leHRfY3Vyc29yIh8KEVNlcnZlckluZm9SZXF1ZXN0EgoKAmlwGAEgASgJIjoKFlNlcnZlclNuYXBzaG90c1JlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgFEg0KBWxpbWl0GAIgASgDImUKDlNlcnZlclNuYXBzaG90EhEKCXNlcnZlcl9pZBgBIAEoBRIWCg5wbGF5ZXJzX29ubGluZRgCIAEoBRITCgtwbGF5ZXJzX21heBgDIAEoBRITCgtyZWNvcmRlZF9hdBgEIAEoCSJBChdTZXJ2ZXJTbmFwc2hvdHNSZXNwb25zZRImCglzbmFwc2hvdHMYASADKAsyEy5hcGkuU2VydmVyU25hcHNob3QiKQoUU2VydmVyU3VtbWFyeVJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgFIoACCg1TZXJ2ZXJTdW1tYXJ5EhEKCXNlcnZlcl9pZBgBIAEoBRISCgpmaXJzdF9zZWVuGAIgASgJEhMKC3BlYWtfb25saW5lGAMgASgFEhIKCmF2Z19vbmxpbmUYBCABKAESDwoHc2FtcGxlcxgFIAEoAxIcCg9maXJzdF9zYW1wbGVfYXQYBiABKAlIAIgBARIbCg5sYXN0X3NhbXBsZV9hdBgHIAEoCUgBiAEBEhUKDWtub3duX3BsYXllcnMYCCABKAMSFQoNYWRtaW5fcGxheWVycxgJIAEoA0ISChBfZmlyc3Rfc2FtcGxlX2F0QhEKD19sYXN0X3NhbXBsZV9hdCJjChRFeHBvcnRTZXJ2ZXJzUmVxdWVzdBInCgdmaWx0ZXJzGAEgASgLMhYuYXBpLlNlcnZlckxpc3RSZXF1ZXN0EhUKCG1heF9yb3dzGAIgASgDSACIAQFCCwoJX21heF9yb3dzIhoKC0V4cG9ydENodW5rEgsKA2NzdhgBIAEoCSKzAQoTVXBkYXRlU2VydmVyUmVxdWVzdBIRCglzZXJ2ZXJfaXAYASABKAkSFwoKaXNfY2hlY2tlZBgCIAEoCEgAiAEBEikKC2pvaW5fc3RhdHVzGAMgASgOMg8uYXBpLkpvaW5TdGF0dXNIAYgBARIXCgppc19jcmFzaGVkGAQgASgISAKIAQFCDQoLX2lzX2NoZWNrZWRCDgoMX2pvaW5fc3RhdHVzQg0KC19pc19jcmFzaGVkIuQDChZPdmVyd3JpdGVTZXJ2ZXJSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoBRIRCgRwb3J0GAIgASgFSACIAQESGQoMdmVyc2lvbl9uYW1lGAMgASgJSAGIAQESFQoIcHJvdG9jb2wYBCABKAVIAogBARIbCg5pc19vbmxpbmVfbW9kZRgFIAEoCEgDiAEBEhoKDXJlcXVpcmVzX21vZHMYBiABKAhIBIgBARIWCglpc19vbmxpbmUYByABKAhIBYgBARIRCgRwaW5nGAggASgDSAaIAQESFAoHZmF2aWNvbhgJIAEoCUgHiAEBEhcKCmlzX2NoZWNrZWQYCiABKAhICIgBARIpCgtqb2luX3N0YXR1cxgLIAEoDjIPLmFwaS5Kb2luU3RhdHVzSAmIAQESFwoKaXNfY3Jhc2hlZBgMIAEoCEgKiAEBQgcKBV9wb3J0Qg8KDV92ZXJzaW9uX25hbWVCCwoJX3Byb3RvY29sQhEKD19pc19vbmxpbmVfbW9kZUIQCg5fcmVxdWlyZXNfbW9kc0IMCgpfaXNfb25saW5lQgcKBV9waW5nQgoKCF9mYXZpY29uQg0KC19pc19jaGVja2VkQg4KDF9qb2luX3N0YXR1c0INCgtfaXNfY3Jhc2hlZCIhChNTZXJ2ZXJEZWxldGVSZXF1ZXN0EgoKAmlkGAEgASgFIlIKEVBpbmdTZXJ2ZXJSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoBRIXCg93aXRoX2Nvbm5lY3Rpb24YAiABKAgSEQoJd29ya2VyX2lkGAMgASgJIkAKDkFkZEFkZHJSZXF1ZXN0EgwKBGFkZHIYASABKAkSDQoFcXVpY2sYAiABKAgSEQoJd29ya2VyX2lkGAMgASgJIk8KFEFkZFRhcmdldExpc3RSZXF1ZXN0EiQKB3RhcmdldHMYASADKAsyEy5hcGkuQWRkQWRkclJlcXVlc3QSEQoJd29ya2VyX2lkGAIgASgJIiYKEVBsYXllckxpc3RSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoBSJuCgZQbGF5ZXISCgoCaWQYASABKAUSEQoJc2VydmVyX2lkGAIgASgFEgwKBG5hbWUYAyABKAkSIQoGc3RhdHVzGAQgASgOMhEuYXBpLlBsYXllclN0YXR1cxIUCgxsYXN0X3NlZW5fYXQYBSABKAkiMgoSUGxheWVyTGlzdFJlc3BvbnNlEhwKB3BsYXllcnMYASADKAsyCy5hcGkuUGxheWVyIs8BChNQbGF5ZXJTZWFyY2hSZXF1ZXN0Eg0KBWxpbWl0GAEgASgDEhYKCW9mZnNldF9pZBgCIAEoBUgAiAEBEhoKDW5hbWVfY29udGFpbnMYAyABKAlIAYgBARImCgZzdGF0dXMYBCABKA4yES5hcGkuUGxheWVyU3RhdHVzSAKIAQESFQoIbGljZW5zZWQYBSABKAhIA4gBAUIMCgpfb2Zmc2V0X2lkQhAKDl9uYW1lX2NvbnRhaW5zQgkKB19zdGF0dXNCCwoJX2xpY2Vuc2VkIp8BChJQbGF5ZXJTZWFyY2hSZXN1bHQSCgoCaWQYASABKAUSEQoJc2VydmVyX2lkGAIgASgFEhEKCXNlcnZlcl9pcBgDIAEoCRIMCgRuYW1lGAQgASgJEiEKBnN0YXR1cxgFIAEoDjIRLmFwaS5QbGF5ZXJTdGF0dXMSFAoMbGFzdF9zZWVuX2F0GAYgASgJEhAKCGxpY2Vuc2VkGAcgASgIIkAKFFBsYXllclNlYXJjaFJlc3BvbnNlEigKB3BsYXllcnMYASADKAsyFy5hcGkuUGxheWVyU2VhcmNoUmVzdWx0IkQKE1VwZGF0ZVBsYXllclJlcXVlc3QSCgoCaWQYASABKAUSIQoGc3RhdHVzGAIgASgOMhEuYXBpLlBsYXllclN0YXR1cyIhChNEZWxldGVQbGF5ZXJSZXF1ZXN0EgoKAmlkGAEgASgFIrEBCgpXb3JrZXJJbmZvEhEKCXdvcmtlcl9pZBgBIAEoCRIRCgRuYW1lGAIgASgJSACIAQESDgoGb25saW5lGAMgASgIEhYKDmxhc3Rfc2Vlbl91bml4GAQgASgDEiQKBmNvbmZpZxgFIAEoCzIULndvcmtlci5Xb3JrZXJDb25maWcSJgoHbWV0cmljcxgGIAEoCzIVLndvcmtlci5Xb3JrZXJNZXRyaWNzQgcKBV9uYW1lIi4KCldvcmtlckxpc3QSIAoHd29ya2VycxgBIAMoCzIPLmFwaS5Xb3JrZXJJbmZvIiUKEEdldFdvcmtlclJlcXVlc3QSEQoJd29ya2VyX2lkGAEgASgJIlQKGVVwZGF0ZVdvcmtlckNvbmZpZ1JlcXVlc3QSEQoJd29ya2VyX2lkGAEgASgJEiQKBmNvbmZpZxgCIAEoCzIULndvcmtlci5Xb3JrZXJDb25maWciRQoUU2V0V29ya2VyTmFtZVJlcXVlc3QSEQoJd29ya2VyX2lkGAEgASgJEhEKBG5hbWUYAiABKAlIAIgBAUIHCgVfbmFtZSJLChRDb250cm9sV29ya2VyUmVxdWVzdBIRCgl3b3JrZXJfaWQYASABKAkSIAoHY29udHJvbBgCIAEoDjIPLndvcmtlci5Db250cm9sKloKDFBsYXllclN0YXR1cxIWChJQTEFZRVJfU1RBVFVTX05PTkUQABIZChVQTEFZRVJfU1RBVFVTX1JFR1VMQVIQARIXChNQTEFZRVJfU1RBVFVTX0FETUlOEAIqqgEKCkpvaW5TdGF0dXMSHAoYSk9JTl9TVEFUVVNfVU5ERVRFUk1JTkVEEAASGQoVSk9JTl9TVEFUVVNfU1BPT0ZBQkxFEAESGQoVSk9JTl9TVEFUVVNfV0hJVEVMSVNUEAISGAoUSk9JTl9TVEFUVVNfUEFTU1dPUkQQAxIWChJKT0lOX1NUQVRVU19NT0RERUQQBBIWChJKT0lOX1NUQVRVU19CUk9LRU4QBSp+CgpTZXJ2ZXJTb3J0EhYKElNFUlZFUl9TT1JUX05FV0VTVBAAEhwKGFNFUlZFUl9TT1JUX1BMQVlFUlNfREVTQxABEhgKFFNFUlZFUl9TT1JUX1BJTkdfQVNDEAISIAocU0VSVkVSX1NPUlRfUkVDRU5UTFlfVVBEQVRFRBADMqoLCgNBcGkSLgoFTG9naW4SES5hcGkuTG9naW5SZXF1ZXN0GhIuYXBpLkxvZ2luUmVzcG9uc2USHAoCTWUSCi5hcGkuRW1wdHkaCi5hcGkuRW1wdHkSKgoIR2V0U3RhdHMSCi5hcGkuRW1wdHkaEi5hcGkuU3RhdHNSZXNwb25zZRInCg1UcmlnZ2VyVXBkYXRlEgouYXBpLkVtcHR5GgouYXBpLkVtcHR5Ej4KC0xpc3RTZXJ2ZXJzEhYuYXBpLlNlcnZlckxpc3RSZXF1ZXN0GhcuYXBpLlNlcnZlckxpc3RSZXNwb25zZRI4Cg1HZXRTZXJ2ZXJJbmZvEhYuYXBpLlNlcnZlckluZm9SZXF1ZXN0Gg8uYXBpLlNlcnZlckluZm8SPQoQU3RyZWFtU2VydmVySW5mbxIWLmFwaS5TZXJ2ZXJJbmZvUmVxdWVzdBoPLmFwaS5TZXJ2ZXJJbmZvMAESTwoSR2V0U2VydmVyU25hcHNob3RzEhsuYXBpLlNlcnZlclNuYXBzaG90c1JlcXVlc3QaHC5hcGkuU2VydmVyU25hcHNob3RzUmVzcG9uc2USNAoMVXBkYXRlU2VydmVyEhguYXBpLlVwZGF0ZVNlcnZlclJlcXVlc3QaCi5hcGkuRW1wdHkSOgoPT3ZlcndyaXRlU2VydmVyEhsuYXBpLk92ZXJ3cml0ZVNlcnZlclJlcXVlc3QaCi5hcGkuRW1wdHkSNAoMRGVsZXRlU2VydmVyEhguYXBpLlNlcnZlckRlbGV0ZVJlcXVlc3QaCi5hcGkuRW1wdHkSMAoKUGluZ1NlcnZlchIWLmFwaS5QaW5nU2VydmVyUmVxdWVzdBoKLmFwaS5FbXB0eRIsCglBZGRUYXJnZXQSEy5hcGkuQWRkQWRkclJlcXVlc3QaCi5hcGkuRW1wdHkSNgoNQWRkVGFyZ2V0TGlzdBIZLmFwaS5BZGRUYXJnZXRMaXN0UmVxdWVzdBoKLmFwaS5FbXB0eRJBChBHZXRTZXJ2ZXJTdW1tYXJ5EhkuYXBpLlNlcnZlclN1bW1hcnlSZXF1ZXN0GhIuYXBpLlNlcnZlclN1bW1hcnkSPgoNRXhwb3J0U2VydmVycxIZLmFwaS5FeHBvcnRTZXJ2ZXJzUmVxdWVzdBoQLmFwaS5FeHBvcnRDaHVuazABEj4KC0xpc3RQbGF5ZXJzEhYuYXBpLlBsYXllckxpc3RSZXF1ZXN0GhcuYXBpLlBsYXllckxpc3RSZXNwb25zZRJECg1TZWFyY2hQbGF5ZXJzEhguYXBpLlBsYXllclNlYXJjaFJlcXVlc3QaGS5hcGkuUGxheWVyU2VhcmNoUmVzcG9uc2USNAoMVXBkYXRlUGxheWVyEhguYXBpLlVwZGF0ZVBsYXllclJlcXVlc3QaCi5hcGkuRW1wdHkSNAoMRGVsZXRlUGxheWVyEhguYXBpLkRlbGV0ZVBsYXllclJlcXVlc3QaCi5hcGkuRW1wdHkSKgoLTGlzdFdvcmtlcnMSCi5hcGkuRW1wdHkaDy5hcGkuV29ya2VyTGlzdBIuCg1TdHJlYW1Xb3JrZXJzEgouYXBpLkVtcHR5Gg8uYXBpLldvcmtlckxpc3QwARIzCglHZXRXb3JrZXISFS5hcGkuR2V0V29ya2VyUmVxdWVzdBoPLmFwaS5Xb3JrZXJJbmZvEkAKElVwZGF0ZVdvcmtlckNvbmZpZxIeLmFwaS5VcGRhdGVXb3JrZXJDb25maWdSZXF1ZXN0GgouYXBpLkVtcHR5EjYKDVNldFdvcmtlck5hbWUSGS5hcGkuU2V0V29ya2VyTmFtZVJlcXVlc3QaCi5hcGkuRW1wdHkSNgoNQ29udHJvbFdvcmtlchIZLmFwaS5Db250cm9sV29ya2VyUmVxdWVzdBoKLmFwaS5FbXB0eWIGcHJvdG8z", [file_worker]);
 
 /**
  * @generated from message api.Empty
@@ -221,6 +221,35 @@ export type ServerListRequest = Message<"api.ServerListRequest"> & {
    * @generated from field: optional string query = 11;
    */
   query?: string | undefined;
+
+  /**
+   * @generated from field: optional api.ServerSort sort = 12;
+   */
+  sort?: ServerSort | undefined;
+
+  /**
+   * Opaque `next_cursor` from the previous page; required to page a non-default sort.
+   *
+   * @generated from field: optional string cursor = 13;
+   */
+  cursor?: string | undefined;
+
+  /**
+   * @generated from field: optional int32 min_players = 14;
+   */
+  minPlayers?: number | undefined;
+
+  /**
+   * @generated from field: optional int64 max_ping = 15;
+   */
+  maxPing?: bigint | undefined;
+
+  /**
+   * substring of version_name
+   *
+   * @generated from field: optional string version = 16;
+   */
+  version?: string | undefined;
 };
 
 /**
@@ -320,6 +349,13 @@ export type ServerInfo = Message<"api.ServerInfo"> & {
    * @generated from field: optional int64 ping = 17;
    */
   ping?: bigint | undefined;
+
+  /**
+   * RFC3339
+   *
+   * @generated from field: string created = 18;
+   */
+  created: string;
 };
 
 /**
@@ -337,6 +373,13 @@ export type ServerListResponse = Message<"api.ServerListResponse"> & {
    * @generated from field: repeated api.ServerInfo servers = 1;
    */
   servers: ServerInfo[];
+
+  /**
+   * set when another page may exist
+   *
+   * @generated from field: optional string next_cursor = 2;
+   */
+  nextCursor?: string | undefined;
 };
 
 /**
@@ -437,6 +480,133 @@ export const ServerSnapshotsResponseSchema: GenMessage<ServerSnapshotsResponse> 
   messageDesc(file_api, 11);
 
 /**
+ * @generated from message api.ServerSummaryRequest
+ */
+export type ServerSummaryRequest = Message<"api.ServerSummaryRequest"> & {
+  /**
+   * @generated from field: int32 server_id = 1;
+   */
+  serverId: number;
+};
+
+/**
+ * Describes the message api.ServerSummaryRequest.
+ * Use `create(ServerSummaryRequestSchema)` to create a new message.
+ */
+export const ServerSummaryRequestSchema: GenMessage<ServerSummaryRequest> = /*@__PURE__*/
+  messageDesc(file_api, 12);
+
+/**
+ * Aggregates cover the retained snapshots (the newest 100 per server).
+ *
+ * @generated from message api.ServerSummary
+ */
+export type ServerSummary = Message<"api.ServerSummary"> & {
+  /**
+   * @generated from field: int32 server_id = 1;
+   */
+  serverId: number;
+
+  /**
+   * RFC3339
+   *
+   * @generated from field: string first_seen = 2;
+   */
+  firstSeen: string;
+
+  /**
+   * @generated from field: int32 peak_online = 3;
+   */
+  peakOnline: number;
+
+  /**
+   * @generated from field: double avg_online = 4;
+   */
+  avgOnline: number;
+
+  /**
+   * @generated from field: int64 samples = 5;
+   */
+  samples: bigint;
+
+  /**
+   * RFC3339
+   *
+   * @generated from field: optional string first_sample_at = 6;
+   */
+  firstSampleAt?: string | undefined;
+
+  /**
+   * RFC3339
+   *
+   * @generated from field: optional string last_sample_at = 7;
+   */
+  lastSampleAt?: string | undefined;
+
+  /**
+   * @generated from field: int64 known_players = 8;
+   */
+  knownPlayers: bigint;
+
+  /**
+   * @generated from field: int64 admin_players = 9;
+   */
+  adminPlayers: bigint;
+};
+
+/**
+ * Describes the message api.ServerSummary.
+ * Use `create(ServerSummarySchema)` to create a new message.
+ */
+export const ServerSummarySchema: GenMessage<ServerSummary> = /*@__PURE__*/
+  messageDesc(file_api, 13);
+
+/**
+ * @generated from message api.ExportServersRequest
+ */
+export type ExportServersRequest = Message<"api.ExportServersRequest"> & {
+  /**
+   * Filters only; limit, offset_id, sort and cursor are ignored.
+   *
+   * @generated from field: api.ServerListRequest filters = 1;
+   */
+  filters?: ServerListRequest | undefined;
+
+  /**
+   * default and maximum 100000
+   *
+   * @generated from field: optional int64 max_rows = 2;
+   */
+  maxRows?: bigint | undefined;
+};
+
+/**
+ * Describes the message api.ExportServersRequest.
+ * Use `create(ExportServersRequestSchema)` to create a new message.
+ */
+export const ExportServersRequestSchema: GenMessage<ExportServersRequest> = /*@__PURE__*/
+  messageDesc(file_api, 14);
+
+/**
+ * Concatenate `csv` from every frame to get the file; the first frame is the header.
+ *
+ * @generated from message api.ExportChunk
+ */
+export type ExportChunk = Message<"api.ExportChunk"> & {
+  /**
+   * @generated from field: string csv = 1;
+   */
+  csv: string;
+};
+
+/**
+ * Describes the message api.ExportChunk.
+ * Use `create(ExportChunkSchema)` to create a new message.
+ */
+export const ExportChunkSchema: GenMessage<ExportChunk> = /*@__PURE__*/
+  messageDesc(file_api, 15);
+
+/**
  * @generated from message api.UpdateServerRequest
  */
 export type UpdateServerRequest = Message<"api.UpdateServerRequest"> & {
@@ -466,7 +636,7 @@ export type UpdateServerRequest = Message<"api.UpdateServerRequest"> & {
  * Use `create(UpdateServerRequestSchema)` to create a new message.
  */
 export const UpdateServerRequestSchema: GenMessage<UpdateServerRequest> = /*@__PURE__*/
-  messageDesc(file_api, 12);
+  messageDesc(file_api, 16);
 
 /**
  * @generated from message api.OverwriteServerRequest
@@ -538,7 +708,7 @@ export type OverwriteServerRequest = Message<"api.OverwriteServerRequest"> & {
  * Use `create(OverwriteServerRequestSchema)` to create a new message.
  */
 export const OverwriteServerRequestSchema: GenMessage<OverwriteServerRequest> = /*@__PURE__*/
-  messageDesc(file_api, 13);
+  messageDesc(file_api, 17);
 
 /**
  * @generated from message api.ServerDeleteRequest
@@ -555,7 +725,7 @@ export type ServerDeleteRequest = Message<"api.ServerDeleteRequest"> & {
  * Use `create(ServerDeleteRequestSchema)` to create a new message.
  */
 export const ServerDeleteRequestSchema: GenMessage<ServerDeleteRequest> = /*@__PURE__*/
-  messageDesc(file_api, 14);
+  messageDesc(file_api, 18);
 
 /**
  * @generated from message api.PingServerRequest
@@ -584,7 +754,7 @@ export type PingServerRequest = Message<"api.PingServerRequest"> & {
  * Use `create(PingServerRequestSchema)` to create a new message.
  */
 export const PingServerRequestSchema: GenMessage<PingServerRequest> = /*@__PURE__*/
-  messageDesc(file_api, 15);
+  messageDesc(file_api, 19);
 
 /**
  * @generated from message api.AddAddrRequest
@@ -613,7 +783,7 @@ export type AddAddrRequest = Message<"api.AddAddrRequest"> & {
  * Use `create(AddAddrRequestSchema)` to create a new message.
  */
 export const AddAddrRequestSchema: GenMessage<AddAddrRequest> = /*@__PURE__*/
-  messageDesc(file_api, 16);
+  messageDesc(file_api, 20);
 
 /**
  * @generated from message api.AddTargetListRequest
@@ -637,7 +807,7 @@ export type AddTargetListRequest = Message<"api.AddTargetListRequest"> & {
  * Use `create(AddTargetListRequestSchema)` to create a new message.
  */
 export const AddTargetListRequestSchema: GenMessage<AddTargetListRequest> = /*@__PURE__*/
-  messageDesc(file_api, 17);
+  messageDesc(file_api, 21);
 
 /**
  * ----- Players -----
@@ -656,7 +826,7 @@ export type PlayerListRequest = Message<"api.PlayerListRequest"> & {
  * Use `create(PlayerListRequestSchema)` to create a new message.
  */
 export const PlayerListRequestSchema: GenMessage<PlayerListRequest> = /*@__PURE__*/
-  messageDesc(file_api, 18);
+  messageDesc(file_api, 22);
 
 /**
  * @generated from message api.Player
@@ -695,7 +865,7 @@ export type Player = Message<"api.Player"> & {
  * Use `create(PlayerSchema)` to create a new message.
  */
 export const PlayerSchema: GenMessage<Player> = /*@__PURE__*/
-  messageDesc(file_api, 19);
+  messageDesc(file_api, 23);
 
 /**
  * @generated from message api.PlayerListResponse
@@ -712,7 +882,7 @@ export type PlayerListResponse = Message<"api.PlayerListResponse"> & {
  * Use `create(PlayerListResponseSchema)` to create a new message.
  */
 export const PlayerListResponseSchema: GenMessage<PlayerListResponse> = /*@__PURE__*/
-  messageDesc(file_api, 20);
+  messageDesc(file_api, 24);
 
 /**
  * @generated from message api.PlayerSearchRequest
@@ -749,7 +919,7 @@ export type PlayerSearchRequest = Message<"api.PlayerSearchRequest"> & {
  * Use `create(PlayerSearchRequestSchema)` to create a new message.
  */
 export const PlayerSearchRequestSchema: GenMessage<PlayerSearchRequest> = /*@__PURE__*/
-  messageDesc(file_api, 21);
+  messageDesc(file_api, 25);
 
 /**
  * @generated from message api.PlayerSearchResult
@@ -800,7 +970,7 @@ export type PlayerSearchResult = Message<"api.PlayerSearchResult"> & {
  * Use `create(PlayerSearchResultSchema)` to create a new message.
  */
 export const PlayerSearchResultSchema: GenMessage<PlayerSearchResult> = /*@__PURE__*/
-  messageDesc(file_api, 22);
+  messageDesc(file_api, 26);
 
 /**
  * @generated from message api.PlayerSearchResponse
@@ -817,7 +987,7 @@ export type PlayerSearchResponse = Message<"api.PlayerSearchResponse"> & {
  * Use `create(PlayerSearchResponseSchema)` to create a new message.
  */
 export const PlayerSearchResponseSchema: GenMessage<PlayerSearchResponse> = /*@__PURE__*/
-  messageDesc(file_api, 23);
+  messageDesc(file_api, 27);
 
 /**
  * @generated from message api.UpdatePlayerRequest
@@ -839,7 +1009,7 @@ export type UpdatePlayerRequest = Message<"api.UpdatePlayerRequest"> & {
  * Use `create(UpdatePlayerRequestSchema)` to create a new message.
  */
 export const UpdatePlayerRequestSchema: GenMessage<UpdatePlayerRequest> = /*@__PURE__*/
-  messageDesc(file_api, 24);
+  messageDesc(file_api, 28);
 
 /**
  * @generated from message api.DeletePlayerRequest
@@ -856,7 +1026,7 @@ export type DeletePlayerRequest = Message<"api.DeletePlayerRequest"> & {
  * Use `create(DeletePlayerRequestSchema)` to create a new message.
  */
 export const DeletePlayerRequestSchema: GenMessage<DeletePlayerRequest> = /*@__PURE__*/
-  messageDesc(file_api, 25);
+  messageDesc(file_api, 29);
 
 /**
  * ----- Worker management -----
@@ -904,7 +1074,7 @@ export type WorkerInfo = Message<"api.WorkerInfo"> & {
  * Use `create(WorkerInfoSchema)` to create a new message.
  */
 export const WorkerInfoSchema: GenMessage<WorkerInfo> = /*@__PURE__*/
-  messageDesc(file_api, 26);
+  messageDesc(file_api, 30);
 
 /**
  * @generated from message api.WorkerList
@@ -921,7 +1091,7 @@ export type WorkerList = Message<"api.WorkerList"> & {
  * Use `create(WorkerListSchema)` to create a new message.
  */
 export const WorkerListSchema: GenMessage<WorkerList> = /*@__PURE__*/
-  messageDesc(file_api, 27);
+  messageDesc(file_api, 31);
 
 /**
  * @generated from message api.GetWorkerRequest
@@ -938,7 +1108,7 @@ export type GetWorkerRequest = Message<"api.GetWorkerRequest"> & {
  * Use `create(GetWorkerRequestSchema)` to create a new message.
  */
 export const GetWorkerRequestSchema: GenMessage<GetWorkerRequest> = /*@__PURE__*/
-  messageDesc(file_api, 28);
+  messageDesc(file_api, 32);
 
 /**
  * @generated from message api.UpdateWorkerConfigRequest
@@ -960,7 +1130,7 @@ export type UpdateWorkerConfigRequest = Message<"api.UpdateWorkerConfigRequest">
  * Use `create(UpdateWorkerConfigRequestSchema)` to create a new message.
  */
 export const UpdateWorkerConfigRequestSchema: GenMessage<UpdateWorkerConfigRequest> = /*@__PURE__*/
-  messageDesc(file_api, 29);
+  messageDesc(file_api, 33);
 
 /**
  * @generated from message api.SetWorkerNameRequest
@@ -984,7 +1154,7 @@ export type SetWorkerNameRequest = Message<"api.SetWorkerNameRequest"> & {
  * Use `create(SetWorkerNameRequestSchema)` to create a new message.
  */
 export const SetWorkerNameRequestSchema: GenMessage<SetWorkerNameRequest> = /*@__PURE__*/
-  messageDesc(file_api, 30);
+  messageDesc(file_api, 34);
 
 /**
  * @generated from message api.ControlWorkerRequest
@@ -1006,7 +1176,7 @@ export type ControlWorkerRequest = Message<"api.ControlWorkerRequest"> & {
  * Use `create(ControlWorkerRequestSchema)` to create a new message.
  */
 export const ControlWorkerRequestSchema: GenMessage<ControlWorkerRequest> = /*@__PURE__*/
-  messageDesc(file_api, 31);
+  messageDesc(file_api, 35);
 
 /**
  * @generated from enum api.PlayerStatus
@@ -1087,6 +1257,39 @@ export enum JoinStatus {
  */
 export const JoinStatusSchema: GenEnum<JoinStatus> = /*@__PURE__*/
   enumDesc(file_api, 1);
+
+/**
+ * @generated from enum api.ServerSort
+ */
+export enum ServerSort {
+  /**
+   * @generated from enum value: SERVER_SORT_NEWEST = 0;
+   */
+  NEWEST = 0,
+
+  /**
+   * @generated from enum value: SERVER_SORT_PLAYERS_DESC = 1;
+   */
+  PLAYERS_DESC = 1,
+
+  /**
+   * servers without a ping sort last
+   *
+   * @generated from enum value: SERVER_SORT_PING_ASC = 2;
+   */
+  PING_ASC = 2,
+
+  /**
+   * @generated from enum value: SERVER_SORT_RECENTLY_UPDATED = 3;
+   */
+  RECENTLY_UPDATED = 3,
+}
+
+/**
+ * Describes the enum api.ServerSort.
+ */
+export const ServerSortSchema: GenEnum<ServerSort> = /*@__PURE__*/
+  enumDesc(file_api, 2);
 
 /**
  * Frontend ⇆ backend API.
@@ -1216,6 +1419,22 @@ export const Api: GenService<{
     methodKind: "unary";
     input: typeof AddTargetListRequestSchema;
     output: typeof EmptySchema;
+  },
+  /**
+   * @generated from rpc api.Api.GetServerSummary
+   */
+  getServerSummary: {
+    methodKind: "unary";
+    input: typeof ServerSummaryRequestSchema;
+    output: typeof ServerSummarySchema;
+  },
+  /**
+   * @generated from rpc api.Api.ExportServers
+   */
+  exportServers: {
+    methodKind: "server_streaming";
+    input: typeof ExportServersRequestSchema;
+    output: typeof ExportChunkSchema;
   },
   /**
    * Players

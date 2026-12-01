@@ -171,6 +171,18 @@ export interface Translations {
     notFound: string;
     disconnectReason: string;
   };
+  serverSummary: {
+    title: string;
+    error: string;
+    firstSeen: string;
+    knownPlayers: string;
+    adminPlayers: string;
+    peakOnline: string;
+    averageOnline: string;
+    samples: string;
+    firstSample: string;
+    lastSample: string;
+  };
   serverInfo: {
     status: string;
     onlineCount: string;

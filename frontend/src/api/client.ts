@@ -222,6 +222,9 @@ export const serverApi = {
     }));
   },
 
+  fetchServerSummary: (serverId: number, signal: AbortSignal) =>
+    client.getServerSummary({ serverId }, { signal }),
+
   updateServer: (body: UpdateServerRequest) =>
     client.updateServer({
       serverIp: body.server_ip,

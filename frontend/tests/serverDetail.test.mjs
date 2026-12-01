@@ -9,7 +9,7 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import ts from "typescript";
-import { first, second, serverApi, streams, workerApi } from "./fixtures/serverStreamTransport.mjs";
+import { emptySummary, first, firstSummary, second, serverApi, streams, workerApi } from "./fixtures/serverStreamTransport.mjs";
 
 const sourceRoot = new URL("../src/", import.meta.url);
 const transport = new URL("./fixtures/serverStreamTransport.mjs", import.meta.url).href;
@@ -50,9 +50,9 @@ async function mount(t) {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.setItem("lang", "en");
   const { ServerDetail } = await import("../src/pages/ServerDetail.tsx");
-  const { LanguageProvider } = await import("../src/i18n/index.ts");
+  const { LanguageProvider, useTranslation } = await import("../src/i18n/index.ts");
   await import("../src/components/serverDetail/OnlineGraph.tsx");
-  const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, staleTime: Infinity } } });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, staleTime: Infinity, retry: false } } });
   const listKey = ["servers", "synthetic"];
   queryClient.setQueryData(listKey, { pages: [[first, second]], pageParams: [undefined] });
   queryClient.setQueryData(["workers"], await workerApi.listWorkers());
@@ -70,8 +70,10 @@ async function mount(t) {
   });
 
   let navigate;
+  let setLang;
   function TestRoutes() {
     navigate = useNavigate();
+    ({ setLang } = useTranslation());
     return createElement(Routes, null,
       createElement(Route, { path: "/server/:ip", element: createElement(ServerDetail) }),
       createElement(Route, { path: "/", element: createElement("h1", null, "Dashboard") }));
@@ -107,8 +109,95 @@ async function mount(t) {
     queryClient,
     listKey,
     navigate: (ip) => act(async () => navigate(`/server/${ip}`)),
+    setLanguage: (lang) => act(async () => setLang(lang)),
+    flushQueries: () => act(async () => t.mock.timers.tick(1)),
   };
 }
+
+function summaryCard() {
+  return document.querySelector("section[aria-labelledby]");
+}
+
+function summaryMetric(label) {
+  const term = [...summaryCard().querySelectorAll("dt")].find((item) => item.textContent === label);
+  return term?.nextElementSibling?.textContent;
+}
+
+test("the server summary supports loading, retry, live updates and a route with no samples", { timeout: 5000 }, async (t) => {
+  const pending = Promise.withResolvers();
+  const fetchSummary = t.mock.method(serverApi, "fetchServerSummary", () => pending.promise);
+  const { click, flushQueries, navigate, setLanguage } = await mount(t);
+  assert.equal(summaryCard().querySelector("h2").textContent, "Server summary");
+  assert.equal(summaryCard().querySelector('[role="status"]').getAttribute("aria-label"), "Loading");
+  assert.deepEqual(fetchSummary.mock.calls.map(({ arguments: [id] }) => id), [first.id]);
+
+  await act(async () => pending.reject(new Error("synthetic summary failure")));
+  await flushQueries();
+  assert.equal(summaryCard().querySelector('[role="alert"] p').textContent, "Failed to load the server summary");
+  const stale = Promise.withResolvers();
+  fetchSummary.mock.mockImplementation(() => stale.promise);
+  await click("Retry");
+  const [, staleSignal] = fetchSummary.mock.calls.at(-1).arguments;
+
+  fetchSummary.mock.mockImplementation(async (id) => id === first.id ? firstSummary : emptySummary);
+  await act(async () => streams[0].push({ ...first, online: 3 }));
+  await flushQueries();
+  assert.equal(staleSignal.aborted, true);
+  await act(async () => stale.resolve({ ...firstSummary, knownPlayers: 0n }));
+  await flushQueries();
+  assert.equal(summaryCard().querySelector('[role="alert"]'), null);
+  assert.equal(summaryMetric("Known players"), "1,234");
+  assert.equal(summaryMetric("Average online"), "1.5");
+  assert.equal(summaryMetric("Peak online"), "3");
+  assert.equal(summaryMetric("Recorded samples"), "2");
+  const firstSample = summaryMetric("First sample");
+  const lastSample = summaryMetric("Latest sample");
+  assert.ok(firstSample && lastSample);
+  assert.notEqual(firstSample, lastSample);
+
+  await setLanguage("ru");
+  assert.equal(summaryCard().querySelector("h2").textContent, "Сводка по серверу");
+  assert.equal(summaryMetric("Средний онлайн"), "1,5");
+  await setLanguage("en");
+  await navigate(second.ip);
+  await flushQueries();
+  assert.match(summaryCard().textContent, /No history recorded yet/);
+  assert.equal(summaryMetric("Known players"), "0");
+  assert.ok(summaryMetric("First seen"));
+  assert.equal(summaryMetric("Peak online"), undefined);
+  assert.deepEqual(fetchSummary.mock.calls.map(({ arguments: [id] }) => id), [first.id, first.id, first.id, second.id]);
+});
+
+test("successful player changes refresh the summary for the current server", { timeout: 5000 }, async (t) => {
+  const player = { id: 42, server_id: first.id, name: "FixturePlayer", status: "None", last_seen_at: first.updated };
+  t.mock.method(serverApi, "fetchPlayerList", async () => [player]);
+  let current = { ...firstSummary, knownPlayers: 1n, adminPlayers: 0n };
+  const fetchSummary = t.mock.method(serverApi, "fetchServerSummary", async () => current);
+  const update = t.mock.method(serverApi, "updatePlayer", async () => {
+    current = { ...current, adminPlayers: 1n };
+  });
+  const remove = t.mock.method(serverApi, "deletePlayer", async () => {
+    current = { ...current, knownPlayers: 0n, adminPlayers: 0n };
+  });
+  const { click, flushQueries } = await mount(t);
+  await flushQueries();
+  assert.equal(summaryMetric("Admins"), "0");
+
+  await click("Admin");
+  await flushQueries();
+  assert.deepEqual(update.mock.calls[0].arguments, [{ id: player.id, status: "Admin" }]);
+  assert.equal(summaryMetric("Admins"), "1");
+
+  const deleteButton = document.querySelector('[aria-label="Delete: FixturePlayer"]');
+  assert.ok(deleteButton);
+  await act(async () => deleteButton.click());
+  await click("Yes");
+  await flushQueries();
+  assert.deepEqual(remove.mock.calls[0].arguments, [{ id: player.id }]);
+  assert.equal(summaryMetric("Known players"), "0");
+  assert.equal(summaryMetric("Admins"), "0");
+  assert.deepEqual(fetchSummary.mock.calls.map(({ arguments: [id] }) => id), [first.id, first.id, first.id]);
+});
 
 test("an older ping failure cannot end a newer ping after the fallback expires", { timeout: 5000 }, async (t) => {
   const { button, sendPing } = await mount(t);
@@ -169,11 +258,14 @@ test("a completed delete from a previous route leaves the current stream and pin
   await click("Delete server");
   await click("Delete");
   assert.deepEqual(del.mock.calls[0].arguments, [{ id: first.id }]);
+  assert.deepEqual(queryClient.getQueryData(["serverSummary", first.id]), firstSummary);
   await navigate(second.ip);
   await sendPing();
 
   await act(async () => deletion.resolve());
   assert.deepEqual(queryClient.getQueryData(listKey).pages, [[second]]);
+  assert.equal(queryClient.getQueryData(["serverSummary", first.id]), undefined);
+  assert.deepEqual(queryClient.getQueryData(["serverSummary", second.id]), emptySummary);
   assert.equal(streams[1].signal.aborted, false);
   assert.equal(document.querySelector("h1")?.textContent, second.ip);
   assert.equal(button("Pinging...")?.disabled, true);

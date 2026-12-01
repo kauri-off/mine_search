@@ -110,6 +110,13 @@ jobs:
       - name: Install
         run: npm ci --ignore-scripts
 
+      - name: Check generated protobuf files
+        run: |
+          generated=$(mktemp -d)
+          trap 'rm -rf -- "$generated"' EXIT
+          npm exec --offline --no -- buf generate --output "$generated"
+          diff -ru src/gen "$generated/src/gen"
+
       - name: Lint
         run: npm run lint
 

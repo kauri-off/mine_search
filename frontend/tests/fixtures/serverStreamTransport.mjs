@@ -29,6 +29,28 @@ export const first = {
   ping: 20n,
 };
 export const second = { ...first, ip: "192.0.2.2:25565", id: 2 };
+export const firstSummary = {
+  $typeName: "api.ServerSummary",
+  serverId: first.id,
+  firstSeen: first.updated,
+  knownPlayers: 1234n,
+  adminPlayers: 3n,
+  samples: 2n,
+  peakOnline: 3,
+  avgOnline: 1.5,
+  firstSampleAt: "2026-01-02T00:00:00Z",
+  lastSampleAt: "2026-01-03T00:00:00Z",
+};
+export const emptySummary = {
+  $typeName: "api.ServerSummary",
+  serverId: second.id,
+  firstSeen: second.updated,
+  knownPlayers: 0n,
+  adminPlayers: 0n,
+  samples: 0n,
+  peakOnline: 0,
+  avgOnline: 0,
+};
 export const workerApi = {
   listWorkers: async () => [{ workerId: "test-worker", name: "Test worker", online: true }],
 };
@@ -40,7 +62,10 @@ async function unexpectedMutation() {
 export const serverApi = {
   fetchServerInfo: async (ip) => [first, second].find((server) => server.ip === ip),
   fetchServerSnapshots: async () => [],
+  fetchServerSummary: async (id) => id === first.id ? firstSummary : emptySummary,
   fetchPlayerList: async () => [],
+  updatePlayer: unexpectedMutation,
+  deletePlayer: unexpectedMutation,
   deleteServer: unexpectedMutation,
   pingServer: unexpectedMutation,
   streamServerInfo(ip, signal) {

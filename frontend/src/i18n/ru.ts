@@ -175,6 +175,18 @@ export const ru: Translations = {
     notFound: "Сервер не найден",
     disconnectReason: "Причина отключения",
   },
+  serverSummary: {
+    title: "Сводка по серверу",
+    error: "Не удалось загрузить сводку по серверу",
+    firstSeen: "Впервые обнаружен",
+    knownPlayers: "Известные игроки",
+    adminPlayers: "Администраторы",
+    peakOnline: "Пиковый онлайн",
+    averageOnline: "Средний онлайн",
+    samples: "Число замеров",
+    firstSample: "Первый замер",
+    lastSample: "Последний замер",
+  },
   serverInfo: {
     status: "Статус",
     onlineCount: "Игроки",

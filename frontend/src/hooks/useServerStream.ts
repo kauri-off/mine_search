@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { replaceEqualDeep, useQueryClient } from "@tanstack/react-query";
+import { replaceEqualDeep, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Code } from "@connectrpc/connect";
 import { errorCode, serverApi } from "@/api/client";
 import type { ServerInfoResponse } from "@/types";
@@ -8,6 +8,13 @@ const PING_FALLBACK_MS = 15_000;
 const RECONNECT_MS = 2000;
 
 export const serverUpdateKey = (ip: string) => ["server-update", ip];
+export const serverSummaryKey = (serverId: number | undefined) => ["serverSummary", serverId];
+
+export async function invalidateServerSummary(queryClient: QueryClient, serverId: number) {
+  const queryKey = serverSummaryKey(serverId);
+  await queryClient.cancelQueries({ queryKey });
+  await queryClient.invalidateQueries({ queryKey });
+}
 
 export function useServerStream(ip: string) {
   const queryClient = useQueryClient();
@@ -48,6 +55,7 @@ export function useServerStream(ip: string) {
             if (!isUpdate) continue;
             queryClient.invalidateQueries({ queryKey: ["serverData", info.id] });
             queryClient.invalidateQueries({ queryKey: ["playerList", info.id] });
+            void invalidateServerSummary(queryClient, info.id);
             stopPing();
           }
         } catch (e) {

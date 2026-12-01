@@ -16,10 +16,11 @@ import { errorCode, serverApi } from "@/api/client";
 import { buildChartData, buildFlagUpdate, buildJoinStatusUpdate } from "@/utils/serverDetailHelpers";
 import { useTranslation } from "@/i18n";
 import { ServerInfoCard } from "@/components/serverDetail/ServerInfoCard";
+import { ServerSummaryCard } from "@/components/serverDetail/ServerSummaryCard";
 import { HtmlCard } from "@/components/serverDetail/HtmlCard";
 import { PlayersTable } from "@/components/serverDetail/PlayersTable";
 import { ErrorState, Spinner } from "@/components";
-import { serverUpdateKey, useServerStream } from "@/hooks/useServerStream";
+import { invalidateServerSummary, serverSummaryKey, serverUpdateKey, useServerStream } from "@/hooks/useServerStream";
 
 const OnlineGraph = lazy(() =>
   import("@/components/serverDetail/OnlineGraph").then((m) => ({ default: m.OnlineGraph })),
@@ -53,6 +54,14 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
   const server = info.data;
   const serverId = server?.id;
   const playersKey = ["playerList", serverId];
+  const summaryKey = serverSummaryKey(serverId);
+
+  const summary = useQuery({
+    queryKey: summaryKey,
+    queryFn: ({ signal }) => serverApi.fetchServerSummary(serverId!, signal),
+    enabled: serverId !== undefined,
+    staleTime: STALE_MS,
+  });
 
   const history = useQuery({
     queryKey: ["serverData", serverId],
@@ -106,9 +115,15 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
       queryClient.invalidateQueries({ queryKey: ["servers"] });
       queryClient.invalidateQueries({ queryKey: ["stats"] });
       queryClient.removeQueries({ queryKey: ["server", ip] });
+      queryClient.removeQueries({ queryKey: serverSummaryKey(id) });
     },
     onError: () => toast.error(t.feedback.deleteError),
   });
+
+  const invalidatePlayerQueries = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["players"] }),
+    invalidateServerSummary(queryClient, serverId!),
+  ]);
 
   const updatePlayerMutation = useMutation({
     mutationFn: (body: UpdatePlayerRequest) => serverApi.updatePlayer(body),
@@ -124,7 +139,7 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
       if (context?.previous) queryClient.setQueryData(playersKey, context.previous);
       toast.error(t.feedback.playerUpdateError);
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["players"] }),
+    onSuccess: invalidatePlayerQueries,
   });
 
   const deletePlayerMutation = useMutation({
@@ -139,7 +154,7 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
       if (context?.previous) queryClient.setQueryData(playersKey, context.previous);
       toast.error(t.feedback.playerDeleteError);
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["players"] }),
+    onSuccess: invalidatePlayerQueries,
   });
 
   const overwriteMutation = useMutation({
@@ -207,6 +222,12 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
         </div>
 
         <div className="lg:col-span-2 space-y-4 min-w-0">
+          <ServerSummaryCard
+            summary={summary.data}
+            isLoading={summary.isPending}
+            isError={summary.isError}
+            onRetry={() => summary.refetch()}
+          />
           <Suspense fallback={<div className="bg-panel border border-border rounded-xl h-80" />}>
             <OnlineGraph
               data={chartData}

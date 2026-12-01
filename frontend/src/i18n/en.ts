@@ -168,6 +168,18 @@ export const en: Translations = {
     notFound: "Server not found",
     disconnectReason: "Disconnect reason",
   },
+  serverSummary: {
+    title: "Server summary",
+    error: "Failed to load the server summary",
+    firstSeen: "First seen",
+    knownPlayers: "Known players",
+    adminPlayers: "Admins",
+    peakOnline: "Peak online",
+    averageOnline: "Average online",
+    samples: "Recorded samples",
+    firstSample: "First sample",
+    lastSample: "Latest sample",
+  },
   serverInfo: {
     status: "Status",
     onlineCount: "Players",
