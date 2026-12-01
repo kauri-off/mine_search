@@ -8,6 +8,17 @@ ALTER TABLE player_count_snapshots
     ALTER COLUMN players_online TYPE int2,
     ALTER COLUMN players_max    TYPE int2;
 
+DELETE FROM player_count_snapshots AS snapshot
+USING (
+    SELECT server_id, recorded_at, max(id) AS latest_id
+    FROM player_count_snapshots
+    GROUP BY server_id, recorded_at
+    HAVING count(*) > 1
+) AS duplicates
+WHERE snapshot.server_id = duplicates.server_id
+  AND snapshot.recorded_at = duplicates.recorded_at
+  AND snapshot.id < duplicates.latest_id;
+
 ALTER TABLE player_count_snapshots DROP COLUMN id CASCADE;
 
 ALTER TABLE player_count_snapshots ADD PRIMARY KEY (server_id, recorded_at);

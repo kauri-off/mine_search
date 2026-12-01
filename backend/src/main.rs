@@ -31,6 +31,8 @@ mod schema;
 mod server_filters;
 mod services;
 mod state;
+#[cfg(test)]
+mod test_database;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

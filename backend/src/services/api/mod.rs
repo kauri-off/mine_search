@@ -8,6 +8,8 @@ mod workers;
 
 #[cfg(test)]
 mod db_tests;
+#[cfg(test)]
+mod migration_tests;
 
 use std::{pin::Pin, sync::Arc, time::Duration};
 

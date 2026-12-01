@@ -5,7 +5,7 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use diesel::{PgConnection, connection::SimpleConnection, prelude::*, sql_query, sql_types::Bool};
+use diesel::{prelude::*, sql_query, sql_types::Bool};
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use diesel_migrations::MigrationHarness;
 use proto::worker::{
@@ -13,7 +13,6 @@ use proto::worker::{
     server_command::Cmd, worker_control_client::WorkerControlClient,
     worker_control_server::WorkerControlServer, worker_message::Kind,
 };
-use reqwest::Url;
 use tokio::{
     net::TcpListener,
     sync::{broadcast::error::TryRecvError, mpsc},
@@ -29,6 +28,7 @@ use crate::{
     database::DatabaseWrapper,
     schema::{player_count_snapshots, processed_results, servers},
     state::AppState,
+    test_database::TestDatabase,
 };
 
 const WORKER_ID: &str = "runtime-worker";
@@ -44,67 +44,6 @@ async fn bounded<T>(operation: &str, action: impl Future<Output = T>) -> T {
         .unwrap_or_else(|_| panic!("timed out waiting for {operation}"))
 }
 
-struct TestDatabase {
-    admin_url: Url,
-    name: String,
-}
-
-impl TestDatabase {
-    fn connect(url: &Url) -> Result<PgConnection, Box<dyn std::error::Error>> {
-        let mut conn = PgConnection::establish(url.as_str())?;
-        conn.batch_execute("SET statement_timeout = '10s'")?;
-        Ok(conn)
-    }
-
-    fn create() -> (Self, DatabaseWrapper) {
-        let url = std::env::var("TEST_DATABASE_URL")
-            .expect("set TEST_DATABASE_URL to a disposable PostgreSQL URL with permission to create databases");
-        let mut admin_url =
-            Url::parse(&url).expect("TEST_DATABASE_URL must be a PostgreSQL connection URL");
-        admin_url
-            .query_pairs_mut()
-            .append_pair("connect_timeout", "5");
-        let name = format!(
-            "runtime_{}",
-            auth::generate_random_string(20).to_ascii_lowercase()
-        );
-        Self::connect(&admin_url)
-            .expect("connect to disposable PostgreSQL")
-            .batch_execute(&format!("CREATE DATABASE {name} TEMPLATE template0"))
-            .expect("create isolated runtime test database");
-        let mut url = admin_url.clone();
-        url.set_path(&name);
-        let database = Self { admin_url, name };
-        Self::connect(&url)
-            .expect("connect to isolated runtime test database")
-            .run_pending_migrations(crate::MIGRATIONS)
-            .expect("migrate isolated runtime test database");
-        (database, DatabaseWrapper::establish(url.as_str()))
-    }
-}
-
-impl Drop for TestDatabase {
-    fn drop(&mut self) {
-        let result = Self::connect(&self.admin_url).and_then(|mut conn| {
-            conn.batch_execute(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
-                .map_err(Into::into)
-        });
-        if let Err(error) = result {
-            if std::thread::panicking() {
-                eprintln!(
-                    "failed to drop runtime test database {}: {error}",
-                    self.name
-                );
-            } else {
-                panic!(
-                    "failed to drop runtime test database {}: {error}",
-                    self.name
-                );
-            }
-        }
-    }
-}
-
 struct Runtime {
     server: JoinHandle<Result<(), tonic::transport::Error>>,
     endpoint: String,
@@ -114,7 +53,12 @@ struct Runtime {
 
 impl Runtime {
     async fn start() -> Self {
-        let (database, db) = TestDatabase::create();
+        let database = TestDatabase::create();
+        database
+            .connect()
+            .run_pending_migrations(crate::MIGRATIONS)
+            .expect("migrate isolated runtime test database");
+        let db = DatabaseWrapper::establish(database.url());
         static TOKEN: Once = Once::new();
         TOKEN.call_once(|| *auth::WORKER_TOKEN.lock().unwrap() = Some(WORKER_TOKEN.into()));
         let state = Arc::new(AppState {
