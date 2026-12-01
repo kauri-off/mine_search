@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { replaceEqualDeep, useQueryClient } from "@tanstack/react-query";
 import { Code } from "@connectrpc/connect";
 import { errorCode, serverApi } from "@/api/client";
 import type { ServerInfoResponse } from "@/types";
@@ -28,20 +28,24 @@ export function useServerStream(ip: string) {
 
   useEffect(() => {
     const controller = new AbortController();
-    let cancelled = false;
-    let firstPush = true;
+    const { signal } = controller;
+    let lastInfo: ServerInfoResponse | undefined;
 
     (async () => {
-      while (!cancelled) {
+      while (!signal.aborted) {
         try {
-          for await (const info of serverApi.streamServerInfo(ip, controller.signal)) {
+          let isSnapshot = true;
+          for await (const info of serverApi.streamServerInfo(ip, signal)) {
+            if (signal.aborted) return;
+            const isUpdate = lastInfo !== undefined &&
+              (!isSnapshot || replaceEqualDeep(lastInfo, info) !== lastInfo);
+            isSnapshot = false;
+            lastInfo = info;
+
             if (queryClient.isMutating({ mutationKey: serverUpdateKey(ip) }) === 0) {
               queryClient.setQueryData<ServerInfoResponse>(["server", ip], info);
             }
-            if (firstPush) {
-              firstPush = false;
-              continue;
-            }
+            if (!isUpdate) continue;
             queryClient.invalidateQueries({ queryKey: ["serverData", info.id] });
             queryClient.invalidateQueries({ queryKey: ["playerList", info.id] });
             stopPing();
@@ -49,13 +53,12 @@ export function useServerStream(ip: string) {
         } catch (e) {
           if (errorCode(e) === Code.NotFound) return;
         }
-        if (cancelled) return;
+        if (signal.aborted) return;
         await new Promise((resolve) => setTimeout(resolve, RECONNECT_MS));
       }
     })();
 
     return () => {
-      cancelled = true;
       controller.abort();
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;

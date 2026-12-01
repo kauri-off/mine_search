@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { test } from "node:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { JSDOM } from "jsdom";
+import { act, createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { streams } from "./fixtures/serverStreamTransport.mjs";
+
+const transport = new URL("./fixtures/serverStreamTransport.mjs", import.meta.url).href;
+const loaderHooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "@/api/client") return { url: transport, shortCircuit: true };
+    return nextResolve(specifier, context);
+  },
+});
+const { useServerStream, serverUpdateKey } = await import("../src/hooks/useServerStream.ts");
+loaderHooks.deregister();
+
+const first = {
+  id: 1,
+  ip: "192.0.2.1:25565",
+  online: 2,
+  max: 10,
+  version_name: "1.21",
+  protocol: 767,
+  license: false,
+  disconnect_reason_html: null,
+  updated: "2026-01-01T00:00:00Z",
+  description_html: "Test server",
+  was_online: true,
+  is_checked: false,
+  join_status: "Undetermined",
+  is_crashed: false,
+  requires_mods: false,
+  favicon: null,
+  ping: 20n,
+};
+const second = { ...first, ip: "192.0.2.2:25565", id: 2 };
+const serverKey = (server) => ["server", server.ip];
+const historyKey = (server) => ["serverData", server.id];
+const playersKey = (server) => ["playerList", server.id];
+
+async function mount(t) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  streams.length = 0;
+  const dom = new JSDOM("<div id='root'></div>");
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+  const root = createRoot(document.getElementById("root"));
+  let state;
+
+  function Detail({ ip }) {
+    state = useServerStream(ip);
+    return null;
+  }
+
+  function render(ip) {
+    root.render(createElement(QueryClientProvider, { client: queryClient },
+      createElement(Detail, { key: ip, ip })));
+  }
+
+  t.after(async () => {
+    await act(async () => root.unmount());
+    queryClient.clear();
+    dom.window.close();
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+  });
+  queryClient.setQueryData(historyKey(first), []);
+  queryClient.setQueryData(playersKey(first), []);
+  await act(async () => render(first.ip));
+  assert.equal(streams.length, 1);
+  await act(async () => streams[0].push(first));
+  return { queryClient, render, state: () => state };
+}
+
+async function reconnect(t) {
+  await act(async () => streams[0].disconnect());
+  await act(async () => t.mock.timers.tick(1999));
+  assert.equal(streams.length, 1);
+  await act(async () => t.mock.timers.tick(1));
+  assert.equal(streams.length, 2);
+  assert.equal(streams[1].ip, first.ip);
+  return streams[1];
+}
+
+function relatedQueriesInvalidated(queryClient) {
+  return [historyKey(first), playersKey(first)].map((key) =>
+    queryClient.getQueryState(key).isInvalidated,
+  );
+}
+
+test("a buffered frame cannot update caches after navigation cleans up the stream", { timeout: 2000 }, async (t) => {
+  const { queryClient, render, state } = await mount(t);
+  const oldStream = streams[0];
+  assert.deepEqual(queryClient.getQueryData(serverKey(first)), first);
+  await act(async () => state().startPing());
+  assert.equal(state().isPinging, true);
+
+  await act(async () => {
+    flushSync(() => {
+      oldStream.push({ ...first, online: 3 });
+      queryClient.removeQueries({ queryKey: serverKey(first) });
+      render(second.ip);
+    });
+    assert.equal(oldStream.signal.aborted, true);
+    assert.equal(streams.length, 2);
+    assert.equal(streams[1].ip, second.ip);
+    streams[1].push(second);
+  });
+
+  assert.equal(state().isPinging, false);
+  assert.deepEqual(queryClient.getQueryData(serverKey(second)), second);
+  assert.deepEqual({
+    previousServer: queryClient.getQueryData(serverKey(first)),
+    relatedQueriesInvalidated: relatedQueriesInvalidated(queryClient),
+  }, {
+    previousServer: undefined,
+    relatedQueriesInvalidated: [false, false],
+  });
+});
+
+test("an unchanged reconnect snapshot restores the cache and waits for a live update", { timeout: 2000 }, async (t) => {
+  const { queryClient, state } = await mount(t);
+  await act(async () => state().startPing());
+  const stream = await reconnect(t);
+  assert.equal(state().isPinging, true);
+  queryClient.removeQueries({ queryKey: serverKey(first) });
+
+  await act(async () => stream.push({ ...first }));
+  assert.deepEqual(queryClient.getQueryData(serverKey(first)), first);
+  assert.equal(state().isPinging, true);
+  assert.deepEqual(relatedQueriesInvalidated(queryClient), [false, false]);
+
+  await act(async () => stream.push({ ...first }));
+  assert.equal(state().isPinging, false);
+  assert.deepEqual(relatedQueriesInvalidated(queryClient), [true, true]);
+});
+
+test("an unchanged reconnect snapshot keeps the original ping fallback", { timeout: 2000 }, async (t) => {
+  const { state } = await mount(t);
+  await act(async () => state().startPing());
+  const stream = await reconnect(t);
+  await act(async () => stream.push({ ...first }));
+
+  await act(async () => t.mock.timers.tick(12_999));
+  assert.equal(state().isPinging, true);
+  await act(async () => t.mock.timers.tick(1));
+  assert.equal(state().isPinging, false);
+});
+
+test("a changed reconnect snapshot invalidates related queries and completes the ping", { timeout: 2000 }, async (t) => {
+  const { queryClient, state } = await mount(t);
+  assert.deepEqual(relatedQueriesInvalidated(queryClient), [false, false]);
+  await act(async () => state().startPing());
+  const stream = await reconnect(t);
+  const changed = { ...first, is_checked: true };
+  await act(async () => stream.push(changed));
+  assert.deepEqual(queryClient.getQueryData(serverKey(first)), changed);
+  assert.equal(state().isPinging, false);
+  assert.deepEqual(relatedQueriesInvalidated(queryClient), [true, true]);
+});
+
+test("a reconnect snapshot respects a pending server edit", { timeout: 2000 }, async (t) => {
+  const { queryClient, state } = await mount(t);
+  await act(async () => state().startPing());
+  const stream = await reconnect(t);
+  const pendingWrite = Promise.withResolvers();
+  const mutation = queryClient.getMutationCache().build(queryClient, {
+    mutationKey: serverUpdateKey(first.ip),
+    mutationFn: () => pendingWrite.promise,
+  });
+  const optimistic = { ...first, is_checked: true };
+  queryClient.setQueryData(serverKey(first), optimistic);
+  const write = mutation.execute();
+
+  try {
+    await act(async () => stream.push({ ...first }));
+    assert.deepEqual(queryClient.getQueryData(serverKey(first)), optimistic);
+    assert.equal(state().isPinging, true);
+    assert.deepEqual(relatedQueriesInvalidated(queryClient), [false, false]);
+  } finally {
+    pendingWrite.resolve();
+    await write;
+  }
+});
