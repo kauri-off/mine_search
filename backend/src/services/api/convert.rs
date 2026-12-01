@@ -11,7 +11,7 @@ use crate::{
         players::PlayerStatus as DbStatus,
         servers::{JoinStatus, ServerModel},
     },
-    sanitize::{clamp_player_count, clean_favicon},
+    sanitize::clean_favicon,
     server_filters::ServerFilters,
 };
 
@@ -100,7 +100,7 @@ pub fn filters_from(body: &ServerListRequest) -> Result<ServerFilters, Status> {
         has_none_players: body.has_none_players,
         join_status: body.join_status.map(db_join_status).transpose()?,
         query: body.query.clone(),
-        min_players: body.min_players.map(clamp_player_count),
+        min_players: body.min_players,
         max_ping: body.max_ping,
         version: body.version.clone(),
     })

@@ -7,6 +7,8 @@ mod system;
 mod workers;
 
 #[cfg(test)]
+mod catalog_tests;
+#[cfg(test)]
 mod db_tests;
 #[cfg(test)]
 mod migration_tests;

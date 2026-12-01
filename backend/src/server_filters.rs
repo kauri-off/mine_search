@@ -19,7 +19,7 @@ pub struct ServerFilters {
     pub has_none_players: Option<bool>,
     pub join_status: Option<JoinStatus>,
     pub query: Option<String>,
-    pub min_players: Option<i16>,
+    pub min_players: Option<i32>,
     pub max_ping: Option<i64>,
     pub version: Option<String>,
 }
@@ -157,7 +157,10 @@ macro_rules! apply_server_filters {
             };
         let min_players: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> =
             match f.min_players {
-                Some(v) => Box::new(servers::players_online.ge(v)),
+                Some(v) if v > i32::from(i16::MAX) => Box::new(sql::<Bool>("FALSE")),
+                Some(v) => {
+                    Box::new(servers::players_online.ge($crate::sanitize::clamp_player_count(v)))
+                }
                 None => Box::new(sql::<Bool>("TRUE")),
             };
         let max_ping: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> = match f.max_ping
