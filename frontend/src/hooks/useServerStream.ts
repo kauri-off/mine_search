@@ -19,6 +19,7 @@ export async function invalidateServerSummary(queryClient: QueryClient, serverId
 export function useServerStream(ip: string) {
   const queryClient = useQueryClient();
   const [isPinging, setIsPinging] = useState(false);
+  const [missingIp, setMissingIp] = useState<string>();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const stopPing = useCallback(() => {
@@ -61,6 +62,9 @@ export function useServerStream(ip: string) {
         } catch (e) {
           if (signal.aborted) return;
           if (errorCode(e) === Code.NotFound) {
+            setMissingIp(ip);
+            void queryClient.invalidateQueries({ queryKey: ["server", ip], refetchType: "none" });
+            void queryClient.invalidateQueries({ queryKey: ["servers"] });
             stopPing();
             return;
           }
@@ -77,5 +81,5 @@ export function useServerStream(ip: string) {
     };
   }, [ip, queryClient, stopPing]);
 
-  return { isPinging, startPing, stopPing };
+  return { isPinging, isMissing: missingIp === ip, startPing, stopPing };
 }

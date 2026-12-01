@@ -33,7 +33,7 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [isEditing, setIsEditing] = useState(false);
-  const { isPinging, startPing, stopPing } = useServerStream(ip);
+  const { isPinging, isMissing, startPing, stopPing } = useServerStream(ip);
 
   const findCachedServer = () => {
     for (const query of queryClient.getQueryCache().findAll({ queryKey: ["servers"] })) {
@@ -47,11 +47,13 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
   const info = useQuery({
     queryKey: ["server", ip],
     queryFn: () => serverApi.fetchServerInfo(ip),
+    enabled: !isMissing,
     staleTime: STALE_MS,
     initialData: () => findCachedServer()?.server,
     initialDataUpdatedAt: () => findCachedServer()?.updatedAt,
   });
-  const server = info.data;
+  const serverNotFound = isMissing || errorCode(info.error) === Code.NotFound;
+  const server = serverNotFound ? undefined : info.data;
   const serverId = server?.id;
   const playersKey = ["playerList", serverId];
   const summaryKey = serverSummaryKey(serverId);
@@ -170,6 +172,9 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
   const chartData = history.data ? buildChartData(history.data, lang) : undefined;
 
   const content = () => {
+    if (serverNotFound) {
+      return <div className="text-muted text-center mt-20">{t.serverDetail.notFound}</div>;
+    }
     if (info.isLoading) {
       return (
         <div className="flex items-center justify-center mt-20">
@@ -178,7 +183,7 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
       );
     }
     if (!server) {
-      if (errorCode(info.error) === Code.NotFound || !info.isError) {
+      if (!info.isError) {
         return <div className="text-muted text-center mt-20">{t.serverDetail.notFound}</div>;
       }
       return <ErrorState message={t.feedback.loadError} onRetry={() => info.refetch()} />;

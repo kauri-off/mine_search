@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Code } from "@connectrpc/connect";
 import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -122,6 +123,20 @@ function summaryMetric(label) {
   const term = [...summaryCard().querySelectorAll("dt")].find((item) => item.textContent === label);
   return term?.nextElementSibling?.textContent;
 }
+
+test("a terminal stream overrides a cached server and only affects that route", { timeout: 5000 }, async (t) => {
+  const { button, listKey, navigate, queryClient } = await mount(t);
+  assert.ok(button("Ping server"));
+  await act(async () => streams[0].disconnect(Code.NotFound));
+  assert.match(document.body.textContent, /Server not found/);
+  assert.equal(button("Ping server"), undefined);
+  assert.equal(queryClient.getQueryState(listKey).isInvalidated, true);
+
+  await navigate(second.ip);
+  await act(async () => streams[1].push(second));
+  assert.doesNotMatch(document.body.textContent, /Server not found/);
+  assert.ok(button("Ping server"));
+});
 
 test("the server summary supports loading, retry, live updates and a route with no samples", { timeout: 5000 }, async (t) => {
   const pending = Promise.withResolvers();
