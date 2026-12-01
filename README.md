@@ -23,22 +23,24 @@ cd mine_search
 ## 2. Configure environment
 
 Copy the example configs and fill in your values. The backend reads `config.toml`
-(`[database]` + `[backend]`); the worker reads its own `worker.toml` (`[worker]`),
-which it rewrites when retuned from the UI so those edits persist across restarts:
+(`[database]` + `[backend]`). The worker reads `worker-data/worker.toml`
+(`[worker]`) and rewrites it when retuned from the UI. Its pending results live
+in `worker-data/outbox.log`.
 
 ```bash
 cp config.example.toml config.toml
-cp worker.example.toml worker.toml
+mkdir -m 700 worker-data
+install -m 600 worker.example.toml worker-data/worker.toml
 cp .env.example .env
 ```
 
 Generate a separate random value (`openssl rand -hex 32`) for each secret below. Do not start the stack with the `change_me` placeholders.
 
 Edit `config.toml` — set `[database].url`, `[backend].password`, `[backend].jwt_secret`, `[backend].worker_token`, and `[backend].watchtower_token`.
-Edit `worker.toml` — set `[worker].backend_url` and `[worker].token` (the token must match `[backend].worker_token`).
+Edit `worker-data/worker.toml` — set `[worker].backend_url` and `[worker].token` (the token must match `[backend].worker_token`).
 Edit `.env` — set `POSTGRES_PASSWORD` (matching `[database].url`) and `WATCHTOWER_HTTP_API_TOKEN` (matching `[backend].watchtower_token`), plus `MINESEARCH_UID`/`MINESEARCH_GID` to the output of `id -u` / `id -g`.
 
-The backend and worker run as `MINESEARCH_UID`, so that user must be able to read `config.toml` and write `worker.toml`. Keep both private with `chmod 600 config.toml worker.toml`.
+The backend and worker run as `MINESEARCH_UID` and `MINESEARCH_GID`. That user must be able to read `config.toml` and own the writable `worker-data/` directory and its files. Keep the directory private with mode `0700` and the config files with `chmod 600 config.toml worker-data/worker.toml`. Compose mounts the entire `worker-data/` directory, so keep its contents limited to files the worker needs.
 
 > [!IMPORTANT]
 > The `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` values in `.env` are only applied **on first container creation**. If you change the password after the database volume already exists, you must update it manually inside the container:
@@ -55,7 +57,63 @@ docker compose up -d
 
 The backend automatically runs any pending database migrations on startup. The app will be available at `http://localhost:8080`.
 
-To upgrade an existing checkout, run `git pull && docker compose pull && docker compose up -d`.
+If your worker already uses `worker-data/`, upgrade with `git pull && docker compose pull && docker compose up -d`. If it still uses a top-level `worker.toml` and a Docker volume, migrate its data first.
+
+## Migrate an existing Compose worker
+
+Run the migration from the deployment directory after updating the checkout and before bringing up the new stack. Use the same Compose project name and any `-f` options you normally use. In a local override such as `docker-compose-local.yml`, remove the old worker mounts targeting `/app/data` and `/app/data/worker.toml` so Compose uses the new directory mount. Leave any separate mounts the worker still needs, such as a TLS CA.
+
+Pause host and UI edits during the migration. If the old worker is still running, save its view of `worker.toml` before stopping it. A previous atomic host save can leave the container reading an older inode with newer worker-side edits. This comparison keeps both files private.
+
+```bash
+worker_snapshot=$(mktemp)
+docker compose exec -T worker cat /app/data/worker.toml > "$worker_snapshot" &&
+  cmp ./worker.toml "$worker_snapshot"
+```
+
+If the files differ, review the copies privately. Use `export LEGACY_WORKER_CONFIG="$worker_snapshot"` if the container copy has the settings and worker ID you want to keep. You can also set `LEGACY_WORKER_CONFIG` to a merged copy. If the old container is already gone, set `LEGACY_WORKER_VOLUME` to the verified name of its existing Docker volume, usually `<project>_worker-data`.
+
+Run the following in Bash as the host account configured by `MINESEARCH_UID` and `MINESEARCH_GID`. It stages the existing config and outbox, then installs the directory after both copies succeed.
+
+```bash
+(
+  set -eu
+  umask 077
+  if [ -e ./worker-data ] || [ -L ./worker-data ]; then
+    printf 'worker-data already exists. Verify its contents before continuing.\n' >&2
+    exit 1
+  fi
+  worker_config=${LEGACY_WORKER_CONFIG:-./worker.toml}
+  test -s "$worker_config"
+
+  docker compose stop watchtower worker
+  legacy_volume=${LEGACY_WORKER_VOLUME:-}
+  if [ -z "$legacy_volume" ]; then
+    legacy_worker=$(docker compose ps -aq worker)
+    legacy_volume=$(docker inspect --format '{{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "/app/data")}}{{.Name}}{{end}}{{end}}' "${legacy_worker:?}")
+  fi
+  docker volume inspect "${legacy_volume:?}" >/dev/null
+  helper_image=$(docker compose config --images postgres)
+
+  staging=$(mktemp -d ./.worker-data-migrate.XXXXXX)
+  printf 'Staging worker data in %s\n' "$staging"
+  install -m 600 "$worker_config" "$staging/worker.toml"
+  docker run --rm --pull=never --network none --read-only --user 0:0 \
+    --mount "type=volume,source=$legacy_volume,target=/legacy,readonly" \
+    --entrypoint sh "$helper_image" -eu -c '
+      if [ -e /legacy/outbox.log ] || [ -L /legacy/outbox.log ]; then
+        test -f /legacy/outbox.log
+        cat /legacy/outbox.log
+      fi
+    ' > "$staging/outbox.log"
+  mv -T -n -- "$staging" ./worker-data
+  test ! -d "$staging"
+)
+```
+
+If you stored files referenced by `worker.toml` directly in the old volume, copy them into `worker-data/` at the same relative paths before starting. Then run `docker compose pull && docker compose up -d` and confirm the worker reconnects with its existing ID and settings.
+
+The old config, Docker volume, and any outbox recovery files in that volume remain available. Once the worker starts on the new layout, `worker-data/` holds the current config and queue. Keep that directory mount if you roll back images or Compose settings. Restoring the old split mounts requires stopping the worker and copying the current config and outbox back before restarting, since the originals are now a snapshot from before migration.
 
 ## Runtime tests
 

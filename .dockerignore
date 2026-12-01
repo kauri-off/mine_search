@@ -9,6 +9,8 @@ frontend/dist
 target
 config.toml
 worker.toml
+worker-data
+.worker-data-migrate.*
 .env
 .env.*
 **/.env

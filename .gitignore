@@ -7,6 +7,8 @@ worker.toml
 certs/
 /docker-compose-local.yml
 /.local-dev/
+/worker-data/
+/.worker-data-migrate.*/
 outbox.log.*
 
 # Logs

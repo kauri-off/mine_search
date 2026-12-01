@@ -137,5 +137,6 @@ jobs:
       - name: Validate docker-compose.yml
         run: |
           cp config.example.toml config.toml
-          cp worker.example.toml worker.toml
+          mkdir worker-data
+          cp worker.example.toml worker-data/worker.toml
           docker compose config --quiet

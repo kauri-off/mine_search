@@ -41,10 +41,11 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+        - pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
       interval: 5s
       timeout: 5s
       retries: 5
+      start_period: 60s
     networks:
       - db-network
     volumes:
@@ -62,10 +63,11 @@ services:
     environment:
       CONFIG_PATH: /app/data/worker.toml
     volumes:
-      # The worker keeps outbox.log beside its config.
-      - worker-data:/app/data
-      # Read-write: the worker persists UI retunes here.
-      - ./worker.toml:/app/data/worker.toml:rw
+      - type: bind
+        source: ./worker-data
+        target: /app/data
+        bind:
+          create_host_path: false
     networks:
       - app-network
     mem_limit: ${WORKER_MEM_LIMIT:-2g}
@@ -165,4 +167,3 @@ networks:
   watchtower-network:
 volumes:
   postgres-data:
-  worker-data:
