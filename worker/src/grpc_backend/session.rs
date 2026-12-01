@@ -1,7 +1,10 @@
 use std::{
     convert::Infallible,
     path::PathBuf,
-    sync::{Arc, Mutex, PoisonError, atomic::Ordering},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -46,6 +49,7 @@ pub struct SessionContext {
     pub cfg: WorkerConfig,
     pub worker_id: String,
     pub config_path: PathBuf,
+    pub config_write_pending: AtomicBool,
     pub outbox: Outbox,
     pub engine: Arc<Engine>,
     pub link: SessionLink,
@@ -226,25 +230,35 @@ async fn handle_command(
 
 async fn apply_config(ctx: &SessionContext, config: &PbConfig) {
     let runtime = proto_to_runtime(config);
-    if ctx.engine.config() == runtime {
+    let changed = ctx.engine.config() != runtime;
+    if !changed && !ctx.config_write_pending.load(Ordering::Relaxed) {
         return;
     }
     let path = ctx.config_path.clone();
     let persisted = runtime_to_proto(&runtime);
-    run_blocking(move || config_store::persist_config(&path, &persisted)).await;
-    ctx.engine.set_config(runtime);
+    let saved = run_blocking(move || config_store::persist_config(&path, &persisted))
+        .await
+        .unwrap_or(false);
+    ctx.config_write_pending.store(!saved, Ordering::Relaxed);
+    if changed {
+        ctx.engine.set_config(runtime);
+    }
 }
 
 async fn apply_name(ctx: &SessionContext, name: Option<String>) {
     let name = name.filter(|n| !n.is_empty());
     *ctx.name.lock().unwrap_or_else(PoisonError::into_inner) = name.clone();
     let path = ctx.config_path.clone();
-    run_blocking(move || config_store::persist_name(&path, name.as_deref())).await;
+    let _ = run_blocking(move || config_store::persist_name(&path, name.as_deref())).await;
 }
 
-async fn run_blocking(work: impl FnOnce() + Send + 'static) {
-    if let Err(e) = tokio::task::spawn_blocking(work).await {
-        warn!("config persistence task failed: {e}");
+async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => Some(result),
+        Err(e) => {
+            warn!("config persistence task failed: {e}");
+            None
+        }
     }
 }
 
@@ -325,7 +339,7 @@ async fn heartbeat(engine: Arc<Engine>, tx: mpsc::Sender<WorkerMessage>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::tests::{rc, test_engine};
+    use crate::engine::tests::{rc, test_engine, watch_config};
     use proto::worker::{
         Ack, FetchUpdateTargetsRequest, FetchUpdateTargetsResponse, ScanResult, ServerOffline,
         scan_result,
@@ -415,6 +429,7 @@ mod tests {
             cfg,
             worker_id: worker_id.into(),
             config_path: config_path.into(),
+            config_write_pending: AtomicBool::default(),
             outbox,
             engine,
             link,
@@ -553,6 +568,82 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn runtime_retries_config_persistence_after_reconnect() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (session_tx, mut session_rx) = mpsc::channel(1);
+        let backend = tokio::spawn(
+            Server::builder()
+                .add_service(WorkerControlServer::new(MockBackend {
+                    sessions: session_tx,
+                }))
+                .serve_with_incoming(TcpListenerStream::new(listener)),
+        );
+
+        let dir = TempDir::new();
+        let config_path = dir.0.join("worker.toml");
+        let parked_config = dir.0.join("parked.toml");
+        fs::write(
+            &config_path,
+            format!("[worker]\nbackend_url = \"http://{addr}\"\nupdate_interval_secs = 600\n"),
+        )
+        .unwrap();
+        let read_config = || {
+            let disk: crate::config::Config =
+                toml::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+            disk.worker.unwrap()
+        };
+        let pending = result("pending");
+        let outbox = Outbox::open(dir.0.join("outbox.log")).unwrap();
+        outbox.add("pending", pending.clone()).await;
+        let ctx = runtime_context(read_config(), &config_path, outbox);
+        let mut live = watch_config(&ctx.engine);
+
+        let mut retuned = rc(false, 0);
+        retuned.update_interval_secs = 900;
+        let first = server_command::Cmd::SetConfig(runtime_to_proto(&retuned));
+        retuned.update_interval_secs = 1234;
+        let latest = server_command::Cmd::SetConfig(runtime_to_proto(&retuned));
+        fs::rename(&config_path, &parked_config).unwrap();
+        run_runtime_session(
+            &ctx,
+            &mut session_rx,
+            600,
+            &pending,
+            [first, latest.clone()],
+        )
+        .await;
+        assert!(live.has_changed().unwrap());
+        assert_eq!(*live.borrow_and_update(), retuned);
+        assert!(!config_path.exists());
+        fs::rename(&parked_config, &config_path).unwrap();
+        assert_eq!(read_config().update_interval_secs, 600);
+
+        run_runtime_session(
+            &ctx,
+            &mut session_rx,
+            1234,
+            &pending,
+            [
+                latest,
+                server_command::Cmd::Ack(Ack {
+                    result_id: "pending".into(),
+                }),
+            ],
+        )
+        .await;
+        assert_eq!(ctx.outbox.stats().pending, 0);
+        assert!(!live.has_changed().unwrap());
+        drop(ctx);
+        let restarted = RuntimeConfig::from(&read_config());
+        assert_eq!(restarted.update_interval_secs, 1234, "reloaded interval");
+        assert_eq!(restarted, retuned);
+
+        backend.abort();
+        assert!(backend.await.unwrap_err().is_cancelled());
+    }
+
+    #[tokio::test]
     async fn replay_stops_when_the_session_is_gone() {
         let (_engine, outbox) = test_engine(rc(false, 0), &[]);
         outbox.add("a", result("a")).await;
@@ -576,6 +667,7 @@ mod tests {
             cfg: worker_config("http://127.0.0.1:1".into()),
             worker_id: "w".into(),
             config_path: PathBuf::from("/nonexistent/worker.toml"),
+            config_write_pending: AtomicBool::default(),
             outbox,
             engine,
             link: SessionLink::default(),

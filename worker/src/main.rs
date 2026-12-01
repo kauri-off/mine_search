@@ -1,6 +1,6 @@
 use std::{
     process::ExitCode,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
@@ -83,6 +83,7 @@ async fn start() -> anyhow::Result<()> {
         cfg: worker_cfg,
         worker_id,
         config_path,
+        config_write_pending: AtomicBool::default(),
         outbox: outbox.clone(),
         engine: engine.clone(),
         link: link.clone(),

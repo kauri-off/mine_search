@@ -12,12 +12,11 @@ use tracing::{info, warn};
 // EBUSY (single-file bind mount), EXDEV, EROFS, EACCES, EPERM
 const IN_PLACE_FALLBACK_ERRNOS: [i32; 5] = [16, 18, 30, 13, 1];
 
-pub fn persist_config(path: &Path, c: &WorkerConfig) {
-    report(
-        "config",
-        path,
-        edit_worker_table(path, |worker| apply_config(worker, c)),
-    );
+pub fn persist_config(path: &Path, c: &WorkerConfig) -> bool {
+    let result = edit_worker_table(path, |worker| apply_config(worker, c));
+    let saved = result.is_ok();
+    report("config", path, result);
+    saved
 }
 
 pub fn persist_id(path: &Path, id: &str) {

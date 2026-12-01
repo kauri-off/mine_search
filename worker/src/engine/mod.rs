@@ -362,6 +362,10 @@ pub(crate) mod tests {
     use super::*;
     use crate::{grpc_backend::new_parts, outbox::Outbox};
 
+    pub(crate) fn watch_config(engine: &Engine) -> watch::Receiver<RuntimeConfig> {
+        engine.cfg_tx.subscribe()
+    }
+
     pub(crate) fn rc(update_module: bool, threads: i32) -> RuntimeConfig {
         RuntimeConfig {
             threads,
