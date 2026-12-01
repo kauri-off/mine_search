@@ -27,4 +27,5 @@ tokio-stream = { workspace = true }
 prost = "0.14.4"
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 tokio-stream = { workspace = true, features = ["net"] }

@@ -1,4 +1,5 @@
 use std::{
+    future::Future,
     sync::{Arc, atomic::Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -8,7 +9,7 @@ use tokio::{
     task::JoinSet,
     time::{Instant, sleep_until, timeout},
 };
-use tokio_stream::StreamExt;
+use tokio_stream::{Stream, StreamExt};
 use tracing::{debug, error, info};
 
 use super::{Engine, RuntimeConfig, UpdateTargetItem};
@@ -18,6 +19,16 @@ const DEFAULT_UPDATE_CONCURRENCY: usize = 50;
 const RETRY_INTERVAL_SECS: u64 = 10;
 const SEARCH_SETTLE: Duration = Duration::from_secs(20);
 const TARGET_STREAM_IDLE: Duration = Duration::from_secs(120);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CycleOutcome {
+    Completed,
+    NoSession,
+    FetchFailed,
+    StreamFailed,
+    StreamTimedOut,
+    Aborted,
+}
 
 async fn park_while_disabled(
     trigger: &Notify,
@@ -38,8 +49,11 @@ async fn park_while_disabled(
     }
 }
 
-fn wait_secs(cfg: &RuntimeConfig, last_fetched: bool) -> u64 {
-    if !last_fetched {
+fn wait_secs(cfg: &RuntimeConfig, last_outcome: Option<CycleOutcome>) -> u64 {
+    if matches!(
+        last_outcome,
+        Some(CycleOutcome::NoSession | CycleOutcome::FetchFailed)
+    ) {
         RETRY_INTERVAL_SECS
     } else if cfg.update_interval_secs == 0 {
         DEFAULT_UPDATE_INTERVAL_SECS
@@ -54,14 +68,14 @@ pub(super) async fn update_loop(engine: Arc<Engine>) {
     tokio::time::sleep(Duration::from_secs(1)).await;
 
     let mut run_now = engine.config().update_module;
-    let mut last_fetched = true;
+    let mut last_outcome = None;
     let mut last_end = Instant::now();
 
     loop {
         if !run_now {
             let cfg = engine.config();
             if cfg.update_module {
-                let due = last_end + Duration::from_secs(wait_secs(&cfg, last_fetched));
+                let due = last_end + Duration::from_secs(wait_secs(&cfg, last_outcome));
                 tokio::select! {
                     _ = sleep_until(due) => {}
                     _ = engine.trigger_update.notified() => {
@@ -83,51 +97,66 @@ pub(super) async fn update_loop(engine: Arc<Engine>) {
         if engine.is_draining() {
             return;
         }
-        last_fetched = run_update_cycle(&engine).await;
+        last_outcome = Some(run_update_cycle(&engine).await);
         last_end = Instant::now();
     }
 }
 
-async fn run_update_cycle(engine: &Arc<Engine>) -> bool {
+async fn run_update_cycle(engine: &Arc<Engine>) -> CycleOutcome {
     // Pausing search with no link would only starve it while reconnecting.
     if !engine.targets.connected() {
         debug!(target: "updater", "No backend session; deferring update cycle");
-        return false;
+        return CycleOutcome::NoSession;
     }
 
     let cfg = engine.config();
+    run_connected_cycle(engine, &cfg, async {
+        engine
+            .targets
+            .update_targets(cfg.update_filter.clone())
+            .await
+    })
+    .await
+}
+
+async fn run_connected_cycle<S: Stream<Item = anyhow::Result<UpdateTargetItem>>>(
+    engine: &Arc<Engine>,
+    cfg: &RuntimeConfig,
+    fetch_targets: impl Future<Output = anyhow::Result<S>>,
+) -> CycleOutcome {
     let mut abort_rx = engine.abort_tx.subscribe();
     if cfg.search_module {
         info!(target: "updater", "Pausing search");
         engine.set_updater_paused(true);
     }
 
-    let fetched = tokio::select! {
-        fetched = cycle_body(engine, &cfg) => fetched,
-        _ = abort_rx.changed() => {
-            info!(target: "updater", "Update cycle aborted");
-            true
-        }
+    let outcome = tokio::select! {
+        outcome = cycle_body(engine, cfg, fetch_targets) => outcome,
+        _ = abort_rx.changed() => CycleOutcome::Aborted,
     };
 
     engine.updating.store(false, Ordering::Relaxed);
-    if fetched {
+    if outcome == CycleOutcome::Completed {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         engine.last_update_unix.store(now, Ordering::Relaxed);
     }
-    info!(target: "updater", "Update cycle finished");
+    info!(target: "updater", ?outcome, "Update cycle ended");
 
     if cfg.search_module {
         engine.set_updater_paused(false);
         info!(target: "updater", "Resuming search");
     }
-    fetched
+    outcome
 }
 
-async fn cycle_body(engine: &Arc<Engine>, cfg: &RuntimeConfig) -> bool {
+async fn cycle_body<S: Stream<Item = anyhow::Result<UpdateTargetItem>>>(
+    engine: &Arc<Engine>,
+    cfg: &RuntimeConfig,
+    fetch_targets: impl Future<Output = anyhow::Result<S>>,
+) -> CycleOutcome {
     if cfg.search_module {
         tokio::time::sleep(SEARCH_SETTLE).await;
     }
@@ -136,15 +165,11 @@ async fn cycle_body(engine: &Arc<Engine>, cfg: &RuntimeConfig) -> bool {
     engine.update_total.store(0, Ordering::Relaxed);
     engine.update_done.store(0, Ordering::Relaxed);
 
-    let stream = match engine
-        .targets
-        .update_targets(cfg.update_filter.clone())
-        .await
-    {
+    let stream = match fetch_targets.await {
         Ok(stream) => stream,
         Err(e) => {
             error!(target: "updater", "Failed to fetch update targets: {}", e);
-            return false;
+            return CycleOutcome::FetchFailed;
         }
     };
     tokio::pin!(stream);
@@ -156,17 +181,17 @@ async fn cycle_body(engine: &Arc<Engine>, cfg: &RuntimeConfig) -> bool {
     let semaphore = Arc::new(Semaphore::new(concurrency));
     let mut set = JoinSet::new();
 
-    loop {
+    let outcome = loop {
         let item = match timeout(TARGET_STREAM_IDLE, stream.next()).await {
             Ok(Some(Ok(item))) => item,
-            Ok(None) => break,
+            Ok(None) => break CycleOutcome::Completed,
             Ok(Some(Err(e))) => {
                 error!(target: "updater", "target stream error: {}", e);
-                break;
+                break CycleOutcome::StreamFailed;
             }
             Err(_) => {
                 error!(target: "updater", "target stream stalled; ending cycle");
-                break;
+                break CycleOutcome::StreamTimedOut;
             }
         };
         let target = match item {
@@ -181,7 +206,7 @@ async fn cycle_body(engine: &Arc<Engine>, cfg: &RuntimeConfig) -> bool {
             continue;
         };
         let Ok(permit) = semaphore.clone().acquire_owned().await else {
-            break;
+            break CycleOutcome::Aborted;
         };
         while set.try_join_next().is_some() {}
         let engine = engine.clone();
@@ -190,15 +215,36 @@ async fn cycle_body(engine: &Arc<Engine>, cfg: &RuntimeConfig) -> bool {
             engine.ping(target.ip, port, target.with_connection).await;
             engine.update_done.fetch_add(1, Ordering::Relaxed);
         });
-    }
+    };
     while set.join_next().await.is_some() {}
-    true
+    outcome
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::tests::{rc, test_engine};
     use super::*;
+    use tokio_stream::{iter, pending};
+
+    const PREVIOUS_UPDATE_UNIX: i64 = 1;
+
+    fn stopped_engine(search_module: bool) -> (Arc<Engine>, RuntimeConfig) {
+        let mut cfg = rc(true, 0);
+        cfg.search_module = search_module;
+        let (engine, _outbox) = test_engine(cfg.clone(), &[]);
+        engine
+            .last_update_unix
+            .store(PREVIOUS_UPDATE_UNIX, Ordering::Relaxed);
+        (engine, cfg)
+    }
+
+    fn assert_previous_completion(engine: &Engine) {
+        assert!(!engine.updating.load(Ordering::Relaxed));
+        assert_eq!(
+            engine.last_update_unix.load(Ordering::Relaxed),
+            PREVIOUS_UPDATE_UNIX
+        );
+    }
 
     async fn park(
         trigger: &Notify,
@@ -245,13 +291,26 @@ mod tests {
     }
 
     #[test]
-    fn wait_uses_retry_then_configured_then_default() {
+    fn wait_preserves_retry_and_normal_intervals() {
+        use CycleOutcome::*;
+
         let mut cfg = rc(true, 0);
         cfg.update_interval_secs = 42;
-        assert_eq!(wait_secs(&cfg, false), RETRY_INTERVAL_SECS);
-        assert_eq!(wait_secs(&cfg, true), 42);
-        cfg.update_interval_secs = 0;
-        assert_eq!(wait_secs(&cfg, true), DEFAULT_UPDATE_INTERVAL_SECS);
+        for outcome in [NoSession, FetchFailed] {
+            assert_eq!(wait_secs(&cfg, Some(outcome)), RETRY_INTERVAL_SECS);
+        }
+        for outcome in [
+            None,
+            Some(Completed),
+            Some(StreamFailed),
+            Some(StreamTimedOut),
+            Some(Aborted),
+        ] {
+            cfg.update_interval_secs = 42;
+            assert_eq!(wait_secs(&cfg, outcome), 42);
+            cfg.update_interval_secs = 0;
+            assert_eq!(wait_secs(&cfg, outcome), DEFAULT_UPDATE_INTERVAL_SECS);
+        }
     }
 
     #[tokio::test]
@@ -259,12 +318,93 @@ mod tests {
         let mut cfg = rc(true, 4);
         cfg.search_module = true;
         let (engine, _outbox) = test_engine(cfg, &[]);
-        let fetched = timeout(Duration::from_secs(1), run_update_cycle(&engine))
+        let outcome = timeout(Duration::from_secs(1), run_update_cycle(&engine))
             .await
             .expect("must not wait out the search settle delay");
-        assert!(!fetched);
+        assert_eq!(outcome, CycleOutcome::NoSession);
         assert!(engine.searching());
         assert_eq!(engine.last_update_unix.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn clean_target_stream_eof_records_completion() {
+        let (engine, cfg) = stopped_engine(false);
+        let stream = iter([Ok(UpdateTargetItem::Total(0))]);
+
+        let outcome = run_connected_cycle(&engine, &cfg, async { Ok(stream) }).await;
+        assert_eq!(outcome, CycleOutcome::Completed);
+        assert!(!engine.updating.load(Ordering::Relaxed));
+        assert!(engine.last_update_unix.load(Ordering::Relaxed) > PREVIOUS_UPDATE_UNIX);
+    }
+
+    #[tokio::test]
+    async fn fetch_failure_preserves_previous_completion() {
+        let (engine, cfg) = stopped_engine(false);
+
+        let outcome = run_connected_cycle(&engine, &cfg, async {
+            Err::<tokio_stream::Empty<_>, _>(anyhow::anyhow!("synthetic fetch failure"))
+        })
+        .await;
+
+        assert_eq!(outcome, CycleOutcome::FetchFailed);
+        assert_previous_completion(&engine);
+    }
+
+    #[tokio::test]
+    async fn target_stream_error_preserves_previous_completion() {
+        let (engine, cfg) = stopped_engine(false);
+        let stream = iter([
+            Ok(UpdateTargetItem::Total(0)),
+            Err(anyhow::anyhow!("synthetic target stream failure")),
+        ]);
+
+        let outcome = run_connected_cycle(&engine, &cfg, async { Ok(stream) }).await;
+        assert_eq!(outcome, CycleOutcome::StreamFailed);
+        assert_previous_completion(&engine);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_target_stream_preserves_previous_completion() {
+        let (engine, cfg) = stopped_engine(false);
+        let stream = iter([Ok(UpdateTargetItem::Total(0))]).chain(pending());
+        let started = Instant::now();
+
+        let outcome = timeout(
+            TARGET_STREAM_IDLE + Duration::from_secs(1),
+            run_connected_cycle(&engine, &cfg, async { Ok(stream) }),
+        )
+        .await
+        .expect("idle target stream should time out");
+
+        assert_eq!(outcome, CycleOutcome::StreamTimedOut);
+        assert!(started.elapsed() >= TARGET_STREAM_IDLE);
+        assert_previous_completion(&engine);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn abort_preserves_previous_completion_and_resumes_search() {
+        let (engine, cfg) = stopped_engine(true);
+        let fetch_started = Notify::new();
+        let cycle = run_connected_cycle(&engine, &cfg, async {
+            fetch_started.notify_one();
+            Ok(pending())
+        });
+        let abort = async {
+            fetch_started.notified().await;
+            assert!(engine.updating.load(Ordering::Relaxed));
+            assert!(!engine.searching());
+            engine.abort_update();
+        };
+
+        let (outcome, ()) = timeout(SEARCH_SETTLE + Duration::from_secs(1), async {
+            tokio::join!(cycle, abort)
+        })
+        .await
+        .expect("abort should end the cycle promptly");
+
+        assert_eq!(outcome, CycleOutcome::Aborted);
+        assert!(engine.searching());
+        assert_previous_completion(&engine);
     }
 
     #[tokio::test]
