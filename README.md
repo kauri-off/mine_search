@@ -57,6 +57,36 @@ The backend automatically runs any pending database migrations on startup. The a
 
 To upgrade an existing checkout, run `git pull && docker compose pull && docker compose up -d`.
 
+## Runtime tests
+
+CI runs the ignored backend runtime tests, the worker runtime tests, and the PostgreSQL persistence and query test. These checks use loopback services and synthetic data. Expect at least one backend runtime test, two worker runtime tests, and one persistence and query test to pass.
+
+The persistence test truncates tables. Use only a fresh, disposable database for these commands. From the repository root, run the following in Bash with Docker, Rust 1.93.1, and the PostgreSQL client development libraries (`libpq-dev` on Ubuntu).
+
+```bash
+(
+  set -e
+  test_db=$(docker run --rm --detach --publish 127.0.0.1::5432 \
+    --env POSTGRES_USER=minesearch_test \
+    --env POSTGRES_PASSWORD=minesearch_test \
+    --env POSTGRES_DB=minesearch_test \
+    postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42)
+  trap 'docker stop "$test_db" >/dev/null' EXIT
+
+  for attempt in {1..30}; do
+    docker exec "$test_db" pg_isready -h 127.0.0.1 -U minesearch_test -d minesearch_test >/dev/null && break
+    sleep 1
+  done
+  docker exec "$test_db" pg_isready -h 127.0.0.1 -U minesearch_test -d minesearch_test
+  db_address=$(docker port "$test_db" 5432/tcp)
+  test_database_url="postgresql://minesearch_test:minesearch_test@${db_address:?}/minesearch_test"
+
+  TEST_DATABASE_URL="$test_database_url" cargo test -p backend --locked runtime_ -- --ignored --test-threads=1
+  cargo test -p worker --locked runtime_
+  TEST_DATABASE_URL="$test_database_url" cargo test -p backend --locked persistence_and_queries_against_real_postgres
+)
+```
+
 ## Network exposure
 
 | Port    | Purpose                                     | Default                     |

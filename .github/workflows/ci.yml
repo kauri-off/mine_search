@@ -18,6 +18,20 @@ jobs:
     timeout-minutes: 45
     env:
       CARGO_TERM_COLOR: always
+    services:
+      postgres:
+        image: postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
+        env:
+          POSTGRES_USER: minesearch_test
+          POSTGRES_PASSWORD: minesearch_test
+          POSTGRES_DB: minesearch_test
+        ports:
+          - 127.0.0.1::5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U minesearch_test -d minesearch_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -52,6 +66,29 @@ jobs:
       - name: Check masscan_wrapper
         working-directory: masscan_wrapper
         run: cargo check --locked
+
+      - name: Validate backend and worker runtime
+        shell: bash
+        env:
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: |
+          export TEST_DATABASE_URL="postgresql://minesearch_test:minesearch_test@127.0.0.1:${POSTGRES_PORT:?}/minesearch_test"
+          results=$(mktemp)
+          trap 'rm -f -- "$results"' EXIT
+
+          run_selected_tests() {
+            local minimum=$1
+            shift
+            "$@" | tee "$results"
+            if ! awk -v minimum="$minimum" '/^test result: ok\. [0-9]+ passed;/ { passed += $4 } END { exit (passed < minimum) }' "$results"; then
+              echo "Expected at least $minimum passing tests from: $*" >&2
+              return 1
+            fi
+          }
+
+          run_selected_tests 1 cargo test -p backend --locked runtime_ -- --ignored --test-threads=1
+          run_selected_tests 2 cargo test -p worker --locked runtime_
+          run_selected_tests 1 cargo test -p backend --locked persistence_and_queries_against_real_postgres
 
   frontend:
     runs-on: ubuntu-24.04
