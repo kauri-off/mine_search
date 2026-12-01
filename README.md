@@ -63,8 +63,6 @@ CI runs the ignored backend runtime tests, the worker runtime tests, and the Pos
 
 The persistence test truncates tables. Use only a fresh, disposable database for these commands. From the repository root, run the following in Bash with Docker, Rust 1.93.1, and the PostgreSQL client development libraries (`libpq-dev` on Ubuntu).
 
-With `sccache` installed, set `RUSTC_WRAPPER=sccache` and `CARGO_INCREMENTAL=0` in your environment to reuse compiled dependencies as CI does.
-
 ```bash
 (
   set -e

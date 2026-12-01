@@ -18,9 +18,6 @@ jobs:
     timeout-minutes: 45
     env:
       CARGO_TERM_COLOR: always
-      CARGO_INCREMENTAL: "0"
-      RUSTC_WRAPPER: sccache
-      SCCACHE_CACHE_SIZE: 1G
     services:
       postgres:
         image: postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
@@ -41,7 +38,7 @@ jobs:
           persist-credentials: false
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpq-dev sccache
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpq-dev
 
       - name: Install toolchain
         run: |
@@ -53,11 +50,9 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            ~/.cache/sccache
-          key: rust-sccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
-          restore-keys: |
-            rust-sccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-
-            rust-sccache-${{ runner.os }}-${{ runner.arch }}-
+            target
+          key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-${{ runner.os }}-
 
       - name: Format
         run: cargo fmt --all --check
@@ -94,9 +89,6 @@ jobs:
           run_selected_tests 4 cargo test -p backend --locked runtime_ -- --ignored --test-threads=1
           run_selected_tests 2 cargo test -p worker --locked runtime_
           run_selected_tests 1 cargo test -p backend --locked persistence_and_queries_against_real_postgres
-
-      - name: Report sccache statistics
-        run: sccache --show-stats
 
   frontend:
     runs-on: ubuntu-24.04
