@@ -9,7 +9,7 @@ use diesel::{prelude::*, sql_query, sql_types::Bool};
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use diesel_migrations::MigrationHarness;
 use proto::worker::{
-    Ack, Register, ScanResult, ServerCommand, ServerReport, WorkerMessage, scan_result,
+    Ack, Register, ScanResult, ServerCommand, ServerReport, SetName, WorkerMessage, scan_result,
     server_command::Cmd, worker_control_client::WorkerControlClient,
     worker_control_server::WorkerControlServer, worker_message::Kind,
 };
@@ -48,7 +48,7 @@ struct Runtime {
     server: JoinHandle<Result<(), tonic::transport::Error>>,
     endpoint: String,
     state: Arc<AppState>,
-    _database: TestDatabase,
+    _database: Option<TestDatabase>,
 }
 
 impl Runtime {
@@ -58,7 +58,15 @@ impl Runtime {
             .connect()
             .run_pending_migrations(crate::MIGRATIONS)
             .expect("migrate isolated runtime test database");
-        let db = DatabaseWrapper::establish(database.url());
+        Self::serve(Some(database)).await
+    }
+
+    async fn serve(database: Option<TestDatabase>) -> Self {
+        let db = DatabaseWrapper::establish(
+            database
+                .as_ref()
+                .map_or("postgresql://127.0.0.1:1/unused", TestDatabase::url),
+        );
         static TOKEN: Once = Once::new();
         TOKEN.call_once(|| *auth::WORKER_TOKEN.lock().unwrap() = Some(WORKER_TOKEN.into()));
         let state = Arc::new(AppState {
@@ -87,7 +95,7 @@ impl Runtime {
         }
     }
 
-    async fn session(&self) -> Session {
+    async fn session(&self, name: Option<&str>) -> Session {
         let mut client = bounded(
             "the worker TCP connection",
             WorkerControlClient::connect(self.endpoint.clone()),
@@ -105,7 +113,7 @@ impl Runtime {
             .expect("start worker session")
             .into_inner();
         let mut session = Session { outgoing, incoming };
-        session.register().await;
+        session.register(name).await;
         session
     }
 
@@ -219,9 +227,10 @@ impl Session {
             .expect("command kind missing")
     }
 
-    async fn register(&mut self) {
+    async fn register(&mut self, name: Option<&str>) {
         self.send(Kind::Register(Register {
             worker_id: WORKER_ID.into(),
+            name: name.map(str::to_owned),
             ..Default::default()
         }))
         .await;
@@ -294,14 +303,14 @@ impl StoredResult {
 #[ignore = "requires disposable PostgreSQL"]
 async fn runtime_result_persists_before_ack() {
     let runtime = Runtime::start().await;
-    let mut worker = runtime.session().await;
+    let mut worker = runtime.session(None).await;
     let result_id = "runtime-commit-before-ack";
 
     runtime
         .while_snapshot_writes_blocked(async {
             worker.result(result_id).await;
             runtime.wait_for_snapshot_write().await;
-            worker.register().await;
+            worker.register(None).await;
             assert_eq!(
                 runtime.stored_result(result_id).await,
                 StoredResult::default()
@@ -318,7 +327,7 @@ async fn runtime_result_persists_before_ack() {
 #[ignore = "requires disposable PostgreSQL"]
 async fn runtime_lost_ack_replays_once() {
     let runtime = Runtime::start().await;
-    let worker = runtime.session().await;
+    let worker = runtime.session(None).await;
     let mut events = runtime.state.events.subscribe();
     let result_id = "runtime-lost-ack";
 
@@ -336,7 +345,7 @@ async fn runtime_lost_ack_replays_once() {
     let original = runtime.stored_result(result_id).await;
     assert_eq!(event, original.assert_committed());
 
-    let mut replacement = runtime.session().await;
+    let mut replacement = runtime.session(None).await;
     replacement.result(result_id).await;
     replacement.ack(result_id).await;
     assert_eq!(runtime.stored_result(result_id).await, original);
@@ -348,7 +357,7 @@ async fn runtime_lost_ack_replays_once() {
 #[ignore = "requires disposable PostgreSQL"]
 async fn runtime_failed_write_rolls_back_claim() {
     let runtime = Runtime::start().await;
-    let worker = runtime.session().await;
+    let worker = runtime.session(None).await;
     let mut events = runtime.state.events.subscribe();
     let result_id = "runtime-rollback";
     runtime.snapshot_guard(&format!("ALTER TABLE player_count_snapshots ADD CONSTRAINT runtime_reject_count CHECK (players_online <> {PLAYERS_ONLINE})")).await;
@@ -369,7 +378,7 @@ async fn runtime_failed_write_rolls_back_claim() {
     );
     assert_eq!(events.try_recv(), Err(TryRecvError::Empty));
 
-    let mut replacement = runtime.session().await;
+    let mut replacement = runtime.session(None).await;
     replacement.result(result_id).await;
     replacement.ack(result_id).await;
     let id = runtime.stored_result(result_id).await.assert_committed();
@@ -381,8 +390,8 @@ async fn runtime_failed_write_rolls_back_claim() {
 #[ignore = "requires disposable PostgreSQL"]
 async fn runtime_stale_disconnect_keeps_replacement_online() {
     let runtime = Runtime::start().await;
-    let worker = runtime.session().await;
-    let mut replacement = runtime.session().await;
+    let worker = runtime.session(None).await;
+    let mut replacement = runtime.session(None).await;
 
     worker.finish().await;
     assert!(runtime.state.registry.get(WORKER_ID).await.unwrap().online);
@@ -397,4 +406,61 @@ async fn runtime_stale_disconnect_keeps_replacement_online() {
     assert!(matches!(cmd, Cmd::SetName(actual) if actual.name == name));
     replacement.finish().await;
     assert!(!runtime.state.registry.get(WORKER_ID).await.unwrap().online);
+}
+
+#[tokio::test]
+async fn runtime_offline_rename_reaches_reconnecting_worker() {
+    assert_name_replay(Some("Offline rename")).await;
+}
+
+#[tokio::test]
+async fn runtime_offline_clear_reaches_reconnecting_worker() {
+    assert_name_replay(None).await;
+}
+
+#[tokio::test]
+async fn runtime_unpinned_reconnect_uses_reported_name() {
+    let runtime = Runtime::serve(None).await;
+    let registry = &runtime.state.registry;
+    for name in [Some("First reported name"), Some("New reported name"), None] {
+        let worker = runtime.session(name).await;
+        assert_eq!(registry.get(WORKER_ID).await.unwrap().name.as_deref(), name);
+        worker.finish().await;
+    }
+}
+
+async fn assert_name_replay(pinned_name: Option<&str>) {
+    let runtime = Runtime::serve(None).await;
+    let registry = &runtime.state.registry;
+    let worker = runtime.session(Some("Worker-reported name")).await;
+    assert_eq!(
+        registry.get(WORKER_ID).await.unwrap().name.as_deref(),
+        Some("Worker-reported name")
+    );
+    worker.finish().await;
+    assert!(!registry.get(WORKER_ID).await.unwrap().online);
+
+    let name = pinned_name.map(str::to_owned);
+    registry.set_name(WORKER_ID, name.clone()).await.unwrap();
+    assert_eq!(registry.get(WORKER_ID).await.unwrap().name, name);
+
+    let mut replacement = runtime.session(Some("Worker-reported name")).await;
+    assert_eq!(registry.get(WORKER_ID).await.unwrap().name, name);
+
+    let live_name = Some("Live rename".into());
+    bounded(
+        "a live rename on the replacement worker",
+        registry.set_name(WORKER_ID, live_name.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(replacement.command().await, Cmd::SetName(SetName { name }));
+    assert_eq!(
+        replacement.command().await,
+        Cmd::SetName(SetName {
+            name: live_name.clone()
+        })
+    );
+    assert_eq!(registry.get(WORKER_ID).await.unwrap().name, live_name);
+    replacement.finish().await;
 }

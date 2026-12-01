@@ -82,17 +82,16 @@ impl WorkerControl for WorkerService {
                                 state.registry.mark_offline(previous, &cmd_tx).await;
                             }
                             let config = reg.config.unwrap_or_default();
-                            let effective = state
+                            worker_id = Some(id.clone());
+                            if let Err(status) = state
                                 .registry
                                 .register(id.clone(), reg.name, config, cmd_tx.clone())
-                                .await;
-                            worker_id = Some(id.clone());
+                                .await
+                            {
+                                tracing::debug!(worker = %id, "worker registration stream error: {status}");
+                                break;
+                            }
                             tracing::info!(worker = %id, "worker registered");
-                            let _ = cmd_tx
-                                .send(Ok(ServerCommand {
-                                    cmd: Some(server_command::Cmd::SetConfig(effective)),
-                                }))
-                                .await;
                         }
                         Some(worker_message::Kind::Heartbeat(hb)) => {
                             if let (Some(id), Some(metrics)) = (worker_id.as_ref(), hb.metrics) {

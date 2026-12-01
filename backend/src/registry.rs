@@ -1,4 +1,4 @@
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use chrono::Utc;
 use proto::{
@@ -7,12 +7,13 @@ use proto::{
         PingTask, ScanTask, ServerCommand, SetName, WorkerConfig, WorkerMetrics, server_command,
     },
 };
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::{Mutex, RwLock, mpsc};
 use tonic::Status;
 
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub type CommandSender = mpsc::Sender<Result<ServerCommand, Status>>;
+type NameOverride = Arc<Mutex<Option<SetName>>>;
 
 pub struct WorkerHandle {
     pub name: Option<String>,
@@ -27,7 +28,7 @@ pub struct WorkerHandle {
 pub struct WorkerRegistry {
     workers: RwLock<HashMap<String, WorkerHandle>>,
     desired: RwLock<HashMap<String, WorkerConfig>>,
-    desired_name: RwLock<HashMap<String, Option<String>>>,
+    desired_names: RwLock<HashMap<String, NameOverride>>,
 }
 
 fn now() -> i64 {
@@ -56,7 +57,15 @@ impl WorkerRegistry {
         name: Option<String>,
         reported: WorkerConfig,
         cmd_tx: CommandSender,
-    ) -> WorkerConfig {
+    ) -> Result<(), Status> {
+        let desired_name = self
+            .desired_names
+            .write()
+            .await
+            .entry(id.clone())
+            .or_default()
+            .clone();
+        let desired_name = desired_name.lock().await;
         let effective = self
             .desired
             .read()
@@ -65,13 +74,11 @@ impl WorkerRegistry {
             .cloned()
             .unwrap_or(reported);
 
-        let name = match self.desired_name.read().await.get(&id) {
-            Some(pinned) => pinned.clone(),
-            None => name,
-        };
+        let name = desired_name
+            .as_ref()
+            .map_or(name, |pinned| pinned.name.clone());
 
-        let mut workers = self.workers.write().await;
-        workers.insert(
+        self.workers.write().await.insert(
             id,
             WorkerHandle {
                 name,
@@ -79,10 +86,14 @@ impl WorkerRegistry {
                 last_seen: now(),
                 config: effective.clone(),
                 metrics: None,
-                cmd_tx: Some(cmd_tx),
+                cmd_tx: Some(cmd_tx.clone()),
             },
         );
-        effective
+        send_command(cmd_tx.clone(), server_command::Cmd::SetConfig(effective)).await?;
+        if let Some(pinned) = desired_name.clone() {
+            send_command(cmd_tx, server_command::Cmd::SetName(pinned)).await?;
+        }
+        Ok(())
     }
 
     // Only the session that owns the handle may change it: a reconnect replaces the sender.
@@ -128,21 +139,27 @@ impl WorkerRegistry {
     }
 
     pub async fn set_name(&self, id: &str, name: Option<String>) -> Result<(), Status> {
+        let desired_name = self
+            .desired_names
+            .read()
+            .await
+            .get(id)
+            .cloned()
+            .ok_or_else(|| Status::not_found("unknown worker"))?;
+        let mut desired_name = desired_name.lock().await;
+        let command = SetName { name };
         let tx = {
             let mut workers = self.workers.write().await;
             let handle = workers
                 .get_mut(id)
                 .ok_or_else(|| Status::not_found("unknown worker"))?;
-            handle.name = name.clone();
+            handle.name.clone_from(&command.name);
+            *desired_name = Some(command.clone());
             handle.cmd_tx.clone()
         };
-        self.desired_name
-            .write()
-            .await
-            .insert(id.to_string(), name.clone());
 
         match tx {
-            Some(tx) => send_command(tx, server_command::Cmd::SetName(SetName { name })).await,
+            Some(tx) => send_command(tx, server_command::Cmd::SetName(command)).await,
             None => Ok(()),
         }
     }
@@ -232,7 +249,10 @@ impl WorkerHandle {
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
+
     use super::*;
+    use futures::poll;
     use tonic::Code;
 
     fn channel() -> (CommandSender, mpsc::Receiver<Result<ServerCommand, Status>>) {
@@ -245,9 +265,11 @@ mod tests {
         let (old, _old_rx) = channel();
         let (new, _new_rx) = channel();
         reg.register("w".into(), None, WorkerConfig::default(), old.clone())
-            .await;
+            .await
+            .unwrap();
         reg.register("w".into(), None, WorkerConfig::default(), new.clone())
-            .await;
+            .await
+            .unwrap();
 
         reg.mark_offline("w", &old).await;
         assert!(reg.get("w").await.unwrap().online);
@@ -262,9 +284,11 @@ mod tests {
         let (old, _old_rx) = channel();
         let (new, _new_rx) = channel();
         reg.register("w".into(), None, WorkerConfig::default(), old.clone())
-            .await;
+            .await
+            .unwrap();
         reg.register("w".into(), None, WorkerConfig::default(), new)
-            .await;
+            .await
+            .unwrap();
 
         reg.heartbeat("w", &old, WorkerMetrics::default()).await;
         assert!(reg.get("w").await.unwrap().metrics.is_none());
@@ -275,7 +299,12 @@ mod tests {
         let reg = WorkerRegistry::default();
         let (tx, mut rx) = channel();
         reg.register("w".into(), None, WorkerConfig::default(), tx.clone())
-            .await;
+            .await
+            .unwrap();
+        assert!(matches!(
+            rx.try_recv().unwrap().unwrap().cmd,
+            Some(server_command::Cmd::SetConfig(_))
+        ));
         reg.mark_offline("w", &tx).await;
         drop(tx);
         assert!(rx.recv().await.is_none());
@@ -291,13 +320,18 @@ mod tests {
         let err = reg.set_config("ghost", cfg).await.unwrap_err();
         assert_eq!(err.code(), Code::NotFound);
 
-        let (tx, _rx) = channel();
+        let (tx, mut rx) = channel();
         let reported = WorkerConfig {
             threads: 3,
             ..Default::default()
         };
-        let effective = reg.register("ghost".into(), None, reported, tx).await;
-        assert_eq!(effective.threads, 3);
+        reg.register("ghost".into(), None, reported.clone(), tx)
+            .await
+            .unwrap();
+        assert_eq!(
+            rx.try_recv().unwrap().unwrap().cmd,
+            Some(server_command::Cmd::SetConfig(reported))
+        );
     }
 
     #[tokio::test]
@@ -305,20 +339,24 @@ mod tests {
         let reg = WorkerRegistry::default();
         let (tx, _rx) = channel();
         reg.register("w".into(), None, WorkerConfig::default(), tx.clone())
-            .await;
+            .await
+            .unwrap();
         reg.mark_offline("w", &tx).await;
 
         let cfg = WorkerConfig {
             threads: 9,
             ..Default::default()
         };
-        reg.set_config("w", cfg).await.unwrap();
+        reg.set_config("w", cfg.clone()).await.unwrap();
 
-        let (tx2, _rx2) = channel();
-        let effective = reg
-            .register("w".into(), None, WorkerConfig::default(), tx2)
-            .await;
-        assert_eq!(effective.threads, 9);
+        let (tx2, mut rx2) = channel();
+        reg.register("w".into(), None, WorkerConfig::default(), tx2)
+            .await
+            .unwrap();
+        assert_eq!(
+            rx2.try_recv().unwrap().unwrap().cmd,
+            Some(server_command::Cmd::SetConfig(cfg))
+        );
     }
 
     #[tokio::test]
@@ -326,7 +364,8 @@ mod tests {
         let reg = WorkerRegistry::default();
         let (tx, _rx) = channel();
         reg.register("w".into(), None, WorkerConfig::default(), tx.clone())
-            .await;
+            .await
+            .unwrap();
         reg.mark_offline("w", &tx).await;
         let err = reg.send_control("w", 1).await.unwrap_err();
         assert_eq!(err.code(), Code::Unavailable);
@@ -335,11 +374,65 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn dispatch_times_out_when_worker_stops_reading() {
         let reg = WorkerRegistry::default();
-        let (tx, _rx) = mpsc::channel(1);
+        let (tx, mut rx) = mpsc::channel(1);
         reg.register("w".into(), None, WorkerConfig::default(), tx)
-            .await;
+            .await
+            .unwrap();
+        assert!(matches!(
+            rx.try_recv().unwrap().unwrap().cmd,
+            Some(server_command::Cmd::SetConfig(_))
+        ));
         reg.send_control("w", 1).await.unwrap();
         let err = reg.send_control("w", 1).await.unwrap_err();
         assert_eq!(err.code(), Code::Unavailable);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn live_rename_follows_reconnect_replay_under_backpressure() {
+        use server_command::Cmd;
+
+        let reg = WorkerRegistry::default();
+        let (old, _old_rx) = channel();
+        reg.register("w".into(), None, WorkerConfig::default(), old.clone())
+            .await
+            .unwrap();
+        reg.mark_offline("w", &old).await;
+        let pinned = Some("Offline name".into());
+        reg.set_name("w", pinned.clone()).await.unwrap();
+
+        let (tx, mut rx) = mpsc::channel(1);
+        let queued = ServerCommand {
+            cmd: Some(Cmd::Control(1)),
+        };
+        tx.try_send(Ok(queued.clone())).unwrap();
+        let mut reconnect = pin!(reg.register("w".into(), None, WorkerConfig::default(), tx));
+        assert!(poll!(&mut reconnect).is_pending());
+        let mut rename = pin!(reg.set_name("w", None));
+        assert!(poll!(&mut rename).is_pending());
+
+        let read_commands = async {
+            assert_eq!(rx.recv().await.unwrap().unwrap(), queued);
+            assert!(matches!(
+                rx.recv().await.unwrap().unwrap().cmd,
+                Some(Cmd::SetConfig(_))
+            ));
+            assert_eq!(
+                rx.recv().await.unwrap().unwrap().cmd,
+                Some(Cmd::SetName(SetName { name: pinned }))
+            );
+            assert_eq!(
+                rx.recv().await.unwrap().unwrap().cmd,
+                Some(Cmd::SetName(SetName { name: None }))
+            );
+        };
+        let (registered, renamed, commands) = tokio::join!(
+            reconnect,
+            rename,
+            tokio::time::timeout(SEND_TIMEOUT, read_commands)
+        );
+        registered.unwrap();
+        renamed.unwrap();
+        commands.unwrap();
+        assert_eq!(reg.get("w").await.unwrap().name, None);
     }
 }
