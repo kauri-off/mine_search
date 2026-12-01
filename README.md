@@ -25,7 +25,8 @@ cd mine_search
 Copy the example configs and fill in your values. The backend reads `config.toml`
 (`[database]` + `[backend]`). The worker reads `worker-data/worker.toml`
 (`[worker]`) and rewrites it when retuned from the UI. Its pending results live
-in `worker-data/outbox.log`.
+in `worker-data/outbox.log`. The backend stores accepted names and settings in
+PostgreSQL and replays them when the same worker ID reconnects.
 
 ```bash
 cp config.example.toml config.toml
