@@ -67,6 +67,14 @@ diesel::table! {
     }
 }
 
+diesel::table! {
+    worker_desired_settings (worker_id) {
+        worker_id -> Bytea,
+        desired_name -> Nullable<Bytea>,
+        desired_config -> Nullable<Bytea>,
+    }
+}
+
 diesel::joinable!(player_count_snapshots -> servers (server_id));
 diesel::joinable!(players -> servers (server_id));
 
@@ -75,4 +83,5 @@ diesel::allow_tables_to_appear_in_same_query!(
     players,
     processed_results,
     servers,
+    worker_desired_settings,
 );

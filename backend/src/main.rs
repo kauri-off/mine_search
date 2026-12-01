@@ -113,8 +113,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let state = Arc::new(AppState {
+        registry: Arc::new(WorkerRegistry::new(db.clone())),
         db,
-        registry: Arc::new(WorkerRegistry::default()),
         events: Arc::new(crate::events::ServerEvents::default()),
         watchtower,
     });

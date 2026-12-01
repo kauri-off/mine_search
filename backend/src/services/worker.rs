@@ -89,6 +89,7 @@ impl WorkerControl for WorkerService {
                                 .await
                             {
                                 tracing::debug!(worker = %id, "worker registration stream error: {status}");
+                                let _ = cmd_tx.try_send(Err(status));
                                 break;
                             }
                             tracing::info!(worker = %id, "worker registered");

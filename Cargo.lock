@@ -111,6 +111,7 @@ dependencies = [
  "jsonwebtoken",
  "lazy_static",
  "pq-sys",
+ "prost",
  "proto",
  "rand 0.10.2",
  "reqwest",

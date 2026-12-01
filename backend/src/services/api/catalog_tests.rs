@@ -11,7 +11,10 @@ use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{Request, transport::Server};
 
 use super::ApiService;
-use crate::{auth, database::DatabaseWrapper, state::AppState, test_database::TestDatabase};
+use crate::{
+    auth, database::DatabaseWrapper, registry::WorkerRegistry, state::AppState,
+    test_database::TestDatabase,
+};
 
 fn request<T>(body: T) -> Request<T> {
     let now = chrono::Utc::now().timestamp() as usize;
@@ -87,10 +90,11 @@ async fn runtime_catalog_list_and_export_agree_on_selection() {
 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let db = Arc::new(DatabaseWrapper::establish(database.url()));
     let service = ApiServer::new(ApiService {
         state: Arc::new(AppState {
-            db: Arc::new(DatabaseWrapper::establish(database.url())),
-            registry: Default::default(),
+            registry: Arc::new(WorkerRegistry::new(db.clone())),
+            db,
             events: Default::default(),
             watchtower: None,
         }),
