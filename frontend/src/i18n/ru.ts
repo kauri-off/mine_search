@@ -317,7 +317,7 @@ export const ru: Translations = {
     withConnection: "Обновление с подключением",
     save: "Применить",
     saving: "Применение...",
-    saved: "Конфигурация применена",
+    accepted: "Конфигурация принята",
     saveError: "Не удалось применить",
     controls: "Управление",
     pauseSearch: "Приостановить поиск",

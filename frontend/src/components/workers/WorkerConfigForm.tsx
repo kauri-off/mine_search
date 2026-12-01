@@ -84,7 +84,7 @@ export const WorkerConfigForm = ({ worker }: { worker: WorkerInfo }) => {
   const mutation = useMutation({
     mutationFn: () => workerApi.updateWorkerConfig(worker.workerId, form),
     onSuccess: () => {
-      toast.success(t.workers.saved);
+      toast.success(t.workers.accepted);
       qc.invalidateQueries({ queryKey: ["workers"] });
     },
     onError: () => toast.error(t.workers.saveError),

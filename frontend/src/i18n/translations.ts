@@ -313,7 +313,7 @@ export interface Translations {
     withConnection: string;
     save: string;
     saving: string;
-    saved: string;
+    accepted: string;
     saveError: string;
     controls: string;
     pauseSearch: string;

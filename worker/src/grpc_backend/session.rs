@@ -1,21 +1,20 @@
 use std::{
     convert::Infallible,
+    future::pending,
     path::PathBuf,
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, PoisonError, atomic::Ordering},
     time::Duration,
 };
 
 use anyhow::anyhow;
 use proto::worker::{
-    Control, Heartbeat, Register, ServerCommand, WorkerConfig as PbConfig, WorkerMessage,
-    WorkerMetrics, server_command, worker_control_client::WorkerControlClient, worker_message,
+    Control, Heartbeat, Register, ServerCommand, WorkerMessage, WorkerMetrics, server_command,
+    worker_control_client::WorkerControlClient, worker_message,
 };
 use tokio::{
-    sync::{Semaphore, mpsc},
+    sync::{Mutex as AsyncMutex, Semaphore, mpsc},
     task::JoinSet,
+    time::{Instant, sleep_until},
 };
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::{Certificate, Channel, ClientTlsConfig};
@@ -36,6 +35,7 @@ use crate::{
 const SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 const RESEND_AFTER: Duration = Duration::from_secs(60);
 const HEARTBEAT_PERIOD: Duration = Duration::from_secs(5);
+const CONFIG_RETRY_DELAY: Duration = Duration::from_secs(5);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -49,7 +49,7 @@ pub struct SessionContext {
     pub cfg: WorkerConfig,
     pub worker_id: String,
     pub config_path: PathBuf,
-    pub config_write_pending: AtomicBool,
+    pub config_write_pending: Arc<AsyncMutex<bool>>,
     pub outbox: Outbox,
     pub engine: Arc<Engine>,
     pub link: SessionLink,
@@ -161,6 +161,11 @@ pub async fn run(ctx: &SessionContext) -> anyhow::Result<Infallible> {
 
     let limiter = Arc::new(Semaphore::new(MAX_ON_DEMAND_PROBES));
     let mut cmd_tasks: JoinSet<()> = JoinSet::new();
+    let mut config_retry_at = ctx
+        .config_write_pending
+        .lock()
+        .await
+        .then(|| Instant::now() + CONFIG_RETRY_DELAY);
 
     loop {
         let cmd = tokio::select! {
@@ -171,9 +176,18 @@ pub async fn run(ctx: &SessionContext) -> anyhow::Result<Infallible> {
                 Some(cmd) => cmd,
                 None => return Err(anyhow!("session stream closed by backend")),
             },
+            _ = async {
+                match config_retry_at {
+                    Some(deadline) => sleep_until(deadline).await,
+                    None => pending().await,
+                }
+            } => {
+                config_retry_at = write_config(ctx, None).await;
+                continue;
+            }
         };
         while cmd_tasks.try_join_next().is_some() {}
-        handle_command(ctx, cmd, &limiter, &mut cmd_tasks).await;
+        handle_command(ctx, cmd, &limiter, &mut cmd_tasks, &mut config_retry_at).await;
     }
 }
 
@@ -182,9 +196,12 @@ async fn handle_command(
     cmd: ServerCommand,
     limiter: &Arc<Semaphore>,
     cmd_tasks: &mut JoinSet<()>,
+    config_retry_at: &mut Option<Instant>,
 ) {
     match cmd.cmd {
-        Some(server_command::Cmd::SetConfig(c)) => apply_config(ctx, &c).await,
+        Some(server_command::Cmd::SetConfig(c)) => {
+            *config_retry_at = write_config(ctx, Some(proto_to_runtime(&c))).await;
+        }
         Some(server_command::Cmd::SetName(s)) => apply_name(ctx, s.name).await,
         Some(server_command::Cmd::Ack(ack)) => ctx.outbox.ack(&ack.result_id).await,
         Some(server_command::Cmd::Ping(p)) => {
@@ -228,32 +245,47 @@ async fn handle_command(
     }
 }
 
-async fn apply_config(ctx: &SessionContext, config: &PbConfig) {
-    let runtime = proto_to_runtime(config);
-    let changed = ctx.engine.config() != runtime;
-    if !changed && !ctx.config_write_pending.load(Ordering::Relaxed) {
-        return;
+async fn write_config(ctx: &SessionContext, requested: Option<RuntimeConfig>) -> Option<Instant> {
+    let mut pending = ctx.config_write_pending.clone().lock_owned().await;
+    let live = ctx.engine.config();
+    let runtime = match requested {
+        Some(next) if next != live => {
+            *pending = true;
+            ctx.engine.set_config(next.clone());
+            next
+        }
+        _ => live,
+    };
+    if !*pending {
+        return None;
     }
     let path = ctx.config_path.clone();
     let persisted = runtime_to_proto(&runtime);
-    let saved = run_blocking(move || config_store::persist_config(&path, &persisted))
-        .await
-        .unwrap_or(false);
-    ctx.config_write_pending.store(!saved, Ordering::Relaxed);
-    if changed {
-        ctx.engine.set_config(runtime);
-    }
+    run_blocking(move || {
+        *pending = !config_store::persist_config(&path, &persisted);
+        *pending
+    })
+    .await
+    .unwrap_or(true)
+    .then(|| Instant::now() + CONFIG_RETRY_DELAY)
 }
 
 async fn apply_name(ctx: &SessionContext, name: Option<String>) {
     let name = name.filter(|n| !n.is_empty());
     *ctx.name.lock().unwrap_or_else(PoisonError::into_inner) = name.clone();
     let path = ctx.config_path.clone();
-    let _ = run_blocking(move || config_store::persist_name(&path, name.as_deref())).await;
+    let writer = ctx.config_write_pending.clone().lock_owned().await;
+    let _ = run_blocking(move || {
+        let _writer = writer;
+        config_store::persist_name(&path, name.as_deref());
+    })
+    .await;
 }
 
 async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
-    match tokio::task::spawn_blocking(work).await {
+    let mut jobs = JoinSet::new();
+    jobs.spawn_blocking(work);
+    match jobs.join_next().await? {
         Ok(result) => Some(result),
         Err(e) => {
             warn!("config persistence task failed: {e}");
@@ -429,7 +461,7 @@ mod tests {
             cfg,
             worker_id: worker_id.into(),
             config_path: config_path.into(),
-            config_write_pending: AtomicBool::default(),
+            config_write_pending: Default::default(),
             outbox,
             engine,
             link,
@@ -568,6 +600,105 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn runtime_retries_latest_config_on_the_same_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (session_tx, mut session_rx) = mpsc::channel(1);
+        let backend = tokio::spawn(
+            Server::builder()
+                .add_service(WorkerControlServer::new(MockBackend {
+                    sessions: session_tx,
+                }))
+                .serve_with_incoming(TcpListenerStream::new(listener)),
+        );
+
+        let dir = TempDir::new();
+        let config_path = dir.0.join("worker.toml");
+        let parked_config = dir.0.join("parked.toml");
+        fs::write(
+            &config_path,
+            format!("[worker]\nbackend_url = \"http://{addr}\"\ntoken = \"synthetic\"\n"),
+        )
+        .unwrap();
+        let read_config = || {
+            let disk: crate::config::Config =
+                toml::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+            disk.worker.unwrap()
+        };
+        let outbox = Outbox::open(dir.0.join("outbox.log")).unwrap();
+        outbox.add("barrier", result("barrier")).await;
+        let ctx = runtime_context(read_config(), &config_path, outbox);
+        let mut live = watch_config(&ctx.engine);
+
+        let exercise = async {
+            let (mut inbound, commands) = session_rx.recv().await.unwrap();
+            assert!(matches!(
+                inbound.message().await.unwrap().unwrap().kind,
+                Some(worker_message::Kind::Register(_))
+            ));
+            fs::rename(&config_path, &parked_config).unwrap();
+
+            let mut older = rc(false, 0);
+            older.update_interval_secs = 900;
+            let mut latest = older.clone();
+            latest.update_interval_secs = 1234;
+            latest.update_concurrency = u32::MAX;
+            for config in [older, latest.clone()] {
+                commands
+                    .send(Ok(ServerCommand {
+                        cmd: Some(server_command::Cmd::SetConfig(runtime_to_proto(&config))),
+                    }))
+                    .await
+                    .unwrap();
+                live.changed().await.unwrap();
+                assert_eq!(*live.borrow_and_update(), config.normalized());
+            }
+            let latest = latest.normalized();
+            commands
+                .send(Ok(ServerCommand {
+                    cmd: Some(server_command::Cmd::Ack(Ack {
+                        result_id: "barrier".into(),
+                    })),
+                }))
+                .await
+                .unwrap();
+            while ctx.outbox.stats().pending != 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(!config_path.exists());
+
+            fs::rename(&parked_config, &config_path).unwrap();
+            loop {
+                let disk = read_config();
+                if disk.update_interval_secs != 600 {
+                    assert_eq!(disk.token.as_deref(), Some("synthetic"));
+                    assert_eq!(disk.update_concurrency, latest.update_concurrency);
+                    assert_eq!(RuntimeConfig::from(&disk), latest);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert!(ctx.link.connected());
+            assert!(!live.has_changed().unwrap());
+            commands
+                .send(Err(Status::unavailable("mock backend disconnected")))
+                .await
+                .unwrap();
+            inbound
+        };
+        let (outcome, _inbound) = timeout(Duration::from_secs(12), async {
+            tokio::join!(run(&ctx), exercise)
+        })
+        .await
+        .expect("worker did not persist the latest config on the open session");
+        outcome.expect_err("session should end after the backend disconnects");
+        assert!(!ctx.link.connected());
+
+        backend.abort();
+        assert!(backend.await.unwrap_err().is_cancelled());
+    }
+
+    #[tokio::test]
     async fn runtime_retries_config_persistence_after_reconnect() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -617,6 +748,7 @@ mod tests {
         assert_eq!(*live.borrow_and_update(), retuned);
         assert!(!config_path.exists());
         fs::rename(&parked_config, &config_path).unwrap();
+        tokio::time::sleep(CONFIG_RETRY_DELAY + Duration::from_millis(100)).await;
         assert_eq!(read_config().update_interval_secs, 600);
 
         run_runtime_session(
@@ -667,7 +799,7 @@ mod tests {
             cfg: worker_config("http://127.0.0.1:1".into()),
             worker_id: "w".into(),
             config_path: PathBuf::from("/nonexistent/worker.toml"),
-            config_write_pending: AtomicBool::default(),
+            config_write_pending: Default::default(),
             outbox,
             engine,
             link: SessionLink::default(),

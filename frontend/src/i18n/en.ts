@@ -310,7 +310,7 @@ export const en: Translations = {
     withConnection: "Update with connection",
     save: "Apply config",
     saving: "Applying...",
-    saved: "Config applied",
+    accepted: "Config accepted",
     saveError: "Failed to apply config",
     controls: "Controls",
     pauseSearch: "Pause search",
