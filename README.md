@@ -59,7 +59,7 @@ To upgrade an existing checkout, run `git pull && docker compose pull && docker 
 
 ## Runtime tests
 
-CI runs the ignored backend runtime tests, the worker runtime tests, and the PostgreSQL persistence and query test. These checks use loopback services and synthetic data. Expect four backend runtime tests, two worker runtime tests, and one persistence and query test to pass.
+CI runs the backend and worker runtime tests with loopback services and synthetic data, including historical database upgrades, result replay, and worker configuration persistence.
 
 The persistence test truncates tables. Use only a fresh, disposable database for these commands. From the repository root, run the following in Bash with Docker, Rust 1.93.1, and the PostgreSQL client development libraries (`libpq-dev` on Ubuntu).
 
