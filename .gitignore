@@ -6,6 +6,8 @@ worker.toml
 *.key
 certs/
 /docker-compose-local.yml
+/.local-dev/
+outbox.log.*
 
 # Logs
 logs
