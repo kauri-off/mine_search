@@ -89,13 +89,18 @@ async fn start() -> anyhow::Result<()> {
         link: link.clone(),
     };
 
-    let sessions = maintain_session(&ctx);
-    tokio::pin!(sessions);
+    let services = async {
+        tokio::select! {
+            _ = maintain_session(&ctx) => {}
+            _ = outbox.maintain_journal() => {}
+        }
+    };
+    tokio::pin!(services);
     tokio::select! {
-        _ = &mut sessions => {}
+        _ = &mut services => {}
         _ = shutdown_signal() => {
             tokio::select! {
-                _ = &mut sessions => {}
+                _ = &mut services => {}
                 _ = drain(&engine, &outbox, &link) => {}
             }
         }
@@ -139,7 +144,7 @@ async fn drain(engine: &Arc<Engine>, outbox: &Outbox, link: &SessionLink) {
     }
     engine::log_stats(engine);
     tracing::info!(
-        "drain finished; {} result(s) retained for replay on next start",
+        "drain finished with {} pending result(s)",
         outbox.stats().pending
     );
 }

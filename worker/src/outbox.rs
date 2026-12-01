@@ -20,6 +20,7 @@ const MAX_LIVE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 const COMPACT_RECORDS: u64 = 20_000;
 const COMPACT_BYTES: u64 = 128 * 1024 * 1024;
+const JOURNAL_RETRY_DELAY: Duration = Duration::from_secs(5);
 const MAX_ID_LEN: usize = 1024;
 const MAX_PAYLOAD_LEN: usize = 16 * 1024 * 1024;
 
@@ -31,6 +32,13 @@ struct Entry {
     created: SystemTime,
     last_sent: SystemTime,
     size: usize,
+    journaled: bool,
+}
+
+impl Entry {
+    fn expired(&self, now: SystemTime) -> bool {
+        now.duration_since(self.created).unwrap_or_default() > MAX_AGE
+    }
 }
 
 #[derive(Default)]
@@ -85,6 +93,7 @@ struct Log {
     len: u64,
     records_since_compact: u64,
     bytes_since_compact: u64,
+    needs_rewrite: bool,
 }
 
 impl Log {
@@ -96,6 +105,9 @@ impl Log {
         payload: &[u8],
         sync: bool,
     ) -> io::Result<()> {
+        if self.needs_rewrite {
+            return Err(io::Error::other("journal needs a rewrite"));
+        }
         let record = encode_record(op, created, id, payload);
         let written = self
             .file
@@ -103,7 +115,7 @@ impl Log {
             .and_then(|()| if sync { self.file.sync_data() } else { Ok(()) });
         if let Err(e) = written {
             // A torn record would hide everything appended after it from replay.
-            let _ = self.file.set_len(self.len);
+            self.needs_rewrite = self.file.set_len(self.len).is_err();
             return Err(e);
         }
         self.len += record.len() as u64;
@@ -112,17 +124,17 @@ impl Log {
         Ok(())
     }
 
-    fn append_acks(&mut self, ids: &[String]) {
-        for id in ids {
-            if let Err(e) = self.append(OP_ACK, 0, id, &[], false) {
-                warn!("outbox: failed to record removal of {id}: {e}");
-            }
+    fn append_ack(&mut self, id: &str) {
+        if let Err(e) = self.append(OP_ACK, 0, id, &[], false) {
+            self.needs_rewrite = true;
+            warn!("outbox: failed to record removal of {id}: {e}");
         }
     }
 }
 
 struct Inner {
     path: PathBuf,
+    // Take the log lock before changing which entries are pending.
     entries: Mutex<Entries>,
     log: Mutex<Log>,
     evicted: AtomicU64,
@@ -202,6 +214,16 @@ impl Outbox {
             .unwrap_or_default()
     }
 
+    pub async fn maintain_journal(&self) {
+        loop {
+            tokio::time::sleep(JOURNAL_RETRY_DELAY).await;
+            let inner = self.inner.clone();
+            if let Err(e) = tokio::task::spawn_blocking(move || inner.retry_journal()).await {
+                warn!("outbox: journal retry task failed: {e}");
+            }
+        }
+    }
+
     pub fn message(&self, id: &str) -> Option<Arc<WorkerMessage>> {
         lock(&self.inner.entries).map.get(id).map(|e| e.msg.clone())
     }
@@ -224,6 +246,7 @@ impl Inner {
     fn add(&self, id: &str, msg: WorkerMessage) {
         let now = SystemTime::now();
         let bytes = msg.encode_to_vec();
+        let mut log = lock(&self.log);
         let evicted = {
             let mut entries = lock(&self.entries);
             let evicted = entries.evict_for(id, bytes.len());
@@ -234,6 +257,7 @@ impl Inner {
                     created: now,
                     last_sent: now,
                     size: bytes.len(),
+                    journaled: false,
                 },
             );
             evicted
@@ -247,64 +271,93 @@ impl Inner {
             );
         }
 
-        let mut log = lock(&self.log);
-        log.append_acks(&evicted);
-        if let Err(e) = log.append(OP_PUT, unix_secs(now), id, &bytes, true) {
-            warn!("outbox: failed to persist result {id}: {e}");
+        for id in evicted {
+            log.append_ack(&id);
+        }
+        match log.append(OP_PUT, unix_secs(now), id, &bytes, true) {
+            Ok(()) => {
+                lock(&self.entries)
+                    .map
+                    .get_mut(id)
+                    .expect("entry is pending while the log is locked")
+                    .journaled = true;
+            }
+            Err(e) => warn!("outbox: failed to persist result {id}: {e}"),
         }
         self.maybe_compact(&mut log);
     }
 
     fn ack(&self, id: &str) {
+        let mut log = lock(&self.log);
         if !lock(&self.entries).remove(id) {
             return;
         }
-        let mut log = lock(&self.log);
         // No fsync: a lost ack only causes a replay, which the backend deduplicates.
-        if let Err(e) = log.append(OP_ACK, 0, id, &[], false) {
-            warn!("outbox: failed to record ack of {id}: {e}");
-        }
+        log.append_ack(id);
         self.maybe_compact(&mut log);
     }
 
     fn due_ids(&self, resend_after: Option<Duration>) -> Vec<String> {
         let now = SystemTime::now();
-        let (expired, due) = {
+        let mut has_expired = false;
+        let mut due = Vec::new();
+        for (id, entry) in &mut lock(&self.entries).map {
+            if entry.expired(now) {
+                has_expired = true;
+                continue;
+            }
+            let is_due = resend_after.is_none_or(|after| {
+                now.duration_since(entry.last_sent).unwrap_or_default() >= after
+            });
+            if is_due {
+                entry.last_sent = now;
+                due.push(id.clone());
+            }
+        }
+        if has_expired {
+            let mut log = lock(&self.log);
+            if self.expire(&mut log, now) {
+                self.maybe_compact(&mut log);
+            }
+        }
+        due
+    }
+
+    fn expire(&self, log: &mut Log, now: SystemTime) -> bool {
+        let expired = {
             let mut entries = lock(&self.entries);
             let expired: Vec<String> = entries
                 .map
                 .iter()
-                .filter(|(_, e)| now.duration_since(e.created).unwrap_or_default() > MAX_AGE)
+                .filter(|(_, e)| e.expired(now))
                 .map(|(id, _)| id.clone())
                 .collect();
             for id in &expired {
                 entries.remove(id);
             }
-            let mut due = Vec::new();
-            for (id, entry) in &mut entries.map {
-                let is_due = resend_after.is_none_or(|after| {
-                    now.duration_since(entry.last_sent).unwrap_or_default() >= after
-                });
-                if is_due {
-                    entry.last_sent = now;
-                    due.push(id.clone());
-                }
-            }
-            (expired, due)
+            expired
         };
-        if !expired.is_empty() {
-            self.expired
-                .fetch_add(expired.len() as u64, Ordering::Relaxed);
-            warn!(
-                "outbox: gave up on {} result(s) un-acked for > {}h",
-                expired.len(),
-                MAX_AGE.as_secs() / 3600
-            );
-            let mut log = lock(&self.log);
-            log.append_acks(&expired);
-            self.maybe_compact(&mut log);
+        if expired.is_empty() {
+            return false;
         }
-        due
+        self.expired
+            .fetch_add(expired.len() as u64, Ordering::Relaxed);
+        warn!(
+            "outbox: gave up on {} result(s) un-acked for > {}h",
+            expired.len(),
+            MAX_AGE.as_secs() / 3600
+        );
+        for id in expired {
+            log.append_ack(&id);
+        }
+        true
+    }
+
+    fn retry_journal(&self) {
+        let mut log = lock(&self.log);
+        if log.needs_rewrite || lock(&self.entries).map.values().any(|e| !e.journaled) {
+            self.compact(&mut log);
+        }
     }
 
     fn maybe_compact(&self, log: &mut Log) {
@@ -312,13 +365,23 @@ impl Inner {
         {
             return;
         }
+        self.compact(log);
+    }
+
+    fn compact(&self, log: &mut Log) {
+        self.expire(log, SystemTime::now());
         let snapshot: Vec<_> = lock(&self.entries)
             .map
             .iter()
             .map(|(id, e)| (id.clone(), e.created, e.msg.clone()))
             .collect();
         match compact_to_disk(&self.path, &snapshot) {
-            Ok(fresh) => *log = fresh,
+            Ok(fresh) => {
+                *log = fresh;
+                for entry in lock(&self.entries).map.values_mut() {
+                    entry.journaled = true;
+                }
+            }
             Err(e) => {
                 // Back off so a persistent failure isn't retried on every append.
                 log.records_since_compact = 0;
@@ -348,6 +411,7 @@ fn compact_to_disk(
         }
         f.sync_all()?;
     }
+    let file = OpenOptions::new().append(true).open(&tmp)?;
     fs::rename(&tmp, path)?;
     if let Some(Ok(dir)) = path
         .parent()
@@ -356,12 +420,12 @@ fn compact_to_disk(
     {
         let _ = dir.sync_all();
     }
-    let file = OpenOptions::new().append(true).create(true).open(path)?;
     Ok(Log {
         file,
         len,
         records_since_compact: 0,
         bytes_since_compact: 0,
+        needs_rewrite: false,
     })
 }
 
@@ -421,6 +485,7 @@ fn apply_record(entries: &mut Entries, (op, created, id, payload): Record) {
                     created,
                     last_sent: UNIX_EPOCH,
                     size: payload.len(),
+                    journaled: true,
                 },
             ),
             Err(e) => warn!("outbox: skipping undecodable record {id}: {e}"),
@@ -539,6 +604,112 @@ mod tests {
         unix_secs(SystemTime::now())
     }
 
+    fn block_appends(outbox: &Outbox) {
+        lock(&outbox.inner.log).file = File::open(&outbox.inner.path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_put_replays_live_and_survives_reopen_after_retry() {
+        let dir = TempDir::new();
+        let path = dir.log();
+        let outbox = Outbox::open(&path).unwrap();
+        let tmp = path.with_extension("log.tmp");
+        fs::create_dir(&tmp).unwrap();
+        block_appends(&outbox);
+
+        outbox.add("a", msg("a")).await;
+        assert_eq!(outbox.stats().pending, 1);
+        assert_eq!(outbox.due_ids(None).await, ["a"]);
+        assert_eq!(*outbox.message("a").unwrap(), msg("a"));
+        outbox.inner.retry_journal();
+        assert!(!lock(&outbox.inner.entries).map["a"].journaled);
+        assert!(load_entries(&path).entries.map.is_empty());
+
+        fs::remove_dir(&tmp).unwrap();
+        {
+            let mut log = lock(&outbox.inner.log);
+            log.file = OpenOptions::new().append(true).open(&path).unwrap();
+            log.needs_rewrite = false;
+        }
+        outbox.inner.retry_journal();
+        assert!(lock(&outbox.inner.entries).map["a"].journaled);
+        drop(outbox);
+
+        let reopened = Outbox::open(&path).unwrap();
+        assert_eq!(*reopened.message("a").unwrap(), msg("a"));
+    }
+
+    #[test]
+    fn retry_excludes_acked_entries_after_append_failure() {
+        let dir = TempDir::new();
+        let path = dir.log();
+        let outbox = Outbox::open(&path).unwrap();
+        outbox.inner.add("replaced", msg("original"));
+        outbox.inner.add("pending", msg("pending"));
+        block_appends(&outbox);
+        outbox.inner.add("replaced", msg("replacement"));
+        outbox.inner.ack("replaced");
+        assert!(load_entries(&path).entries.map.contains_key("replaced"));
+
+        outbox.inner.retry_journal();
+        drop(outbox);
+
+        let reopened = Outbox::open(&path).unwrap();
+        assert!(reopened.message("replaced").is_none());
+        assert_eq!(*reopened.message("pending").unwrap(), msg("pending"));
+    }
+
+    #[test]
+    fn ack_during_journal_rewrite_removes_the_retried_put() {
+        let dir = TempDir::new();
+        let outbox = Outbox::open(dir.log()).unwrap();
+        block_appends(&outbox);
+        outbox.inner.add("a", msg("a"));
+        let started = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let mut log = lock(&outbox.inner.log);
+            scope.spawn(|| {
+                started.wait();
+                outbox.inner.ack("a");
+            });
+            started.wait();
+            outbox.inner.compact(&mut log);
+            assert!(load_entries(&dir.log()).entries.map.contains_key("a"));
+        });
+        assert!(outbox.message("a").is_none());
+        drop(outbox);
+
+        assert!(Outbox::open(dir.log()).unwrap().message("a").is_none());
+    }
+
+    #[test]
+    fn retry_excludes_expired_and_evicted_entries() {
+        let dir = TempDir::new();
+        let outbox = Outbox::open(dir.log()).unwrap();
+        outbox.inner.add("evicted", msg("evicted"));
+        block_appends(&outbox);
+        outbox.inner.add("expired", msg("expired"));
+        {
+            let mut entries = lock(&outbox.inner.entries);
+            let evicted = entries.map.get_mut("evicted").unwrap();
+            evicted.created = UNIX_EPOCH;
+            evicted.size = MAX_LIVE_BYTES;
+            entries.map.get_mut("expired").unwrap().created =
+                SystemTime::now() - MAX_AGE - Duration::from_secs(60);
+            entries.bytes = entries.map.values().map(|e| e.size).sum();
+        }
+        outbox.inner.add("pending", msg("pending"));
+        outbox.inner.retry_journal();
+        assert_eq!(outbox.stats().evicted, 1);
+        assert_eq!(outbox.stats().expired, 1);
+        drop(outbox);
+
+        let reopened = Outbox::open(dir.log()).unwrap();
+        assert!(reopened.message("evicted").is_none());
+        assert!(reopened.message("expired").is_none());
+        assert_eq!(*reopened.message("pending").unwrap(), msg("pending"));
+    }
+
     #[tokio::test]
     async fn pending_results_survive_reopen() {
         let dir = TempDir::new();
@@ -623,6 +794,7 @@ mod tests {
                     created: UNIX_EPOCH + Duration::from_secs(i as u64 + 1),
                     last_sent: UNIX_EPOCH,
                     size: 1,
+                    journaled: true,
                 },
             );
         }
@@ -642,6 +814,7 @@ mod tests {
                     created: UNIX_EPOCH + Duration::from_secs(i as u64 + 1),
                     last_sent: UNIX_EPOCH,
                     size: MAX_LIVE_BYTES / 2,
+                    journaled: true,
                 },
             );
         }
