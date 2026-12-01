@@ -17,6 +17,9 @@ use crate::{
     state::AppState,
 };
 
+#[cfg(test)]
+mod runtime_tests;
+
 const WRITER_QUEUE: usize = 1024;
 const UPDATE_TARGET_BATCH: i64 = 1000;
 const ACK_SEND_TIMEOUT: Duration = Duration::from_secs(10);
