@@ -1,4 +1,5 @@
 import type { Locale } from "date-fns";
+import type { ServerSortOption } from "@/constants/dashboardFilters";
 
 export interface Translations {
   dateFnsLocale: Locale;
@@ -93,6 +94,12 @@ export interface Translations {
     addTarget: string;
     bulkImport: string;
     searchPlaceholder: string;
+    sort: string;
+    sortOptions: Record<ServerSortOption, string>;
+    exportCsv: string;
+    exporting: string;
+    exportHint: string;
+    exportError: string;
   };
   filters: {
     label: string;

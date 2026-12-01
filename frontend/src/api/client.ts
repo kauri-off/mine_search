@@ -1,16 +1,17 @@
 import { createClient, type Interceptor, ConnectError, Code } from "@connectrpc/connect";
 import { createGrpcWebTransport } from "@connectrpc/connect-web";
-import { Api } from "@/gen/api_pb";
+import { Api, ServerSort } from "@/gen/api_pb";
 import { PlayerStatus as PbPlayerStatus, JoinStatus as PbJoinStatus } from "@/gen/api_pb";
 import type { WorkerInfo } from "@/gen/api_pb";
 import { Control } from "@/gen/worker_pb";
 import type { ServerFilter, DiscoveryFilter } from "@/gen/worker_pb";
-import { EMPTY_FILTER, type ServerFilterValue } from "@/constants/dashboardFilters";
+import { EMPTY_FILTER, type ServerFilterValue, type ServerSortOption } from "@/constants/dashboardFilters";
 import type {
   AuthBody,
   StatsResponse,
   ServerSnapshotsRequest,
   ServerListRequest,
+  ServerListPage,
   ServerInfoResponse,
   ServerSnapshotsResponse,
   AddAddrRequest,
@@ -107,6 +108,25 @@ const JOIN_STATUS_TO_NUM: Record<JoinStatus, PbJoinStatus> = {
   Broken: PbJoinStatus.BROKEN,
 };
 
+const toCatalogFilters = (filters: ServerFilterValue) => ({
+  licensed: filters.licensed ?? undefined,
+  checked: filters.checked ?? undefined,
+  joinStatus: filters.join_status ? JOIN_STATUS_TO_NUM[filters.join_status] : undefined,
+  crashed: filters.crashed ?? undefined,
+  hasPlayers: filters.has_players ?? undefined,
+  online: filters.online ?? undefined,
+  requiresMods: filters.requires_mods ?? undefined,
+  hasNonePlayers: filters.has_none_players ?? undefined,
+  query: filters.query ?? undefined,
+});
+
+const SERVER_SORT_TO_NUM: Record<ServerSortOption, ServerSort> = {
+  newest: ServerSort.NEWEST,
+  players: ServerSort.PLAYERS_DESC,
+  ping: ServerSort.PING_ASC,
+  updated: ServerSort.RECENTLY_UPDATED,
+};
+
 type PbServerInfo = Awaited<ReturnType<typeof client.getServerInfo>>;
 const toServerInfo = (s: PbServerInfo): ServerInfoResponse => ({
   id: s.id,
@@ -175,22 +195,21 @@ export const serverApi = {
     };
   },
 
-  fetchServerList: async (body: ServerListRequest): Promise<ServerInfoResponse[]> => {
+  fetchServerList: async (
+    body: ServerListRequest,
+    { sort, cursor }: { sort?: ServerSortOption; cursor?: string } = {},
+  ): Promise<ServerListPage> => {
     const res = await client.listServers({
+      ...toCatalogFilters(body),
       limit: BigInt(body.limit),
-      offsetId: u(body.offset_id) ?? undefined,
-      licensed: u(body.licensed) ?? undefined,
-      checked: u(body.checked) ?? undefined,
-      joinStatus: body.join_status ? JOIN_STATUS_TO_NUM[body.join_status] : undefined,
-      crashed: u(body.crashed) ?? undefined,
-      hasPlayers: u(body.has_players) ?? undefined,
-      online: u(body.online) ?? undefined,
-      requiresMods: u(body.requires_mods) ?? undefined,
-      hasNonePlayers: u(body.has_none_players) ?? undefined,
-      query: u(body.query) ?? undefined,
+      sort: sort ? SERVER_SORT_TO_NUM[sort] : undefined,
+      cursor,
     });
-    return res.servers.map(toServerInfo);
+    return { servers: res.servers.map(toServerInfo), nextCursor: res.nextCursor };
   },
+
+  streamServerExport: (filters: ServerFilterValue, signal: AbortSignal) =>
+    client.exportServers({ filters: toCatalogFilters(filters) }, { signal }),
 
   fetchServerInfo: async (ip: string): Promise<ServerInfoResponse> => {
     return toServerInfo(await client.getServerInfo({ ip }));

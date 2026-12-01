@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import type {
   PlayerResponse,
   ServerInfoResponse,
+  ServerListPage,
   UpdatePlayerRequest,
   UpdateServerRequest,
   OverwriteServerRequest,
@@ -37,8 +38,8 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
 
   const findCachedServer = () => {
     for (const query of queryClient.getQueryCache().findAll({ queryKey: ["servers"] })) {
-      const data = query.state.data as InfiniteData<ServerInfoResponse[]> | undefined;
-      const hit = data?.pages.flat().find((s) => s.ip === ip);
+      const data = query.state.data as InfiniteData<ServerListPage> | undefined;
+      const hit = data?.pages.flatMap((page) => page.servers).find((s) => s.ip === ip);
       if (hit) return { server: hit, updatedAt: query.state.dataUpdatedAt };
     }
     return undefined;
@@ -111,8 +112,8 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
   const deleteMutation = useMutation({
     mutationFn: (id: number) => serverApi.deleteServer({ id }),
     onSuccess: (_data, id) => {
-      queryClient.setQueriesData<InfiniteData<ServerInfoResponse[]>>({ queryKey: ["servers"] }, (old) =>
-        old && { ...old, pages: old.pages.map((page) => page.filter((s) => s.id !== id)) },
+      queryClient.setQueriesData<InfiniteData<ServerListPage>>({ queryKey: ["servers"] }, (old) =>
+        old && { ...old, pages: old.pages.map((page) => ({ ...page, servers: page.servers.filter((s) => s.id !== id) })) },
       );
       queryClient.invalidateQueries({ queryKey: ["servers"] });
       queryClient.invalidateQueries({ queryKey: ["stats"] });

@@ -1,10 +1,12 @@
 import type { ServerListRequest } from "@/types";
 
-export type Filters = Omit<ServerListRequest, "offset_id">;
+export type Filters = ServerListRequest;
 
-/** The server-property filter fields, shared by the dashboard and the worker
- *  Search/Update config panels (no pagination `offset_id`/`limit`). */
-export type ServerFilterValue = Omit<ServerListRequest, "offset_id" | "limit">;
+export type ServerFilterValue = Omit<Filters, "limit">;
+
+export const SERVER_SORT_OPTIONS = ["newest", "players", "ping", "updated"] as const;
+
+export type ServerSortOption = typeof SERVER_SORT_OPTIONS[number];
 
 export type FilterFieldKey = keyof ServerFilterValue;
 

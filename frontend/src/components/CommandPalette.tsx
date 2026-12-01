@@ -51,8 +51,8 @@ export const CommandPalette = ({ onClose, onShowHelp }: CommandPaletteProps) => 
 
   const { data: servers, isFetching } = useQuery({
     queryKey: ["palette", debounced],
-    queryFn: () =>
-      serverApi.fetchServerList({ ...DEFAULT_FILTERS, limit: 8, offset_id: null, query: debounced }),
+    queryFn: async () =>
+      (await serverApi.fetchServerList({ ...DEFAULT_FILTERS, limit: 8, query: debounced })).servers,
     enabled: debounced.length >= 2,
     placeholderData: keepPreviousData,
     staleTime: 30_000,

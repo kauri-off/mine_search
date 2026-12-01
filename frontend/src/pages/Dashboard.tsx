@@ -1,12 +1,12 @@
-import { useCallback, useEffectEvent, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigationType, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { LayoutGrid, Link2, Plus, Rows3, SlidersHorizontal, Upload, X } from "lucide-react";
+import { Download, LayoutGrid, Link2, Plus, Rows3, SlidersHorizontal, Upload, X } from "lucide-react";
 import { serverApi } from "@/api/client";
-import { areFiltersDefault, type BoolFilterKey, type Filters } from "@/constants/dashboardFilters";
+import { areFiltersDefault, DEFAULT_FILTERS, SERVER_SORT_OPTIONS, type BoolFilterKey, type Filters } from "@/constants/dashboardFilters";
 import { clearFilters, loadFilters, saveFilters } from "@/utils/filterStorage";
-import { filtersToParams, hasFilterParams, paramsToFilters } from "@/utils/filterParams";
+import { filtersToParams, hasFilterParams, paramsToFilters, parseServerSort } from "@/utils/filterParams";
 import { copyText } from "@/utils/clipboard";
 import { FilterSidebar } from "@/components/dashboard/FilterSidebar";
 import { AddTargetForm } from "@/components/dashboard/AddTargetForm";
@@ -25,10 +25,15 @@ const DashboardView = () => {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
   const filters = useMemo(() => paramsToFilters(params), [params]);
+  const explicitSort = parseServerSort(params.get("sort"));
+  const sort = explicitSort ?? "newest";
   const [density, setDensity] = useDensity();
   const [showAddTarget, setShowAddTarget] = useState(false);
   const [showBulkImport, setShowBulkImport] = useState(false);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const exportRequest = useRef<AbortController | null>(null);
+  const exportHintId = useId();
 
   const { key } = useLocation();
   const navigationType = useNavigationType();
@@ -42,9 +47,10 @@ const DashboardView = () => {
   }
 
   const patchFilters = (patch: Partial<Filters>) => {
-    const next = { ...paramsToFilters(new URLSearchParams(window.location.search)), ...patch };
+    const current = new URLSearchParams(window.location.search);
+    const next = { ...paramsToFilters(current), ...patch };
     saveFilters(next);
-    setParams(filtersToParams(next), { replace: true });
+    setParams(filtersToParams(next, parseServerSort(current.get("sort"))), { replace: true });
   };
 
   const commitQuery = useEffectEvent((value: string) => {
@@ -67,7 +73,40 @@ const DashboardView = () => {
   const resetFilters = () => {
     clearFilters();
     setQueryDraft(null);
-    setParams(new URLSearchParams(), { replace: true });
+    setParams(filtersToParams(DEFAULT_FILTERS, explicitSort), { replace: true });
+  };
+
+  useLayoutEffect(() => () => exportRequest.current?.abort(), []);
+
+  const exportCsv = async () => {
+    if (exportRequest.current) return;
+    const controller = new AbortController();
+    exportRequest.current = controller;
+    setIsExporting(true);
+    try {
+      const chunks: string[] = [];
+      for await (const { csv } of serverApi.streamServerExport(filters, controller.signal)) {
+        chunks.push(csv);
+      }
+      if (controller.signal.aborted) return;
+
+      const url = URL.createObjectURL(new Blob(chunks, { type: "text/csv;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "minesearch-servers.csv";
+      document.body.append(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+      }
+    } catch {
+      if (!controller.signal.aborted) toast.error(t.dashboard.exportError);
+    } finally {
+      exportRequest.current = null;
+      setIsExporting(false);
+    }
   };
 
   const {
@@ -82,20 +121,20 @@ const DashboardView = () => {
     isPlaceholderData,
     refetch,
   } = useInfiniteQuery({
-    queryKey: ["servers", filters],
-    queryFn: ({ pageParam }) => serverApi.fetchServerList({ ...filters, offset_id: pageParam }),
-    getNextPageParam: (lastPage) =>
-      lastPage.length < filters.limit ? undefined : lastPage.at(-1)!.id,
-    initialPageParam: null as number | null,
+    queryKey: ["servers", filters, sort],
+    queryFn: ({ pageParam }) => serverApi.fetchServerList(filters, { sort, cursor: pageParam }),
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
+    initialPageParam: undefined as string | undefined,
     placeholderData: keepPreviousData,
   });
 
   const onEndReached = useCallback(() => {
-    if (hasNextPage && !isFetching) fetchNextPage({ cancelRefetch: false });
-  }, [hasNextPage, isFetching, fetchNextPage]);
+    if (hasNextPage && !isFetching && !isPlaceholderData) fetchNextPage({ cancelRefetch: false });
+  }, [hasNextPage, isFetching, isPlaceholderData, fetchNextPage]);
 
-  const allServers = useMemo(() => data?.pages.flat() ?? [], [data]);
+  const allServers = useMemo(() => data?.pages.flatMap((page) => page.servers) ?? [], [data]);
   const filtersActive = !areFiltersDefault(filters);
+  const queryPending = queryDraft !== null && (queryDraft.trim() || null) !== filters.query;
 
   const copyLink = async () => {
     if (await copyText(window.location.href)) toast.success(t.toolbar.linkCopied);
@@ -128,8 +167,8 @@ const DashboardView = () => {
 
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
         <div className="px-3 pt-3 sm:px-6 sm:pt-5 shrink-0">
-          <div className="flex items-center justify-between gap-2 mb-5">
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               <div className="md:hidden flex items-center">
                 <button
                   type="button"
@@ -150,6 +189,14 @@ const DashboardView = () => {
                   </button>
                 )}
               </div>
+              <select
+                aria-label={t.dashboard.sort}
+                value={sort}
+                onChange={(event) => setParams(filtersToParams(filters, parseServerSort(event.target.value)), { replace: true })}
+                className="px-3 py-2 rounded-lg text-sm font-medium bg-surface border border-border text-slate-300 hover:border-border-hover"
+              >
+                {SERVER_SORT_OPTIONS.map((option) => <option key={option} value={option}>{t.dashboard.sortOptions[option]}</option>)}
+              </select>
               {allServers.length > 0 && (
                 <p className="text-sm text-muted whitespace-nowrap">
                   {t.dashboard.loaded}:{" "}
@@ -157,7 +204,7 @@ const DashboardView = () => {
                 </p>
               )}
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2">
               <div role="group" aria-label={t.toolbar.density} className="hidden sm:flex rounded-lg border border-border bg-surface p-0.5">
                 {densityOptions.map(({ value, label, Icon }) => (
                   <button
@@ -176,11 +223,22 @@ const DashboardView = () => {
                   </button>
                 ))}
               </div>
-              {filtersActive && (
+              {(filtersActive || explicitSort) && (
                 <button type="button" onClick={copyLink} aria-label={t.toolbar.copyLink} title={t.toolbar.copyLink} className={toolbarButton}>
                   <Link2 className="w-3.5 h-3.5" />
                 </button>
               )}
+              <button
+                type="button"
+                onClick={exportCsv}
+                disabled={isExporting || queryPending}
+                aria-busy={isExporting}
+                aria-describedby={exportHintId}
+                className={cn(toolbarButton, "disabled:opacity-50")}
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                {isExporting ? t.dashboard.exporting : t.dashboard.exportCsv}
+              </button>
               <button type="button" onClick={() => setShowBulkImport(true)} aria-label={t.dashboard.bulkImport} className={toolbarButton}>
                 <Upload className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">{t.dashboard.bulkImport}</span>
@@ -196,6 +254,7 @@ const DashboardView = () => {
               </button>
             </div>
           </div>
+          <p id={exportHintId} className="mt-2 mb-4 text-xs text-muted sm:text-right">{t.dashboard.exportHint}</p>
         </div>
 
         <ServerGrid
@@ -203,8 +262,8 @@ const DashboardView = () => {
           scrollKey={params.toString()}
           density={density}
           servers={allServers}
-          isEmpty={data?.pages[0]?.length === 0}
-          isLoading={isLoading}
+          isEmpty={data !== undefined && allServers.length === 0}
+          isLoading={isLoading || (isPlaceholderData && allServers.length === 0)}
           isError={isError && !isFetchNextPageError}
           isLoadMoreError={isFetchNextPageError}
           isStale={isPlaceholderData}
@@ -226,7 +285,7 @@ const DashboardView = () => {
 
 export const Dashboard = () => {
   const [params] = useSearchParams();
-  if (!hasFilterParams(params)) {
+  if (!hasFilterParams(params) && !parseServerSort(params.get("sort"))) {
     const stored = loadFilters();
     if (!areFiltersDefault(stored)) {
       return <Navigate replace to={{ search: filtersToParams(stored).toString() }} />;

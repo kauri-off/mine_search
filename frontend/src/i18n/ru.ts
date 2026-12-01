@@ -101,6 +101,12 @@ export const ru: Translations = {
     addTarget: "Добавить цель",
     bulkImport: "Массовый импорт",
     searchPlaceholder: "Поиск по IP, MOTD, версии...",
+    sort: "Сортировка серверов",
+    sortOptions: { newest: "Недавно добавленные", players: "Больше игроков", ping: "Низкий пинг", updated: "Недавно обновлённые" },
+    exportCsv: "Экспорт CSV",
+    exporting: "Экспорт CSV…",
+    exportHint: "В CSV попадут до 100 000 серверов по выбранным фильтрам в порядке убывания ID.",
+    exportError: "Не удалось экспортировать серверы в CSV",
   },
   filters: {
     label: "Фильтры",

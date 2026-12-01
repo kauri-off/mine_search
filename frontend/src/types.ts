@@ -87,7 +87,6 @@ export type ServerInfoResponse = {
 
 export type ServerListRequest = {
   limit: number;
-  offset_id: number | null;
   licensed: boolean | null;
   checked: boolean | null;
   join_status: JoinStatus | null;
@@ -98,6 +97,11 @@ export type ServerListRequest = {
   has_none_players: boolean | null;
   // Free-text search matched against IP, version name, and plain-text MOTD.
   query: string | null;
+};
+
+export type ServerListPage = {
+  servers: ServerInfoResponse[];
+  nextCursor?: string;
 };
 
 export type UpdateServerRequest = {

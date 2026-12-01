@@ -94,6 +94,12 @@ export const en: Translations = {
     addTarget: "Add Target",
     bulkImport: "Bulk Import",
     searchPlaceholder: "Search IP, MOTD, version...",
+    sort: "Sort servers",
+    sortOptions: { newest: "Recently added", players: "Most players", ping: "Lowest ping", updated: "Recently updated" },
+    exportCsv: "Export CSV",
+    exporting: "Exporting CSV…",
+    exportHint: "CSV includes up to 100,000 matching servers in descending ID order.",
+    exportError: "Could not export servers to CSV",
   },
   filters: {
     label: "Filters",

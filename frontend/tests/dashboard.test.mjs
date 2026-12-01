@@ -6,6 +6,7 @@ import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react
 import { JSDOM } from "jsdom";
 import { act, createElement, StrictMode } from "react";
 import { BrowserRouter, Route, Routes, useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 import ts from "typescript";
 
 const sourceRoot = new URL("../src/", import.meta.url);
@@ -69,7 +70,7 @@ async function mount(t, path, storedFilters) {
   const { Dashboard } = await import("../src/pages/Dashboard.tsx");
   const { LanguageProvider } = await import("../src/i18n/index.ts");
   const { client } = await import("../src/api/client.ts");
-  const { JoinStatus } = await import("../src/gen/api_pb.ts");
+  const { JoinStatus, ServerSort } = await import("../src/gen/api_pb.ts");
   t.mock.method(globalThis, "fetch", () => assert.fail("unexpected network request"));
   const requests = [];
   t.mock.method(client, "listServers", (request) => {
@@ -99,6 +100,7 @@ async function mount(t, path, storedFilters) {
       createElement(BrowserRouter, null, createElement(TestRoutes)))))));
 
   const search = () => document.querySelector("input[type=search]");
+  const sort = () => document.querySelector('select[aria-label="Sort servers"]');
   const cards = () => [...document.querySelectorAll("h3 a")];
   const loaded = () => [...document.querySelectorAll("p")].find((item) => item.textContent.startsWith("Loaded: "))?.textContent;
   const grid = () => document.querySelector("[data-index]").parentElement.parentElement;
@@ -114,24 +116,26 @@ async function mount(t, path, storedFilters) {
     copied.push(document.querySelector("textarea[readonly]").value);
     return true;
   };
+  const selectValue = (select, value) => act(async () => {
+    select.value = value;
+    select.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
   return {
-    window, document, localStorage, requests, search, cards, loaded, button, radio, JoinStatus, copied,
+    window, document, localStorage, requests, search, sort, cards, loaded, button, radio, JoinStatus, ServerSort, copied, client,
     request: (index) => requests[index]?.request,
     params: () => new URLSearchParams(window.location.search),
-    reply: (index, servers) => act(async () => {
+    reply: (index, servers, nextCursor) => act(async () => {
       assert.ok(requests[index], `missing ListServers request ${index + 1}`);
-      requests[index].resolve({ servers });
+      requests[index].resolve({ servers, nextCursor });
     }),
+    fail: (index) => act(async () => requests[index].reject(new Error("synthetic list failure"))),
     type: (value) => act(async () => {
       const input = search();
       Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(input, value);
       input.dispatchEvent(new window.Event("input", { bubbles: true }));
     }),
-    selectJoin: (value) => act(async () => {
-      const select = document.querySelector("select");
-      select.value = value;
-      select.dispatchEvent(new window.Event("change", { bubbles: true }));
-    }),
+    selectJoin: (value) => selectValue(document.querySelector("select[id]"), value),
+    selectSort: (value) => selectValue(sort(), value),
     scroll: (offset) => act(async () => {
       const element = grid();
       element.scrollTop = offset;
@@ -162,7 +166,7 @@ test("the copied filter URL restores the controls and catalogue around a detail 
   await ui.tick(1);
   const filtered = ui.request(3);
   assert.deepEqual(filtered, {
-    limit: 50n, offsetId: undefined, licensed: undefined, checked: undefined,
+    limit: 50n, sort: ui.ServerSort.NEWEST, cursor: undefined, licensed: undefined, checked: undefined,
     joinStatus: ui.JoinStatus.SPOOFABLE, crashed: undefined, hasPlayers: undefined,
     online: true, requiresMods: false, hasNonePlayers: undefined, query,
   });
@@ -209,14 +213,14 @@ test("going back between filtered URLs discards an uncommitted search even when 
   assert.equal(ui.localStorage.getItem("dashboard_filters"), null);
 });
 
-test("a full page fetches one continuation at the last ID and an empty page ends the list", { timeout: 5000 }, async (t) => {
+test("the default sort uses the server cursor and an empty final page ends the list", { timeout: 5000 }, async (t) => {
   const ui = await mount(t, "/?online=1");
-  assert.equal(ui.request(0).offsetId, undefined);
-  await ui.reply(0, page(100, 50));
+  assert.equal(ui.request(0).cursor, undefined);
+  await ui.reply(0, page(100, 50), "opaque:newest/+51");
   assert.equal(ui.requests.length, 1);
   assert.doesNotMatch(ui.document.body.textContent, /End of list/);
   await ui.scroll(48 * 196);
-  assert.deepEqual(ui.request(1), { ...ui.request(0), offsetId: 51 });
+  assert.deepEqual(ui.request(1), { ...ui.request(0), cursor: "opaque:newest/+51" });
   await ui.scroll(47 * 196);
   await ui.scroll(48 * 196);
   assert.equal(ui.requests.length, 2);
@@ -229,7 +233,7 @@ test("a full page fetches one continuation at the last ID and an empty page ends
 
 test("scrolling after returning to the catalogue waits for its refresh before paging", { timeout: 5000 }, async (t) => {
   const ui = await mount(t, "/?q=refresh&online=1");
-  await ui.reply(0, page(100, 50));
+  await ui.reply(0, page(100, 50), "opaque-before-refresh");
   assert.equal(ui.requests.length, 1);
   await act(async () => ui.cards()[0].click());
   await ui.back();
@@ -237,8 +241,8 @@ test("scrolling after returning to the catalogue waits for its refresh before pa
 
   await ui.scroll(48 * 196);
   assert.equal(ui.requests.length, 2);
-  await ui.reply(1, page(101, 50));
-  assert.deepEqual(ui.request(2), { ...ui.request(0), offsetId: 52 });
+  await ui.reply(1, page(101, 50), "opaque-after-refresh");
+  assert.deepEqual(ui.request(2), { ...ui.request(0), cursor: "opaque-after-refresh" });
   await ui.reply(2, page(51));
   assert.equal(ui.loaded(), "Loaded: 51");
   assert.match(ui.document.body.textContent, /End of list/);
@@ -247,9 +251,9 @@ test("scrolling after returning to the catalogue waits for its refresh before pa
 for (const action of ["change", "reset"]) {
   test(`a pending continuation remains isolated after a filter ${action}`, { timeout: 5000 }, async (t) => {
     const ui = await mount(t, "/?q=old&online=1", { online: true });
-    await ui.reply(0, page(100, 50));
+    await ui.reply(0, page(100, 50), "opaque-filtered");
     await ui.scroll(48 * 196);
-    assert.equal(ui.request(1).offsetId, 51);
+    assert.equal(ui.request(1).cursor, "opaque-filtered");
 
     if (action === "change") {
       await act(async () => ui.radio("Online", false).click());
@@ -264,7 +268,7 @@ for (const action of ["change", "reset"]) {
       assert.equal(ui.request(2).query, undefined);
       assert.equal(ui.request(2).online, undefined);
     }
-    assert.equal(ui.request(2).offsetId, undefined);
+    assert.equal(ui.request(2).cursor, undefined);
     assert.equal(ui.loaded(), "Loaded: 50");
 
     if (action === "change") {
@@ -284,3 +288,114 @@ for (const action of ["change", "reset"]) {
     assert.doesNotMatch(pendingCatalogue, /End of list/);
   });
 }
+
+test("selecting a sort shares it with the filters and retries opaque continuations until the search changes", { timeout: 5000 }, async (t) => {
+  const ui = await mount(t, "/?q=old&mods=0");
+  await ui.reply(0, page(100));
+  await ui.selectSort("players");
+  assert.deepEqual(Object.fromEntries(ui.params()), { q: "old", mods: "0", sort: "players" });
+  assert.deepEqual(ui.request(1), { ...ui.request(0), sort: ui.ServerSort.PLAYERS_DESC });
+  const cursor = "opaque:players/+100==";
+  await ui.reply(1, page(200, 40), cursor);
+  await ui.scroll(38 * 196);
+  assert.deepEqual(ui.request(2), { ...ui.request(1), cursor });
+
+  const activeCards = ui.cards().map((card) => card.textContent);
+  await ui.fail(2);
+  assert.equal(ui.loaded(), "Loaded: 40");
+  assert.deepEqual(ui.cards().map((card) => card.textContent), activeCards);
+  assert.match(ui.document.querySelector('[role="alert"]').textContent, /Failed to load more/);
+  await act(async () => ui.button("Retry").click());
+  assert.deepEqual(ui.request(3), ui.request(2));
+
+  await ui.type("new search");
+  assert.equal(ui.button("Export CSV").disabled, true);
+  await ui.tick(400);
+  assert.deepEqual(ui.request(4), { ...ui.request(1), query: "new search" });
+  await ui.reply(3, page(150, 40), "previous-search");
+  await ui.reply(4, page(300, 50));
+  await ui.scroll(48 * 196);
+  assert.equal(ui.requests.length, 5);
+  assert.equal(ui.loaded(), "Loaded: 50");
+  assert.match(ui.document.body.textContent, /End of list/);
+});
+
+test("a sort-only link uses its own filters and can be copied", { timeout: 5000 }, async (t) => {
+  const ui = await mount(t, "/?sort=ping", { query: "local search", online: true });
+  assert.equal(ui.sort().value, "ping");
+  assert.equal(ui.request(0).sort, ui.ServerSort.PING_ASC);
+  assert.equal(ui.request(0).query, undefined);
+  assert.equal(ui.request(0).online, undefined);
+  await act(async () => ui.button("Copy link to these filters").click());
+  assert.equal(new URL(ui.copied[0]).search, "?sort=ping");
+  await ui.selectSort("newest");
+  assert.equal(ui.request(1).sort, ui.ServerSort.NEWEST);
+  assert.equal(ui.request(1).query, undefined);
+});
+
+test("CSV export uses the applied filters and downloads the complete stream", { timeout: 5000 }, async (t) => {
+  const query = "Café + 1.21 & more";
+  const params = new URLSearchParams({ q: query, online: "1", licensed: "0", checked: "1", crashed: "0", mods: "0", players: "1", unclassified: "0", join: "Undetermined", sort: "updated" });
+  const ui = await mount(t, `/?${params}`);
+  assert.equal(ui.request(0).sort, ui.ServerSort.RECENTLY_UPDATED);
+  const rows = Promise.withResolvers();
+  const exportServers = t.mock.method(ui.client, "exportServers", async function* () {
+    yield { csv: "id,motd\n" };
+    await rows.promise;
+    yield { csv: '2,"Café, test"\n' };
+    yield { csv: "1,Example\n" };
+  });
+  const makeUrl = t.mock.method(URL, "createObjectURL", () => "blob:synthetic-csv");
+  const revokeUrl = t.mock.method(URL, "revokeObjectURL", () => {});
+  const downloads = [];
+  t.mock.method(ui.window.HTMLAnchorElement.prototype, "click", function () {
+    downloads.push({ href: this.href, file: this.download });
+  });
+
+  await act(async () => ui.button("Export CSV").click());
+  assert.equal(ui.button("Exporting CSV…").disabled, true);
+  assert.equal(exportServers.mock.callCount(), 1);
+  const [request, { signal }] = exportServers.mock.calls[0].arguments;
+  assert.deepEqual(request, { filters: {
+    licensed: false, checked: true, joinStatus: ui.JoinStatus.UNDETERMINED, crashed: false,
+    hasPlayers: true, online: true, requiresMods: false, hasNonePlayers: false, query,
+  } });
+  assert.equal(signal.aborted, false);
+  assert.equal(makeUrl.mock.callCount(), 0);
+
+  await act(async () => rows.resolve());
+  const [blob] = makeUrl.mock.calls[0].arguments;
+  assert.equal(blob.type, "text/csv;charset=utf-8");
+  assert.equal(await blob.text(), 'id,motd\n2,"Café, test"\n1,Example\n');
+  assert.deepEqual(downloads, [{ href: "blob:synthetic-csv", file: "minesearch-servers.csv" }]);
+  assert.equal(ui.button("Export CSV").disabled, false);
+  await ui.tick(1);
+  assert.deepEqual(revokeUrl.mock.calls[0].arguments, ["blob:synthetic-csv"]);
+});
+
+test("failed and disposed exports do not download partial CSVs", { timeout: 5000 }, async (t) => {
+  const ui = await mount(t, "/?online=1");
+  const pending = [];
+  t.mock.method(ui.client, "exportServers", async function* (_request, { signal }) {
+    const stream = Promise.withResolvers();
+    pending.push({ ...stream, signal });
+    signal.addEventListener("abort", () => stream.reject(signal.reason), { once: true });
+    yield { csv: "id,motd\n" };
+    await stream.promise;
+  });
+  const errorToast = t.mock.method(toast, "error", () => {});
+  const makeUrl = t.mock.method(URL, "createObjectURL", () => assert.fail("partial export downloaded"));
+
+  await act(async () => ui.button("Export CSV").click());
+  await act(async () => pending[0].reject(new Error("synthetic stream failure")));
+  assert.deepEqual(errorToast.mock.calls[0].arguments, ["Could not export servers to CSV"]);
+  assert.equal(ui.button("Export CSV").disabled, false);
+
+  await act(async () => ui.button("Export CSV").click());
+  await ui.go("/server/synthetic");
+  assert.equal(pending[1].signal.aborted, true);
+  assert.equal(errorToast.mock.callCount(), 1);
+  assert.equal(makeUrl.mock.callCount(), 0);
+  await ui.back();
+  assert.equal(ui.button("Export CSV").disabled, false);
+});

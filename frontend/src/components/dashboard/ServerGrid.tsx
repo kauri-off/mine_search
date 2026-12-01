@@ -180,5 +180,10 @@ export const ServerGrid = ({
     );
   }
 
-  return <VirtualGrid {...grid} />;
+  return (
+    <>
+      {isError && <ErrorState compact message={t.serverGrid.error} onRetry={onRetry} />}
+      <VirtualGrid {...grid} isStale={grid.isStale || isError} hasNextPage={grid.hasNextPage && !isError} />
+    </>
+  );
 };

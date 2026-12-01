@@ -55,7 +55,7 @@ async function mount(t) {
   await import("../src/components/serverDetail/OnlineGraph.tsx");
   const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, staleTime: Infinity, retry: false } } });
   const listKey = ["servers", "synthetic"];
-  queryClient.setQueryData(listKey, { pages: [[first, second]], pageParams: [undefined] });
+  queryClient.setQueryData(listKey, { pages: [{ servers: [first, second], nextCursor: "synthetic-cursor" }], pageParams: [undefined] });
   queryClient.setQueryData(["workers"], await workerApi.listWorkers());
   const root = createRoot(document.getElementById("root"));
 
@@ -278,7 +278,7 @@ test("a completed delete from a previous route leaves the current stream and pin
   await sendPing();
 
   await act(async () => deletion.resolve());
-  assert.deepEqual(queryClient.getQueryData(listKey).pages, [[second]]);
+  assert.deepEqual(queryClient.getQueryData(listKey).pages, [{ servers: [second], nextCursor: "synthetic-cursor" }]);
   assert.equal(queryClient.getQueryData(["serverSummary", first.id]), undefined);
   assert.deepEqual(queryClient.getQueryData(["serverSummary", second.id]), emptySummary);
   assert.equal(streams[1].signal.aborted, false);

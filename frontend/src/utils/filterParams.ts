@@ -1,4 +1,4 @@
-import { DEFAULT_FILTERS, type BoolFilterKey, type Filters } from "@/constants/dashboardFilters";
+import { DEFAULT_FILTERS, SERVER_SORT_OPTIONS, type BoolFilterKey, type Filters, type ServerSortOption } from "@/constants/dashboardFilters";
 import { JOIN_STATUSES } from "@/constants/serverDetail";
 import type { JoinStatus } from "@/types";
 
@@ -23,6 +23,9 @@ export function hasFilterParams(params: URLSearchParams): boolean {
   return params.has("q") || params.has("join") || BOOL_ENTRIES.some(([, name]) => params.has(name));
 }
 
+export const parseServerSort = (value: string | null): ServerSortOption | undefined =>
+  SERVER_SORT_OPTIONS.find((option) => option === value);
+
 export function paramsToFilters(params: URLSearchParams): Filters {
   const next: Filters = { ...DEFAULT_FILTERS };
   for (const [key, name] of BOOL_ENTRIES) next[key] = parseBool(params.get(name));
@@ -32,7 +35,7 @@ export function paramsToFilters(params: URLSearchParams): Filters {
   return next;
 }
 
-export function filtersToParams(filters: Filters): URLSearchParams {
+export function filtersToParams(filters: Filters, sort?: ServerSortOption): URLSearchParams {
   const params = new URLSearchParams();
   if (filters.query) params.set("q", filters.query);
   for (const [key, name] of BOOL_ENTRIES) {
@@ -40,5 +43,6 @@ export function filtersToParams(filters: Filters): URLSearchParams {
     if (value !== null) params.set(name, boolParam(value));
   }
   if (filters.join_status) params.set("join", filters.join_status);
+  if (sort) params.set("sort", sort);
   return params;
 }
