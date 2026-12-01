@@ -51,7 +51,11 @@ export function useServerStream(ip: string) {
             stopPing();
           }
         } catch (e) {
-          if (errorCode(e) === Code.NotFound) return;
+          if (signal.aborted) return;
+          if (errorCode(e) === Code.NotFound) {
+            stopPing();
+            return;
+          }
         }
         if (signal.aborted) return;
         await new Promise((resolve) => setTimeout(resolve, RECONNECT_MS));

@@ -68,6 +68,8 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
     staleTime: STALE_MS,
   });
 
+  const pingMutation = useMutation({ mutationFn: serverApi.pingServer });
+
   const updateMutation = useMutation({
     mutationKey: serverUpdateKey(ip),
     mutationFn: (body: UpdateServerRequest) => serverApi.updateServer(body),
@@ -104,7 +106,6 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
       queryClient.invalidateQueries({ queryKey: ["servers"] });
       queryClient.invalidateQueries({ queryKey: ["stats"] });
       queryClient.removeQueries({ queryKey: ["server", ip] });
-      navigate("/");
     },
     onError: () => toast.error(t.feedback.deleteError),
   });
@@ -179,9 +180,19 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
             editError={overwriteMutation.isError ? t.serverInfo.editError : null}
             onFlagToggle={(field) => updateMutation.mutate(buildFlagUpdate(server.ip, field, server[field]))}
             onJoinStatusChange={(status) => updateMutation.mutate(buildJoinStatusUpdate(server.ip, status))}
-            onPingStart={startPing}
-            onPingFailed={stopPing}
-            onDeleteConfirm={() => deleteMutation.mutate(server.id)}
+            onPing={(workerId, withConnection) => {
+              startPing();
+              pingMutation.mutate(
+                { server_id: server.id, with_connection: withConnection, worker_id: workerId },
+                {
+                  onError: () => {
+                    stopPing();
+                    toast.error(t.feedback.pingError);
+                  },
+                },
+              );
+            }}
+            onDeleteConfirm={() => deleteMutation.mutate(server.id, { onSuccess: () => navigate("/") })}
             onEditStart={() => {
               overwriteMutation.reset();
               setIsEditing(true);

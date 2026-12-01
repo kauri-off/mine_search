@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
+import { Code } from "@connectrpc/connect";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { streams } from "./fixtures/serverStreamTransport.mjs";
+import { first, second, streams } from "./fixtures/serverStreamTransport.mjs";
 
 const transport = new URL("./fixtures/serverStreamTransport.mjs", import.meta.url).href;
 const loaderHooks = registerHooks({
@@ -18,26 +19,6 @@ const loaderHooks = registerHooks({
 const { useServerStream, serverUpdateKey } = await import("../src/hooks/useServerStream.ts");
 loaderHooks.deregister();
 
-const first = {
-  id: 1,
-  ip: "192.0.2.1:25565",
-  online: 2,
-  max: 10,
-  version_name: "1.21",
-  protocol: 767,
-  license: false,
-  disconnect_reason_html: null,
-  updated: "2026-01-01T00:00:00Z",
-  description_html: "Test server",
-  was_online: true,
-  is_checked: false,
-  join_status: "Undetermined",
-  is_crashed: false,
-  requires_mods: false,
-  favicon: null,
-  ping: 20n,
-};
-const second = { ...first, ip: "192.0.2.2:25565", id: 2 };
 const serverKey = (server) => ["server", server.ip];
 const historyKey = (server) => ["serverData", server.id];
 const playersKey = (server) => ["playerList", server.id];
@@ -152,6 +133,24 @@ test("an unchanged reconnect snapshot keeps the original ping fallback", { timeo
   assert.equal(state().isPinging, true);
   await act(async () => t.mock.timers.tick(1));
   assert.equal(state().isPinging, false);
+});
+
+test("a terminal not-found reconnect cancels the active ping fallback", { timeout: 2000 }, async (t) => {
+  const { state } = await mount(t);
+  const setTimer = t.mock.method(globalThis, "setTimeout");
+  const clearTimer = t.mock.method(globalThis, "clearTimeout");
+  await act(async () => state().startPing());
+  const fallback = setTimer.mock.calls.find(({ arguments: [, delay] }) => delay === 15_000);
+  assert.ok(fallback);
+  const stream = await reconnect(t);
+  assert.equal(state().isPinging, true);
+
+  await act(async () => stream.disconnect(Code.NotFound));
+  assert.equal(state().isPinging, false);
+  assert.ok(clearTimer.mock.calls.some(({ arguments: [timer] }) => timer === fallback.result));
+
+  await act(async () => t.mock.timers.tick(15_000));
+  assert.equal(streams.length, 2);
 });
 
 test("a changed reconnect snapshot invalidates related queries and completes the ping", { timeout: 2000 }, async (t) => {

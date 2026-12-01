@@ -1,15 +1,12 @@
 import { useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link2, Radio, Server, Wifi } from "lucide-react";
-import { toast } from "sonner";
-import { serverApi, workerApi } from "@/api/client";
+import { workerApi } from "@/api/client";
 import { useTranslation } from "@/i18n";
 
 interface PingControlProps {
-  serverId: number;
   isPinging: boolean;
-  onStart: () => void;
-  onFailed: () => void;
+  onPing: (workerId: string, withConnection: boolean) => void;
 }
 
 type Step = { name: "idle" } | { name: "worker" } | { name: "type"; workerId: string };
@@ -17,7 +14,7 @@ type Step = { name: "idle" } | { name: "worker" } | { name: "type"; workerId: st
 const option =
   "w-full py-2 px-3 rounded-lg text-sm font-medium bg-surface hover:bg-indigo-600/20 text-slate-400 hover:text-indigo-300 border border-border hover:border-indigo-600/30 flex items-center justify-center gap-2";
 
-export const PingControl = ({ serverId, isPinging, onStart, onFailed }: PingControlProps) => {
+export const PingControl = ({ isPinging, onPing }: PingControlProps) => {
   const { t } = useTranslation();
   const [step, setStep] = useState<Step>({ name: "idle" });
 
@@ -29,19 +26,9 @@ export const PingControl = ({ serverId, isPinging, onStart, onFailed }: PingCont
   });
   const online = (workers ?? []).filter((w) => w.online);
 
-  const ping = useMutation({
-    mutationFn: (vars: { workerId: string; withConnection: boolean }) =>
-      serverApi.pingServer({ server_id: serverId, with_connection: vars.withConnection, worker_id: vars.workerId }),
-    onError: () => {
-      toast.error(t.feedback.pingError);
-      onFailed();
-    },
-  });
-
   const send = (workerId: string, withConnection: boolean) => {
     setStep({ name: "idle" });
-    onStart();
-    ping.mutate({ workerId, withConnection });
+    onPing(workerId, withConnection);
   };
 
   const cancel = (

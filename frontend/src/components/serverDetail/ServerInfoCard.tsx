@@ -38,8 +38,7 @@ interface ServerInfoCardProps {
   editError: string | null;
   onFlagToggle: (field: ServerFlagField) => void;
   onJoinStatusChange: (status: JoinStatus) => void;
-  onPingStart: () => void;
-  onPingFailed: () => void;
+  onPing: (workerId: string, withConnection: boolean) => void;
   onDeleteConfirm: () => void;
   onEditStart: () => void;
   onEditSave: (data: OverwriteServerRequest) => void;
@@ -55,8 +54,7 @@ export const ServerInfoCard = ({
   editError,
   onFlagToggle,
   onJoinStatusChange,
-  onPingStart,
-  onPingFailed,
+  onPing,
   onDeleteConfirm,
   onEditStart,
   onEditSave,
@@ -155,7 +153,7 @@ export const ServerInfoCard = ({
           </div>
 
           <div className="border-t border-border pt-3">
-            <PingControl serverId={server.id} isPinging={isPinging} onStart={onPingStart} onFailed={onPingFailed} />
+            <PingControl isPinging={isPinging} onPing={onPing} />
           </div>
           <div className="border-t border-border pt-3">
             <DeleteControl ip={server.ip} isPending={isDeletePending} onConfirm={onDeleteConfirm} />
