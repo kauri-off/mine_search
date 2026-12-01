@@ -331,20 +331,38 @@ mod tests {
         scan_result,
         worker_control_server::{WorkerControl, WorkerControlServer},
     };
-    use std::{pin::Pin, time::Instant};
-    use tokio::net::TcpListener;
+    use std::{fs, path::Path, pin::Pin};
+    use tokio::{net::TcpListener, time::timeout};
     use tokio_stream::{Stream, wrappers::TcpListenerStream};
     use tonic::{Request, Response, Status, Streaming, transport::Server};
 
     type Commands = mpsc::Sender<Result<ServerCommand, Status>>;
+    type MockSession = (Streaming<WorkerMessage>, Commands);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let path =
+                std::env::temp_dir().join(format!("worker-runtime-{}", uuid::Uuid::new_v4()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     struct MockBackend {
-        seen: mpsc::Sender<(WorkerMessage, Commands)>,
+        sessions: mpsc::Sender<MockSession>,
     }
 
     #[tonic::async_trait]
     impl WorkerControl for MockBackend {
-        type SessionStream = Pin<Box<dyn Stream<Item = Result<ServerCommand, Status>> + Send>>;
+        type SessionStream = ReceiverStream<Result<ServerCommand, Status>>;
         type FetchUpdateTargetsStream =
             Pin<Box<dyn Stream<Item = Result<FetchUpdateTargetsResponse, Status>> + Send>>;
 
@@ -352,17 +370,12 @@ mod tests {
             &self,
             request: Request<Streaming<WorkerMessage>>,
         ) -> Result<Response<Self::SessionStream>, Status> {
-            let mut inbound = request.into_inner();
-            let (tx, rx) = mpsc::channel(16);
-            let seen = self.seen.clone();
-            tokio::spawn(async move {
-                while let Ok(Some(msg)) = inbound.message().await {
-                    if seen.send((msg, tx.clone())).await.is_err() {
-                        break;
-                    }
-                }
-            });
-            Ok(Response::new(Box::pin(ReceiverStream::new(rx))))
+            let (commands, responses) = mpsc::channel(16);
+            self.sessions
+                .send((request.into_inner(), commands))
+                .await
+                .map_err(|_| Status::unavailable("mock backend stopped"))?;
+            Ok(Response::new(ReceiverStream::new(responses)))
         }
 
         async fn fetch_update_targets(
@@ -377,7 +390,7 @@ mod tests {
         WorkerMessage {
             kind: Some(worker_message::Kind::Result(ScanResult {
                 outcome: Some(scan_result::Outcome::Offline(ServerOffline {
-                    ip: "8.8.8.8".into(),
+                    ip: "192.0.2.1".into(),
                 })),
                 result_id: id.into(),
             })),
@@ -388,73 +401,155 @@ mod tests {
         toml::from_str::<WorkerConfig>(&format!("backend_url = \"{url}\"")).unwrap()
     }
 
-    async fn next_non_heartbeat(
-        rx: &mut mpsc::Receiver<(WorkerMessage, Commands)>,
-    ) -> (WorkerMessage, Commands) {
-        loop {
-            let (msg, commands) = rx.recv().await.expect("mock backend closed");
-            if !matches!(msg.kind, Some(worker_message::Kind::Heartbeat(_))) {
-                return (msg, commands);
-            }
+    fn runtime_context(cfg: WorkerConfig, config_path: &Path, outbox: Outbox) -> SessionContext {
+        let worker_id = "w1";
+        let (sink, targets, link) = new_parts(worker_id, outbox.clone());
+        let engine = Engine::new(
+            sink,
+            targets,
+            rc(false, 0),
+            ExclusionSource::default(),
+            Exclusions::default(),
+        );
+        SessionContext {
+            cfg,
+            worker_id: worker_id.into(),
+            config_path: config_path.into(),
+            outbox,
+            engine,
+            link,
+            name: Mutex::new(Some("Renamed".into())),
         }
     }
 
+    async fn run_runtime_session(
+        ctx: &SessionContext,
+        sessions: &mut mpsc::Receiver<MockSession>,
+        expected_interval: u32,
+        expected_result: &WorkerMessage,
+        replies: impl IntoIterator<Item = server_command::Cmd>,
+    ) {
+        let backend = async {
+            let (mut inbound, commands) = sessions.recv().await.expect("mock backend stopped");
+            let first = inbound.message().await.unwrap().expect("missing register");
+            let Some(worker_message::Kind::Register(reg)) = first.kind else {
+                panic!("register must be the first message");
+            };
+            assert_eq!(reg.worker_id, ctx.worker_id);
+            assert_eq!(reg.name.as_deref(), Some("Renamed"));
+            let config = reg.config.unwrap();
+            assert_eq!(config.update_interval_secs, expected_interval);
+            assert_eq!(config.threads, 0);
+            assert!(!config.search_module && !config.update_module);
+
+            loop {
+                let msg = inbound.message().await.unwrap().expect("missing replay");
+                if !matches!(msg.kind, Some(worker_message::Kind::Heartbeat(_))) {
+                    assert_eq!(&msg, expected_result);
+                    break;
+                }
+            }
+
+            for cmd in replies {
+                commands
+                    .send(Ok(ServerCommand { cmd: Some(cmd) }))
+                    .await
+                    .unwrap();
+            }
+            commands
+                .send(Err(Status::unavailable("mock backend disconnected")))
+                .await
+                .unwrap();
+            inbound
+        };
+
+        let (outcome, _inbound) = timeout(Duration::from_secs(5), async {
+            tokio::join!(run(ctx), backend)
+        })
+        .await
+        .expect("worker and mock backend did not finish the session");
+        outcome.expect_err("session should end after the backend disconnects");
+        assert!(!ctx.link.connected());
+    }
+
     #[tokio::test]
-    async fn session_registers_live_config_replays_and_applies_acks() {
+    async fn runtime_replays_unacked_result_after_reopen_and_applies_matching_ack() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let (seen_tx, mut seen_rx) = mpsc::channel(32);
-        tokio::spawn(
+        let (session_tx, mut session_rx) = mpsc::channel(1);
+        let backend = tokio::spawn(
             Server::builder()
-                .add_service(WorkerControlServer::new(MockBackend { seen: seen_tx }))
+                .add_service(WorkerControlServer::new(MockBackend {
+                    sessions: session_tx,
+                }))
                 .serve_with_incoming(TcpListenerStream::new(listener)),
         );
 
-        let (engine, outbox) = test_engine(rc(false, 0), &[]);
-        outbox.add("pending", result("pending")).await;
+        let dir = TempDir::new();
+        let log = dir.0.join("outbox.log");
+        let config_path = dir.0.join("worker.toml");
+        fs::write(
+            &config_path,
+            format!("[worker]\nbackend_url = \"http://{addr}\"\n"),
+        )
+        .unwrap();
+        let cfg = worker_config(format!("http://{addr}"));
+        let pending = result("pending");
+        let outbox = Outbox::open(&log).unwrap();
+        outbox.add("pending", pending.clone()).await;
+        let ctx = runtime_context(cfg.clone(), &config_path, outbox);
+
+        run_runtime_session(
+            &ctx,
+            &mut session_rx,
+            cfg.update_interval_secs,
+            &pending,
+            [],
+        )
+        .await;
+        assert_eq!(ctx.outbox.stats().pending, 1);
+        drop(ctx);
+
+        let reopened = Outbox::open(&log).unwrap();
+        assert_eq!(reopened.stats().pending, 1);
+        assert_eq!(reopened.message("pending").as_deref(), Some(&pending));
+
+        let original_interval = cfg.update_interval_secs;
+        let ctx = runtime_context(cfg, &config_path, reopened);
         let mut retuned = rc(false, 0);
         retuned.update_interval_secs = 1234;
-        engine.set_config(retuned);
+        run_runtime_session(
+            &ctx,
+            &mut session_rx,
+            original_interval,
+            &pending,
+            [
+                server_command::Cmd::Ack(Ack {
+                    result_id: "unrelated".into(),
+                }),
+                server_command::Cmd::SetConfig(runtime_to_proto(&retuned)),
+            ],
+        )
+        .await;
+        assert_eq!(ctx.outbox.stats().pending, 1);
+        assert_eq!(ctx.outbox.message("pending").as_deref(), Some(&pending));
 
-        let ctx = Arc::new(SessionContext {
-            cfg: worker_config(format!("http://{addr}")),
-            worker_id: "w1".into(),
-            config_path: PathBuf::from("/nonexistent/worker.toml"),
-            outbox: outbox.clone(),
-            engine,
-            link: SessionLink::default(),
-            name: Mutex::new(Some("Renamed".into())),
-        });
-        let session = tokio::spawn({
-            let ctx = ctx.clone();
-            async move { run(&ctx).await }
-        });
+        run_runtime_session(
+            &ctx,
+            &mut session_rx,
+            retuned.update_interval_secs,
+            &pending,
+            [server_command::Cmd::Ack(Ack {
+                result_id: "pending".into(),
+            })],
+        )
+        .await;
+        assert_eq!(ctx.outbox.stats().pending, 0);
+        drop(ctx);
+        assert_eq!(Outbox::open(&log).unwrap().stats().pending, 0);
 
-        let (first, commands) = next_non_heartbeat(&mut seen_rx).await;
-        let Some(worker_message::Kind::Register(reg)) = first.kind else {
-            panic!("register must be the first message");
-        };
-        assert_eq!(reg.name.as_deref(), Some("Renamed"));
-        assert_eq!(reg.config.unwrap().update_interval_secs, 1234);
-
-        let (second, _) = next_non_heartbeat(&mut seen_rx).await;
-        assert_eq!(second, result("pending"));
-
-        commands
-            .send(Ok(ServerCommand {
-                cmd: Some(server_command::Cmd::Ack(Ack {
-                    result_id: "pending".into(),
-                })),
-            }))
-            .await
-            .unwrap();
-
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while outbox.stats().pending != 0 {
-            assert!(Instant::now() < deadline, "ack was not applied");
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        session.abort();
+        backend.abort();
+        assert!(backend.await.unwrap_err().is_cancelled());
     }
 
     #[tokio::test]
