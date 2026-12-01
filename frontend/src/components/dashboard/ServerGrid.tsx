@@ -124,7 +124,7 @@ const VirtualGrid = ({
         <ErrorState compact message={t.toolbar.loadMoreError} onRetry={onRetryLoadMore} />
       )}
 
-      {!hasNextPage && servers.length > 0 && (
+      {!isStale && !hasNextPage && servers.length > 0 && (
         <div className="mt-4 py-4 text-center border-t border-surface text-faint text-sm">{t.serverGrid.end}</div>
       )}
     </div>

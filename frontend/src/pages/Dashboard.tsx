@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Navigate, useSearchParams } from "react-router-dom";
+import { useCallback, useEffectEvent, useLayoutEffect, useMemo, useState } from "react";
+import { Navigate, useLocation, useNavigationType, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { LayoutGrid, Link2, Plus, Rows3, SlidersHorizontal, Upload, X } from "lucide-react";
@@ -30,20 +30,16 @@ const DashboardView = () => {
   const [showBulkImport, setShowBulkImport] = useState(false);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
 
-  const urlQuery = filters.query ?? "";
-  const [queryInput, setQueryInput] = useState(urlQuery);
-  const [syncedQuery, setSyncedQuery] = useState(urlQuery);
-  if (urlQuery !== syncedQuery) {
-    setSyncedQuery(urlQuery);
-    setQueryInput(urlQuery);
+  const { key } = useLocation();
+  const navigationType = useNavigationType();
+  const [queryDraft, setQueryDraft] = useState<string | null>(null);
+  const [syncedLocation, setSyncedLocation] = useState({ key, query: filters.query });
+  if (key !== syncedLocation.key) {
+    setSyncedLocation({ key, query: filters.query });
+    if (navigationType !== "REPLACE" || filters.query !== syncedLocation.query) {
+      setQueryDraft(null);
+    }
   }
-
-  const queryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelQueryTimer = () => {
-    if (queryTimer.current) clearTimeout(queryTimer.current);
-    queryTimer.current = null;
-  };
-  useEffect(() => cancelQueryTimer, []);
 
   const patchFilters = (patch: Partial<Filters>) => {
     const next = { ...paramsToFilters(new URLSearchParams(window.location.search)), ...patch };
@@ -51,16 +47,26 @@ const DashboardView = () => {
     setParams(filtersToParams(next), { replace: true });
   };
 
-  const handleQueryChange = (value: string) => {
-    setQueryInput(value);
-    cancelQueryTimer();
-    queryTimer.current = setTimeout(() => patchFilters({ query: value.trim() || null }), 400);
-  };
+  const commitQuery = useEffectEvent((value: string) => {
+    const query = value.trim() || null;
+    if (query === filters.query) setQueryDraft(null);
+    patchFilters({ query });
+  });
+
+  useLayoutEffect(() => {
+    if (queryDraft === null) return;
+    const timer = setTimeout(() => commitQuery(queryDraft), 400);
+    const cancel = () => clearTimeout(timer);
+    window.addEventListener("popstate", cancel);
+    return () => {
+      window.removeEventListener("popstate", cancel);
+      cancel();
+    };
+  }, [queryDraft]);
 
   const resetFilters = () => {
-    cancelQueryTimer();
     clearFilters();
-    setQueryInput("");
+    setQueryDraft(null);
     setParams(new URLSearchParams(), { replace: true });
   };
 
@@ -68,6 +74,7 @@ const DashboardView = () => {
     data,
     fetchNextPage,
     hasNextPage,
+    isFetching,
     isFetchingNextPage,
     isFetchNextPageError,
     isLoading,
@@ -84,8 +91,8 @@ const DashboardView = () => {
   });
 
   const onEndReached = useCallback(() => {
-    if (hasNextPage) fetchNextPage();
-  }, [hasNextPage, fetchNextPage]);
+    if (hasNextPage && !isFetching) fetchNextPage({ cancelRefetch: false });
+  }, [hasNextPage, isFetching, fetchNextPage]);
 
   const allServers = useMemo(() => data?.pages.flat() ?? [], [data]);
   const filtersActive = !areFiltersDefault(filters);
@@ -96,11 +103,11 @@ const DashboardView = () => {
   };
 
   const sidebarProps = {
-    filters: { ...filters, query: queryInput || null },
+    filters: { ...filters, query: queryDraft ?? filters.query },
     filtersActive,
     onBoolChange: (field: BoolFilterKey, value: boolean | null) => patchFilters({ [field]: value }),
     onJoinStatusChange: (value: JoinStatus | null) => patchFilters({ join_status: value }),
-    onQueryChange: handleQueryChange,
+    onQueryChange: setQueryDraft,
     onReset: resetFilters,
   };
 
