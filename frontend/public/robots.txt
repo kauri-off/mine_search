@@ -1,56 +1,19 @@
-User-agent: Googlebot
-Disallow: /
-
 User-agent: Googlebot-Image
 Disallow: /
 
+User-agent: Googlebot
 User-agent: Bingbot
-Disallow: /
-
 User-agent: Slurp
-Disallow: /
-
 User-agent: DuckDuckBot
-Disallow: /
-
-User-agent: Baiduspider
-Disallow: /
-
-User-agent: YandexBot
-Disallow: /
-
-User-agent: facebot
-Disallow: /
-
-User-agent: ia_archiver
-Disallow: /
+Allow: /
 
 User-agent: Twitterbot
-Allow: /
-
 User-agent: Discordbot
-Allow: /
-
 User-agent: TelegramBot
-Allow: /
-
 User-agent: Slackbot
-Allow: /
-
 User-agent: WhatsApp
+User-agent: LinkedInBot
 Allow: /
 
-User-agent: LinkedInBot
-Allow: / /
-
-User-agent: Googlebot
-Disallow:
-
-User-agent: Bingbot
-Disallow:
-
-User-agent: Slurp
-Disallow:
-
-User-agent: DuckDuckBot
-Disallow:
+User-agent: *
+Disallow: /
