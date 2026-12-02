@@ -111,7 +111,11 @@ and `config.toml` in sync.
 
 ## Local database tests
 
-Use a disposable PostgreSQL instance for `TEST_DATABASE_URL`. The catalog persistence test applies migrations and truncates catalog tables in the database named by this URL.
+Use a disposable PostgreSQL instance for `TEST_DATABASE_URL` and give the test role permission to create databases. The catalog persistence test creates and migrates an isolated database, then drops it when the test ends.
+
+```bash
+cargo test -p backend --locked persistence_and_queries_against_real_postgres -- --ignored
+```
 
 ## Screenshots
 

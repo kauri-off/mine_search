@@ -61,9 +61,6 @@ where
 }
 
 async fn claim_result(conn: &mut AsyncPgConnection, result_id: &str) -> QueryResult<bool> {
-    if result_id.is_empty() {
-        return Ok(true);
-    }
     let inserted = insert_into(schema::processed_results::table)
         .values(schema::processed_results::result_id.eq(result_id))
         .on_conflict_do_nothing()

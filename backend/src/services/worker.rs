@@ -100,6 +100,10 @@ impl WorkerControl for WorkerService {
                             }
                         }
                         Some(worker_message::Kind::Result(result)) => {
+                            if result.result_id.trim().is_empty() {
+                                tracing::warn!("dropping scan result with a blank result ID");
+                                continue;
+                            }
                             if let Err(mpsc::error::TrySendError::Full(_)) =
                                 result_tx.try_send(result)
                             {
@@ -232,7 +236,7 @@ async fn writer_task(
     mut result_rx: mpsc::Receiver<ScanResult>,
 ) {
     while let Some(result) = result_rx.recv().await {
-        let result_id = result.result_id.clone();
+        let result_id = result.result_id;
         let outcome = match result.outcome {
             Some(scan_result::Outcome::Discovered(s)) => {
                 persistence::persist_discovered(&state.db, s, &result_id).await
@@ -250,16 +254,14 @@ async fn writer_task(
                 if let Some(server_id) = maybe_id {
                     state.events.notify(server_id);
                 }
-                if !result_id.is_empty() {
-                    let _ = cmd_tx
-                        .send_timeout(
-                            Ok(ServerCommand {
-                                cmd: Some(server_command::Cmd::Ack(Ack { result_id })),
-                            }),
-                            ACK_SEND_TIMEOUT,
-                        )
-                        .await;
-                }
+                let _ = cmd_tx
+                    .send_timeout(
+                        Ok(ServerCommand {
+                            cmd: Some(server_command::Cmd::Ack(Ack { result_id })),
+                        }),
+                        ACK_SEND_TIMEOUT,
+                    )
+                    .await;
             }
             Err(e) => tracing::error!("failed to persist scan result: {e}"),
         }

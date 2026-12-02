@@ -86,9 +86,9 @@ jobs:
             fi
           }
 
-          run_selected_tests 18 cargo test -p backend --locked runtime_ -- --ignored --test-threads=1
+          run_selected_tests 20 cargo test -p backend --locked runtime_ -- --ignored --test-threads=1
           run_selected_tests 4 cargo test -p worker --locked runtime_
-          run_selected_tests 1 cargo test -p backend --locked persistence_and_queries_against_real_postgres
+          run_selected_tests 1 cargo test -p backend --locked persistence_and_queries_against_real_postgres -- --ignored
 
   frontend:
     runs-on: ubuntu-24.04

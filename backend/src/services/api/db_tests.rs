@@ -1,10 +1,9 @@
 use std::{sync::Arc, time::Duration};
 
 use diesel::{
-    Connection, PgConnection,
     connection::SimpleConnection,
     dsl::sql,
-    select, sql_query,
+    select,
     sql_types::{Bool, Integer},
 };
 use diesel_async::RunQueryDsl;
@@ -108,21 +107,14 @@ async fn runtime_snapshots_follow_report_write_order() {
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
 async fn persistence_and_queries_against_real_postgres() {
-    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
-        eprintln!("skipped: TEST_DATABASE_URL is not set");
-        return;
-    };
-    let mut migrate = PgConnection::establish(&url).unwrap();
-    migrate.run_pending_migrations(crate::MIGRATIONS).unwrap();
-    drop(migrate);
-
-    let db = Arc::new(DatabaseWrapper::establish(&url));
-    let mut conn = db.conn().await.unwrap();
-    sql_query("TRUNCATE servers, players, player_count_snapshots, processed_results CASCADE")
-        .execute(&mut conn)
-        .await
+    let database = TestDatabase::create();
+    database
+        .connect()
+        .run_pending_migrations(crate::MIGRATIONS)
         .unwrap();
+    let db = Arc::new(DatabaseWrapper::establish(database.url()));
 
     let a = persistence::persist_discovered(&db, report("10.0.0.1", 5, Some(50)), "r1")
         .await
