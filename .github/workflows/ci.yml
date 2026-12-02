@@ -139,4 +139,13 @@ jobs:
           cp config.example.toml config.toml
           mkdir worker-data
           cp worker.example.toml worker-data/worker.toml
-          docker compose config --quiet
+          check_binds() {
+            jq -e --arg panel "$1" --arg grpc "$2" '
+              (.services.nginx.ports | map({key: .published, value: .host_ip}) | from_entries)
+              == {"8080": $panel, "50051": $grpc}
+            '
+          }
+          docker compose config --format json | check_binds 127.0.0.1 127.0.0.1
+          docker compose --env-file .env.example config --format json | check_binds 127.0.0.1 127.0.0.1
+          APP_BIND=192.0.2.10 WORKER_GRPC_BIND=0.0.0.0 docker compose config --format json |
+            check_binds 192.0.2.10 0.0.0.0

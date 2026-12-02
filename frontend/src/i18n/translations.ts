@@ -84,7 +84,6 @@ export interface Translations {
   };
   session: {
     logout: string;
-    updateError: string;
   };
   dashboard: {
     title: string;
@@ -344,11 +343,6 @@ export interface Translations {
     renameError: string;
   };
   system: {
-    updateStack: string;
-    updating: string;
-    updateConfirm: string;
-    updateStarted: string;
-    updateWaiting: string;
-    updateUnknown: string;
+    updateInstructions: string;
   };
 }

@@ -1,5 +1,5 @@
 use diesel::{Connection, PgConnection, connection::SimpleConnection};
-use reqwest::Url;
+use url::Url;
 
 use crate::auth;
 

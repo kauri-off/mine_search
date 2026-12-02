@@ -1,23 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { NavLink } from "react-router-dom";
-import { useMutation } from "@tanstack/react-query";
-import { Code } from "@connectrpc/connect";
-import { toast } from "sonner";
-import { LayoutDashboard, BarChart3, Users, Cpu, Menu, X, RefreshCw, LogOut, Search, Keyboard } from "lucide-react";
+import { LayoutDashboard, BarChart3, Users, Cpu, Menu, X, ExternalLink, LogOut, Search, Keyboard } from "lucide-react";
 import { cn } from "@/cn";
-import { errorCode, logout, systemApi } from "@/api/client";
+import { logout } from "@/api/client";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import { Drawer } from "./Drawer";
-import { ConfirmDialog } from "./ConfirmDialog";
 import { CommandPalette } from "./CommandPalette";
 import { ShortcutsHelp } from "./ShortcutsHelp";
 import { Kbd, Wordmark } from "@/components";
 import { useTranslation } from "@/i18n";
 import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
-
-const RESTART_CODES = new Set([Code.Unavailable, Code.Unknown, Code.Canceled, Code.DeadlineExceeded, Code.Aborted]);
-const RESTART_POLL_MS = 2_000;
-const RESTART_DEADLINE_MS = 60_000;
 
 const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   cn(
@@ -31,13 +23,9 @@ interface SidebarProps {
   onClose?: () => void;
   onSearch: () => void;
   onHelp: () => void;
-  onRequestUpdate: () => void;
-  updateBusy: boolean;
-  updateStarted: boolean;
-  waitingRestart: boolean;
 }
 
-const Sidebar = ({ onClose, onSearch, onHelp, onRequestUpdate, updateBusy, updateStarted, waitingRestart }: SidebarProps) => {
+const Sidebar = ({ onClose, onSearch, onHelp }: SidebarProps) => {
   const { t } = useTranslation();
   const links = [
     { to: "/", label: t.dashboard.title, icon: LayoutDashboard },
@@ -82,25 +70,15 @@ const Sidebar = ({ onClose, onSearch, onHelp, onRequestUpdate, updateBusy, updat
       </nav>
 
       <div className="px-3 py-4 border-t border-border space-y-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        <button
-          type="button"
-          onClick={onRequestUpdate}
-          disabled={updateBusy}
-          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium bg-indigo-600/20 border border-indigo-600/40 text-indigo-300 hover:bg-indigo-600/30 disabled:opacity-50 disabled:cursor-not-allowed"
+        <a
+          href="https://github.com/kauri-off/mine_search#updates-and-maintenance"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-slate-400 hover:text-slate-200 hover:bg-white/5"
         >
-          <RefreshCw className={cn("w-4 h-4 shrink-0", updateBusy && "animate-spin")} />
-          {updateBusy ? t.system.updating : t.system.updateStack}
-        </button>
-        {updateStarted && (
-          <p role="status" className="enter text-xs text-green-400 text-center">
-            {t.system.updateStarted}
-          </p>
-        )}
-        {waitingRestart && (
-          <p role="status" className="enter text-xs text-amber-400 text-center">
-            {t.system.updateWaiting}
-          </p>
-        )}
+          <ExternalLink className="w-4 h-4 shrink-0" />
+          {t.system.updateInstructions}
+        </a>
         <LanguageSwitcher />
         <div className="flex gap-1">
           <button
@@ -129,8 +107,6 @@ const Sidebar = ({ onClose, onSearch, onHelp, onRequestUpdate, updateBusy, updat
 export const AppShell = ({ children }: { children: React.ReactNode }) => {
   const { t } = useTranslation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [waitingRestart, setWaitingRestart] = useState(false);
-  const [confirmUpdate, setConfirmUpdate] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
 
@@ -138,50 +114,12 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
   const openHelp = useCallback(() => setHelpOpen(true), []);
   useGlobalShortcuts(togglePalette, openHelp);
 
-  const update = useMutation({ mutationFn: systemApi.triggerUpdate });
-
-  useEffect(() => {
-    if (!waitingRestart) return;
-    let active = true;
-    let nextPoll = setTimeout(poll, RESTART_POLL_MS);
-    const deadline = setTimeout(() => {
-      active = false;
-      clearTimeout(nextPoll);
-      setWaitingRestart(false);
-      toast.error(t.system.updateUnknown);
-    }, RESTART_DEADLINE_MS);
-
-    async function poll() {
-      try {
-        await systemApi.ping();
-      } catch {
-        if (active) nextPoll = setTimeout(poll, RESTART_POLL_MS);
-        return;
-      }
-      if (active) {
-        active = false;
-        clearTimeout(deadline);
-        window.location.reload();
-      }
-    }
-
-    return () => {
-      active = false;
-      clearTimeout(deadline);
-      clearTimeout(nextPoll);
-    };
-  }, [waitingRestart, t.system.updateUnknown]);
-
   const sidebarProps = {
     onSearch: () => {
       setSidebarOpen(false);
       setPaletteOpen(true);
     },
     onHelp: openHelp,
-    onRequestUpdate: () => setConfirmUpdate(true),
-    updateBusy: update.isPending || waitingRestart,
-    updateStarted: update.isSuccess,
-    waitingRestart,
   };
 
   return (
@@ -208,21 +146,6 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
 
       <main className="flex-1 overflow-hidden flex flex-col min-w-0">{children}</main>
 
-      <ConfirmDialog
-        isOpen={confirmUpdate}
-        title={t.system.updateConfirm}
-        onClose={() => setConfirmUpdate(false)}
-        onConfirm={() => update.mutate(undefined, {
-          onError: (error) => {
-            const code = errorCode(error);
-            if (code !== null && RESTART_CODES.has(code)) {
-              setWaitingRestart(true);
-            } else {
-              toast.error(t.session.updateError);
-            }
-          },
-        })}
-      />
       {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} onShowHelp={openHelp} />}
       <ShortcutsHelp isOpen={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>

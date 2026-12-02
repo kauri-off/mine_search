@@ -10,7 +10,9 @@ service Api {
 
   rpc GetStats(Empty) returns (StatsResponse);
 
-  rpc TriggerUpdate(Empty) returns (Empty);
+  rpc TriggerUpdate(Empty) returns (Empty) {
+    option deprecated = true;
+  }
 
   rpc ListServers(ServerListRequest) returns (ServerListResponse);
   rpc GetServerInfo(ServerInfoRequest) returns (ServerInfo);

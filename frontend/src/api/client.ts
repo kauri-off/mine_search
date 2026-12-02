@@ -149,16 +149,6 @@ export const authApi = {
   },
 };
 
-export const systemApi = {
-  triggerUpdate: async (): Promise<void> => {
-    await client.triggerUpdate({});
-  },
-
-  ping: async (): Promise<void> => {
-    await client.me({}, { timeoutMs: 3000 });
-  },
-};
-
 export const serverApi = {
   fetchMe: async (): Promise<null> => {
     await client.me({});

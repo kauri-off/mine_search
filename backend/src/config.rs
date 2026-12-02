@@ -1,5 +1,6 @@
 use serde::Deserialize;
 use std::{env, fs, path::PathBuf};
+use tonic::transport::{Identity, ServerTlsConfig};
 
 #[derive(Debug, Deserialize)]
 pub struct Config {
@@ -21,8 +22,6 @@ pub struct BackendConfig {
     pub allow_insecure_workers: Option<bool>,
     pub tls_cert: Option<String>,
     pub tls_key: Option<String>,
-    pub watchtower_url: Option<String>,
-    pub watchtower_token: Option<String>,
 }
 
 impl BackendConfig {
@@ -30,6 +29,26 @@ impl BackendConfig {
         self.grpc_addr
             .clone()
             .unwrap_or_else(|| "0.0.0.0:3000".to_string())
+    }
+
+    pub fn tls_config(&self) -> Result<Option<ServerTlsConfig>, Box<dyn std::error::Error>> {
+        let (cert_path, key_path) = match (&self.tls_cert, &self.tls_key) {
+            (None, None) => return Ok(None),
+            (Some(cert_path), Some(key_path)) => (cert_path, key_path),
+            (Some(_), None) => {
+                return Err("[backend].tls_key is required when [backend].tls_cert is set".into());
+            }
+            (None, Some(_)) => {
+                return Err("[backend].tls_cert is required when [backend].tls_key is set".into());
+            }
+        };
+        let cert = fs::read(cert_path)
+            .map_err(|e| format!("Failed to read [backend].tls_cert {cert_path:?}: {e}"))?;
+        let key = fs::read(key_path)
+            .map_err(|e| format!("Failed to read [backend].tls_key {key_path:?}: {e}"))?;
+        Ok(Some(
+            ServerTlsConfig::new().identity(Identity::from_pem(cert, key)),
+        ))
     }
 }
 

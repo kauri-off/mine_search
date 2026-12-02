@@ -2,14 +2,11 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { Code, ConnectError } from "@connectrpc/connect";
 import ts from "typescript";
-import { systemApi } from "./fixtures/serverStreamTransport.mjs";
 
 const sourceRoot = new URL("../src/", import.meta.url);
 const transport = new URL("./fixtures/serverStreamTransport.mjs", import.meta.url).href;
@@ -39,8 +36,7 @@ registerHooks({
   },
 });
 
-test("stack recovery stops polling after the shell unmounts", { timeout: 5000 }, async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("the shell links to operator update instructions", { timeout: 5000 }, async (t) => {
   const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
@@ -57,29 +53,13 @@ test("stack recovery stops polling after the shell unmounts", { timeout: 5000 },
   t.after(() => dom.window.close());
   const { AppShell } = await import("../src/components/AppShell.tsx");
   const { LanguageProvider } = await import("../src/i18n/index.ts");
-  const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
-  t.after(() => queryClient.clear());
   const root = createRoot(document.getElementById("root"));
 
-  t.mock.method(systemApi, "triggerUpdate", async () => {
-    throw new ConnectError("synthetic Watchtower unavailable", Code.Unavailable);
-  });
-  const ping = t.mock.method(systemApi, "ping", async () => {
-    throw new ConnectError("synthetic backend unreachable", Code.Unavailable);
-  });
-  await act(async () => root.render(createElement(QueryClientProvider, { client: queryClient },
-    createElement(LanguageProvider, null, createElement(MemoryRouter, null, createElement(AppShell))))));
-  const click = async (label) => {
-    const button = [...document.querySelectorAll("button")].find((item) => item.textContent.trim() === label);
-    assert.ok(button, "missing " + label);
-    await act(async () => button.click());
-  };
-  await click("Update stack");
-  await click("Confirm");
-  assert.match(document.body.textContent, /waiting for the backend/);
-  await act(async () => t.mock.timers.tick(2_000));
-  assert.equal(ping.mock.callCount(), 1);
+  await act(async () => root.render(
+    createElement(LanguageProvider, null, createElement(MemoryRouter, null, createElement(AppShell))),
+  ));
+  const link = [...document.querySelectorAll("a")].find((item) => item.textContent.trim() === "Update instructions");
+  assert.equal(link?.href, "https://github.com/kauri-off/mine_search#updates-and-maintenance");
+  assert.doesNotMatch(document.body.textContent, /Update stack/);
   await act(async () => root.unmount());
-  await act(async () => t.mock.timers.tick(2_000));
-  assert.equal(ping.mock.callCount(), 1);
 });
