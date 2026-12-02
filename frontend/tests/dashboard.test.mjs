@@ -49,13 +49,18 @@ const page = (first, length = 1) => Array.from({ length }, (_, index) => {
   };
 });
 
-async function mount(t, path, storedFilters) {
+async function mount(t, path, storedFilters, withShell = false) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   notifyManager.setScheduler(queueMicrotask);
   const dom = new JSDOM("<div id='root'></div>", { url: `http://localhost${path}` });
   const { window } = dom;
   const { document, HTMLElement, localStorage } = window;
-  const globals = { window, document, HTMLElement, localStorage, IS_REACT_ACT_ENVIRONMENT: true };
+  const globals = {
+    window, document, HTMLElement, localStorage, IS_REACT_ACT_ENVIRONMENT: true,
+    Element: window.Element, Node: window.Node, MutationObserver: window.MutationObserver,
+    getComputedStyle: window.getComputedStyle.bind(window),
+    requestAnimationFrame: (fn) => setTimeout(fn, 16), cancelAnimationFrame: clearTimeout,
+  };
   Object.assign(globalThis, globals);
   localStorage.setItem("lang", "en");
   if (storedFilters) localStorage.setItem("dashboard_filters", JSON.stringify(storedFilters));
@@ -68,6 +73,7 @@ async function mount(t, path, storedFilters) {
 
   const { createRoot } = await import("react-dom/client");
   const { Dashboard } = await import("../src/pages/Dashboard.tsx");
+  const { AppShell } = await import("../src/components/AppShell.tsx");
   const { LanguageProvider } = await import("../src/i18n/index.ts");
   const { client } = await import("../src/api/client.ts");
   const { JoinStatus, ServerSort } = await import("../src/gen/api_pb.ts");
@@ -91,9 +97,10 @@ async function mount(t, path, storedFilters) {
   let navigate;
   function TestRoutes() {
     navigate = useNavigate();
-    return createElement(Routes, null,
+    const routes = createElement(Routes, null,
       createElement(Route, { path: "/", element: createElement(Dashboard) }),
       createElement(Route, { path: "/server/:ip", element: createElement("h1", null, "Server detail") }));
+    return withShell ? createElement(AppShell, null, routes) : routes;
   }
   await act(async () => root.render(createElement(StrictMode, null,
     createElement(QueryClientProvider, { client: queryClient }, createElement(LanguageProvider, null,
@@ -288,6 +295,90 @@ for (const action of ["change", "reset"]) {
     assert.doesNotMatch(pendingCatalogue, /End of list/);
   });
 }
+
+test("a failed save warns while the shared URL and catalogue use the new filter", { timeout: 5000 }, async (t) => {
+  const stored = JSON.stringify({ query: "saved", online: true });
+  const ui = await mount(t, "/?q=shared&online=1&sort=ping", JSON.parse(stored), true);
+  const write = t.mock.method(ui.window.Storage.prototype, "setItem", () => {
+    throw new ui.window.DOMException("Storage is full", "QuotaExceededError");
+  });
+
+  await ui.type("new search");
+  await ui.tick(400);
+  assert.match(ui.document.querySelector('[role="alert"]')?.textContent ?? "", /Could not save filters/);
+  assert.equal(ui.request(1).query, "new search");
+  assert.equal(ui.request(1).sort, ui.ServerSort.PING_ASC);
+  assert.equal(ui.search().value, "new search");
+  assert.equal(ui.localStorage.getItem("dashboard_filters"), stored);
+  await act(async () => ui.button("Copy link to these filters").click());
+  assert.equal(new URL(ui.copied[0]).search, "?q=new+search&online=1&sort=ping");
+  await act(async () => ui.document.querySelector('nav a[aria-current="page"]').click());
+  assert.equal(ui.window.location.search, "?q=new+search&online=1&sort=ping");
+  assert.match(ui.document.querySelector('[role="alert"]')?.textContent ?? "", /Could not save filters/);
+
+  await ui.selectSort("updated");
+  assert.equal(ui.request(2).sort, ui.ServerSort.RECENTLY_UPDATED);
+  assert.match(ui.document.querySelector('[role="alert"]')?.textContent ?? "", /Could not save filters/);
+
+  write.mock.restore();
+  await act(async () => ui.radio("Online", false).click());
+  assert.equal(ui.document.querySelector('[role="alert"]'), null);
+  assert.equal(ui.request(3).online, false);
+  assert.equal(JSON.parse(ui.localStorage.getItem("dashboard_filters")).query, "new search");
+});
+
+test("a failed reset keeps default filters in the current history entry and can be retried", { timeout: 5000 }, async (t) => {
+  const stored = JSON.stringify({ query: "saved", online: true });
+  const ui = await mount(t, "/?q=shared&online=0", JSON.parse(stored), true);
+  const remove = t.mock.method(ui.window.Storage.prototype, "removeItem", () => {
+    throw new ui.window.DOMException("Storage is blocked", "SecurityError");
+  });
+
+  await ui.type("pending reset draft");
+  await act(async () => ui.button("Reset filters").click());
+  await ui.tick(400);
+  assert.equal(ui.window.location.search, "");
+  assert.equal(ui.search().value, "");
+  assert.equal(ui.radio("Online", null).getAttribute("aria-checked"), "true");
+  assert.equal(ui.request(1).query, undefined);
+  assert.equal(ui.request(1).online, undefined);
+  assert.equal(ui.localStorage.getItem("dashboard_filters"), stored);
+  assert.match(ui.document.querySelector('[role="alert"]')?.textContent ?? "", /Previously saved filters may reappear/);
+
+  await act(async () => ui.document.querySelector('nav a[href="/"]').click());
+  assert.equal(ui.window.location.search, "");
+  assert.equal(ui.search().value, "");
+  assert.match(ui.document.querySelector('[role="alert"]')?.textContent ?? "", /Could not clear saved filters/);
+
+  await ui.go("/server/synthetic");
+  await ui.back();
+  assert.equal(ui.window.location.search, "");
+  assert.equal(ui.search().value, "");
+  assert.match(ui.document.querySelector('[role="alert"]')?.textContent ?? "", /Could not clear saved filters/);
+
+  await ui.go("/");
+  assert.equal(ui.search().value, "saved");
+  await ui.back();
+  assert.equal(ui.search().value, "");
+
+  remove.mock.restore();
+  await act(async () => ui.button("Reset filters").click());
+  assert.equal(ui.document.querySelector('[role="alert"]'), null);
+  assert.equal(ui.localStorage.getItem("dashboard_filters"), null);
+});
+
+test("a failed save when removing the last filter does not restore stale saved filters", { timeout: 5000 }, async (t) => {
+  const ui = await mount(t, "/?online=1", { online: true });
+  t.mock.method(ui.window.Storage.prototype, "setItem", () => {
+    throw new ui.window.DOMException("Storage is blocked", "SecurityError");
+  });
+
+  await act(async () => ui.radio("Online", null).click());
+  assert.equal(ui.window.location.search, "");
+  assert.equal(ui.radio("Online", null).getAttribute("aria-checked"), "true");
+  assert.equal(ui.request(1).online, undefined);
+  assert.match(ui.document.querySelector('[role="alert"]')?.textContent ?? "", /Could not save filters/);
+});
 
 test("selecting a sort shares it with the filters and retries opaque continuations until the search changes", { timeout: 5000 }, async (t) => {
   const ui = await mount(t, "/?q=old&mods=0");

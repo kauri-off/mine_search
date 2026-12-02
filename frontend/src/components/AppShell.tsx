@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import { LayoutDashboard, BarChart3, Users, Cpu, Menu, X, ExternalLink, LogOut, Search, Keyboard } from "lucide-react";
 import { cn } from "@/cn";
 import { logout } from "@/api/client";
@@ -27,6 +27,8 @@ interface SidebarProps {
 
 const Sidebar = ({ onClose, onSearch, onHelp }: SidebarProps) => {
   const { t } = useTranslation();
+  const { pathname, search, hash, state } = useLocation();
+  const preserveDashboardLocation = pathname === "/" && state != null;
   const links = [
     { to: "/", label: t.dashboard.title, icon: LayoutDashboard },
     { to: "/stats", label: t.stats.title, icon: BarChart3 },
@@ -62,7 +64,14 @@ const Sidebar = ({ onClose, onSearch, onHelp }: SidebarProps) => {
 
       <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
         {links.map(({ to, label, icon: Icon }) => (
-          <NavLink key={to} to={to} end={to === "/"} className={navLinkClass} onClick={onClose}>
+          <NavLink
+            key={to}
+            to={to === "/" && preserveDashboardLocation ? { pathname, search, hash } : to}
+            end={to === "/"}
+            state={to === "/" && preserveDashboardLocation ? state : undefined}
+            className={navLinkClass}
+            onClick={onClose}
+          >
             <Icon className="w-4 h-4 shrink-0" />
             {label}
           </NavLink>
