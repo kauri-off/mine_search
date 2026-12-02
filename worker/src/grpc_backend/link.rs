@@ -108,6 +108,7 @@ impl GrpcSink {
                 result_id: result_id.clone(),
             })),
         };
+        // See docs/adr/0006-durable-worker-results.md#delivery-and-acknowledgment
         self.outbox.add(&result_id, msg.clone()).await;
         let delivered = match self.link.sender() {
             Some(tx) => tx.send_timeout(msg, SEND_TIMEOUT).await.is_ok(),

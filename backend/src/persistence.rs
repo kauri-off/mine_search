@@ -32,6 +32,7 @@ const PRUNE_SQL: &str = "DELETE FROM player_count_snapshots \
          LIMIT 1 OFFSET 99 \
      )";
 
+// See docs/adr/0006-durable-worker-results.md#delivery-and-acknowledgment
 const PROCESSED_RETENTION_HOURS: i64 = 48;
 
 const RETRY_ATTEMPTS: usize = 3;

@@ -130,6 +130,7 @@ impl WorkerRegistry {
         Ok(())
     }
 
+    // See docs/adr/0004-worker-control-and-reporting.md#worker-initiated-control
     pub async fn mark_offline(&self, id: &str, session: &CommandSender) {
         if let Some(h) = self.workers.write().await.get_mut(id)
             && h.owned_by(session)
@@ -177,6 +178,7 @@ impl WorkerRegistry {
 
         let registry = self.clone();
         let id = id.to_owned();
+        // See docs/adr/0004-worker-control-and-reporting.md#worker-initiated-control
         tokio::spawn(async move {
             let _guard = guard;
             edit.persist(&registry.db, &id).await?;

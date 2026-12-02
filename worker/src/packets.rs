@@ -6,6 +6,7 @@ use mc_protocol::{
 };
 use tokio::io::{AsyncRead, AsyncReadExt};
 
+// See docs/adr/0008-minecraft-probe-compatibility.md#frame-limits-and-login-compatibility
 pub const MAX_FRAME_LEN: usize = 128 * 1024;
 
 pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> anyhow::Result<RawPacket> {
@@ -78,6 +79,7 @@ pub mod c2s {
     }
 
     impl LoginStart {
+        // See docs/adr/0008-minecraft-probe-compatibility.md#frame-limits-and-login-compatibility
         pub fn raw_by_protocol(&self, protocol: i32) -> Result<RawPacket, PacketError> {
             if protocol >= 764 {
                 UncompressedPacket::from_packet(self)?.to_raw_packet()

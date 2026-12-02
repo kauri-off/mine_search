@@ -61,6 +61,7 @@ pub fn parse_join_status(s: &str) -> Option<JoinStatus> {
     }
 }
 
+// See docs/adr/0003-catalog-api-contract.md#filtering-sorting-and-export
 #[macro_export]
 macro_rules! apply_server_filters {
     ($query:expr, $filters:expr) => {{

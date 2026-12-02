@@ -1,6 +1,7 @@
 ALTER TABLE servers ALTER COLUMN join_status DROP DEFAULT;
 DROP INDEX idx_servers_join_status;
 
+-- See docs/adr/0003-catalog-api-contract.md#operator-classifications
 ALTER TYPE join_status RENAME TO join_status_old;
 CREATE TYPE join_status AS ENUM ('undetermined', 'spoofable', 'whitelist', 'password', 'modded');
 

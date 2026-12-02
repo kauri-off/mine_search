@@ -113,6 +113,7 @@ impl Log {
             .write_all(&record)
             .and_then(|()| if sync { self.file.sync_data() } else { Ok(()) });
         if let Err(e) = written {
+            // See docs/adr/0006-durable-worker-results.md#journal-consistency
             self.needs_rewrite = self.file.set_len(self.len).is_err();
             return Err(e);
         }
@@ -122,6 +123,7 @@ impl Log {
         Ok(())
     }
 
+    // See docs/adr/0006-durable-worker-results.md#delivery-and-acknowledgment
     fn append_ack(&mut self, id: &str) {
         if let Err(e) = self.append(OP_ACK, 0, id, &[], false) {
             self.needs_rewrite = true;
@@ -187,6 +189,7 @@ impl Outbox {
         })
     }
 
+    // See docs/adr/0006-durable-worker-results.md#journal-consistency
     pub async fn add(&self, id: &str, msg: WorkerMessage) {
         let inner = self.inner.clone();
         let id = id.to_string();
@@ -242,6 +245,7 @@ impl Inner {
     fn add(&self, id: &str, msg: WorkerMessage) {
         let now = SystemTime::now();
         let bytes = msg.encode_to_vec();
+        // See docs/adr/0006-durable-worker-results.md#journal-consistency
         let mut log = lock(&self.log);
         let evicted = {
             let mut entries = lock(&self.entries);
@@ -378,6 +382,7 @@ impl Inner {
                 }
             }
             Err(e) => {
+                // See docs/adr/0006-durable-worker-results.md#journal-consistency
                 log.records_since_compact = 0;
                 log.bytes_since_compact = 0;
                 warn!("outbox: compaction failed: {e}");
@@ -423,6 +428,7 @@ fn compact_to_disk(
     })
 }
 
+// See docs/adr/0006-durable-worker-results.md#journal-consistency
 fn encode_record(op: u8, created_secs: u64, id: &str, payload: &[u8]) -> Vec<u8> {
     let mut buf = Vec::with_capacity(1 + 8 + 4 + id.len() + 4 + payload.len());
     buf.push(op);

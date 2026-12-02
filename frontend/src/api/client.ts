@@ -312,6 +312,7 @@ export interface WorkerConfigInput {
   search_filter: ServerFilterValue;
 }
 
+// See docs/adr/0004-worker-control-and-reporting.md#update-targets-and-discovery-filters
 const toProtoFilter = (f: ServerFilterValue): ServerFilter =>
   ({
     online: f.online ?? undefined,
@@ -372,6 +373,7 @@ export const workerApi = {
       },
     }),
 
+  // See docs/adr/0004-worker-control-and-reporting.md#worker-initiated-control
   setWorkerName: (workerId: string, name: string) =>
     client.setWorkerName({ workerId, name: name.trim() || undefined }),
 

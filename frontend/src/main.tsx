@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./index.css";
 import App from "./App.tsx";
 
+// See docs/adr/0005-browser-deployment-and-protocol-adapter.md#recover-tabs-after-an-asset-deployment
 window.addEventListener("vite:preloadError", () => {
   const key = "vite:lastPreloadReload";
   const last = Number(sessionStorage.getItem(key) ?? 0);

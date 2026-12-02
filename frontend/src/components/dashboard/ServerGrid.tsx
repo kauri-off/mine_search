@@ -58,6 +58,7 @@ const VirtualGrid = ({
   const cols = useColumns();
   const rowCount = Math.ceil(servers.length / cols);
 
+  // See docs/adr/0005-browser-deployment-and-protocol-adapter.md#adapt-generated-types-at-the-browser-api-boundary
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: rowCount,

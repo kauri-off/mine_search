@@ -1,6 +1,8 @@
+# See docs/adr/0004-worker-control-and-reporting.md#worker-initiated-control
 [database]
 url = "postgres://user:change_me@postgres-container/mine_search_db"
 
+# See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#grpc-and-authentication
 [backend]
 password   = "change_me"
 jwt_secret = ""

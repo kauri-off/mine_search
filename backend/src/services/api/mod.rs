@@ -68,6 +68,7 @@ fn session_remaining(claims: &Claims) -> Duration {
     Duration::from_secs((claims.exp as u64).saturating_sub(now))
 }
 
+// See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#grpc-and-authentication
 fn until_session_expires<T: Send + 'static>(
     stream: impl Stream<Item = Result<T, Status>> + Send + 'static,
     claims: &Claims,
@@ -91,6 +92,7 @@ impl Api for ApiService {
         empty()
     }
 
+    // See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#database-and-stack-updates
     async fn trigger_update(&self, request: Request<Empty>) -> Reply<Empty> {
         auth::require_session(&request)?;
         Err(Status::unimplemented(

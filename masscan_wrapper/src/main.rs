@@ -8,6 +8,7 @@ use tonic::{
 };
 
 const DEFAULT_PORT: u16 = 25565;
+// See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#grpc-and-authentication
 const BATCH_SIZE: usize = 5000;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 

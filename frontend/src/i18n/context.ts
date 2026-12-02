@@ -9,6 +9,7 @@ const STORAGE_KEY = "lang";
 
 export const TRANSLATIONS: Record<Language, Translations> = { en, ru };
 
+// See docs/adr/0005-browser-deployment-and-protocol-adapter.md#adapt-generated-types-at-the-browser-api-boundary
 export function detectLanguage(): Language {
   const isLanguage = (v: string | null): v is Language =>
     v !== null && Object.hasOwn(TRANSLATIONS, v);

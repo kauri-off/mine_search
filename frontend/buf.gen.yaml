@@ -1,3 +1,4 @@
+# See docs/adr/0001-build-images-and-generate-shared-bindings.md#protocol-bindings
 version: v2
 plugins:
   - local: protoc-gen-es
