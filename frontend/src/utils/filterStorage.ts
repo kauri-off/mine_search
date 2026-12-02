@@ -34,20 +34,22 @@ export function loadFilters(): Filters {
   }
 }
 
-export function saveFilters(filters: Filters): void {
+export function saveFilters(filters: Filters): boolean {
   try {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { limit: _limit, ...persistable } = filters;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(persistable));
+    return true;
   } catch {
-    return;
+    return false;
   }
 }
 
-export function clearFilters(): void {
+export function clearFilters(): boolean {
   try {
     localStorage.removeItem(STORAGE_KEY);
+    return true;
   } catch {
-    return;
+    return false;
   }
 }

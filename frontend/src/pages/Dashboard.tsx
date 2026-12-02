@@ -21,6 +21,8 @@ import type { JoinStatus } from "@/types";
 const toolbarButton =
   "flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium bg-surface border border-border text-slate-400 hover:text-slate-200 hover:border-border-hover";
 
+type FilterPersistenceError = "saveError" | "resetError";
+
 const DashboardView = () => {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
@@ -35,7 +37,9 @@ const DashboardView = () => {
   const exportRequest = useRef<AbortController | null>(null);
   const exportHintId = useId();
 
-  const { key } = useLocation();
+  const { key, state } = useLocation();
+  const filterPersistenceError: FilterPersistenceError | undefined = state?.filterPersistenceError;
+  const persistenceWarning = filterPersistenceError && t.filters[filterPersistenceError];
   const navigationType = useNavigationType();
   const [queryDraft, setQueryDraft] = useState<string | null>(null);
   const [syncedLocation, setSyncedLocation] = useState({ key, query: filters.query });
@@ -49,8 +53,10 @@ const DashboardView = () => {
   const patchFilters = (patch: Partial<Filters>) => {
     const current = new URLSearchParams(window.location.search);
     const next = { ...paramsToFilters(current), ...patch };
-    saveFilters(next);
-    setParams(filtersToParams(next, parseServerSort(current.get("sort"))), { replace: true });
+    const saved = saveFilters(next);
+    setParams(filtersToParams(next, parseServerSort(current.get("sort"))), {
+      replace: true, state: saved ? null : { filterPersistenceError: "saveError" },
+    });
   };
 
   const commitQuery = useEffectEvent((value: string) => {
@@ -71,9 +77,11 @@ const DashboardView = () => {
   }, [queryDraft]);
 
   const resetFilters = () => {
-    clearFilters();
+    const cleared = clearFilters();
     setQueryDraft(null);
-    setParams(filtersToParams(DEFAULT_FILTERS, explicitSort), { replace: true });
+    setParams(filtersToParams(DEFAULT_FILTERS, explicitSort), {
+      replace: true, state: cleared ? null : { filterPersistenceError: "resetError" },
+    });
   };
 
   useLayoutEffect(() => () => exportRequest.current?.abort(), []);
@@ -134,6 +142,7 @@ const DashboardView = () => {
 
   const allServers = useMemo(() => data?.pages.flatMap((page) => page.servers) ?? [], [data]);
   const filtersActive = !areFiltersDefault(filters);
+  const canResetFilters = filtersActive || !!filterPersistenceError;
   const queryPending = queryDraft !== null && (queryDraft.trim() || null) !== filters.query;
 
   const copyLink = async () => {
@@ -143,7 +152,7 @@ const DashboardView = () => {
 
   const sidebarProps = {
     filters: { ...filters, query: queryDraft ?? filters.query },
-    filtersActive,
+    canReset: canResetFilters,
     onBoolChange: (field: BoolFilterKey, value: boolean | null) => patchFilters({ [field]: value }),
     onJoinStatusChange: (value: JoinStatus | null) => patchFilters({ join_status: value }),
     onQueryChange: setQueryDraft,
@@ -162,7 +171,7 @@ const DashboardView = () => {
       </div>
 
       <Drawer isOpen={showMobileFilters} onClose={() => setShowMobileFilters(false)} label={t.filters.label}>
-        <FilterSidebar {...sidebarProps} onClose={() => setShowMobileFilters(false)} />
+        <FilterSidebar {...sidebarProps} persistenceWarning={persistenceWarning} onClose={() => setShowMobileFilters(false)} />
       </Drawer>
 
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
@@ -183,7 +192,7 @@ const DashboardView = () => {
                   <SlidersHorizontal className="w-3.5 h-3.5" />
                   {t.filters.label}
                 </button>
-                {filtersActive && (
+                {canResetFilters && (
                   <button type="button" onClick={resetFilters} aria-label={t.filters.reset} className="p-2 text-slate-400 hover:text-slate-200">
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -192,7 +201,7 @@ const DashboardView = () => {
               <select
                 aria-label={t.dashboard.sort}
                 value={sort}
-                onChange={(event) => setParams(filtersToParams(filters, parseServerSort(event.target.value)), { replace: true })}
+                onChange={(event) => setParams(filtersToParams(filters, parseServerSort(event.target.value)), { replace: true, state })}
                 className="px-3 py-2 rounded-lg text-sm font-medium bg-surface border border-border text-slate-300 hover:border-border-hover"
               >
                 {SERVER_SORT_OPTIONS.map((option) => <option key={option} value={option}>{t.dashboard.sortOptions[option]}</option>)}
@@ -255,6 +264,11 @@ const DashboardView = () => {
             </div>
           </div>
           <p id={exportHintId} className="mt-2 mb-4 text-xs text-muted sm:text-right">{t.dashboard.exportHint}</p>
+          {persistenceWarning && (
+            <p role="alert" className={cn("mb-4 text-sm text-amber-400", showMobileFilters && "hidden md:block")}>
+              {persistenceWarning}
+            </p>
+          )}
         </div>
 
         <ServerGrid
@@ -285,7 +299,8 @@ const DashboardView = () => {
 
 export const Dashboard = () => {
   const [params] = useSearchParams();
-  if (!hasFilterParams(params) && !parseServerSort(params.get("sort"))) {
+  const { state } = useLocation();
+  if (!state?.filterPersistenceError && !hasFilterParams(params) && !parseServerSort(params.get("sort"))) {
     const stored = loadFilters();
     if (!areFiltersDefault(stored)) {
       return <Navigate replace to={{ search: filtersToParams(stored).toString() }} />;

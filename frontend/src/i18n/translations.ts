@@ -112,6 +112,8 @@ export interface Translations {
       has_none_players: string;
     };
     reset: string;
+    saveError: string;
+    resetError: string;
     triState: {
       all: string;
       yes: string;

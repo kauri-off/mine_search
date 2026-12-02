@@ -112,6 +112,8 @@ export const en: Translations = {
       has_none_players: "Unclassified",
     },
     reset: "Reset filters",
+    saveError: "Could not save filters. Your changes apply in this tab. Previously saved filters may reappear on a new visit.",
+    resetError: "Could not clear saved filters. This tab uses default filters. Previously saved filters may reappear on a new visit.",
     triState: { all: "All", yes: "Yes", no: "No" },
   },
   copyButton: {
