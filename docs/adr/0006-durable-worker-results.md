@@ -8,9 +8,9 @@ Worker connectivity and database writes can fail independently. Assign stable UU
 
 Replay unacknowledged IDs on reconnect and during periodic sweeps. The backend’s bounded writer queue can reject a result when it fills. Pacing replays in 256-result batches with 250 ms between full batches reduces queue pressure. An acknowledgment can arrive after a replay batch collects its IDs, so the sender rechecks that each entry is still pending.
 
-Claim the result ID in `processed_results` in the same transaction as the database write. A completed transaction can be acknowledged even if a replay or a removed server leads to no changed row. Replaying a committed ID skips the mutation, including append-only player-count snapshots. An acknowledgment permits the worker to remove the pending entry. The worker appends an acknowledgment record without a dedicated disk sync. If that record is lost during a crash, the result can replay safely within the backend’s deduplication window.
+The backend discards reports with an omitted, empty, or whitespace-only result ID without acknowledging them. The worker session stays open for subsequent reports. Upgrade remote workers that predate the durable outbox before upgrading the backend.
 
-The backend currently accepts reports with an empty result ID for compatibility. Those reports bypass deduplication and receive no acknowledgment.
+Claim the result ID in `processed_results` in the same transaction as the database write. A completed transaction can be acknowledged even if a replay or a removed server leads to no changed row. Replaying a committed ID skips the mutation, including append-only player-count snapshots. An acknowledgment permits the worker to remove the pending entry. The worker appends an acknowledgment record without a dedicated disk sync. If that record is lost during a crash, the result can replay safely within the backend’s deduplication window.
 
 The indexed ledger prunes immediately on backend startup and then hourly. The 48-hour backend retention exceeds the worker’s 24-hour outbox maximum age. Review both values together when changing either window.
 

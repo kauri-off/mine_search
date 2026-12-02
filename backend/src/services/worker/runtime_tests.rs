@@ -428,11 +428,33 @@ async fn runtime_result_persists_before_ack() {
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL"]
+async fn runtime_blank_result_ids_are_dropped_without_closing_session() {
+    let runtime = Runtime::start().await;
+    let mut worker = runtime.session(None).await;
+    let mut events = runtime.state.events.subscribe();
+    let blank_id = " \t\u{2003}";
+    let valid_id = "ed1e944c-0acb-433a-a466-3c2843cb519e";
+
+    worker.result("").await;
+    worker.result(blank_id).await;
+    worker.result(valid_id).await;
+    worker.ack(valid_id).await;
+    worker.finish().await;
+
+    let server_id = runtime.stored_result(valid_id).await.assert_committed();
+    assert!(!runtime.stored_result("").await.claimed);
+    assert!(!runtime.stored_result(blank_id).await.claimed);
+    assert_eq!(events.try_recv(), Ok(server_id));
+    assert_eq!(events.try_recv(), Err(TryRecvError::Empty));
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
 async fn runtime_lost_ack_replays_once() {
     let runtime = Runtime::start().await;
     let worker = runtime.session(None).await;
     let mut events = runtime.state.events.subscribe();
-    let result_id = "runtime-lost-ack";
+    let result_id = "0c3fd891-cbb2-4819-8022-e8cf78d16b57";
 
     runtime
         .while_writes_blocked(SNAPSHOTS, async {

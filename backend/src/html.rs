@@ -234,11 +234,13 @@ mod tests {
 
     #[test]
     fn legacy_reset_and_format_codes() {
-        let html = legacy_to_html("§lbold§rplain");
-        assert!(html.contains("font-weight: bold;"));
-        let plain = html.rsplit("plain").next().unwrap_or("");
-        assert!(!plain.contains("font-weight: bold;"));
-        assert!(html.contains(">bold</span>") && html.contains(">plain</span>"));
+        assert_eq!(
+            legacy_to_html("§c§lbold§rplain"),
+            concat!(
+                "<span style=\"font-weight: bold;color: #FF5555; \">bold</span>",
+                "<span style=\"color: #FFFFFF; \">plain</span>",
+            )
+        );
     }
 
     #[test]
@@ -276,7 +278,7 @@ mod tests {
             "text": "",
             "color": "red",
             "bold": true,
-            "extra": [{"text": "a"}, {"text": "b", "bold": false, "color": "blue"}]
+            "extra": [[{"text": "a"}, [{"text": "b", "bold": false, "color": "blue"}]]]
         }));
         let span = |t: &str| {
             html.split("<span")

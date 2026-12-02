@@ -1,4 +1,4 @@
-use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 #[derive(Debug, Serialize)]
@@ -11,23 +11,22 @@ pub enum ChatObject {
 
 impl<'de> Deserialize<'de> for ChatObject {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(deserializer)?;
-        match &value {
-            Value::Array(items) => items
-                .iter()
-                .map(ChatObject::deserialize)
-                .collect::<Result<Vec<_>, _>>()
-                .map(ChatObject::Array)
-                .map_err(D::Error::custom),
-            Value::Object(_) => Ok(ChatComponentObject::deserialize(&value)
-                .map(|component| ChatObject::Object(Box::new(component)))
-                .unwrap_or(ChatObject::JsonPrimitive(value))),
-            _ => Ok(ChatObject::JsonPrimitive(value)),
-        }
+        Value::deserialize(deserializer).map(Self::from_value)
     }
 }
 
 impl ChatObject {
+    fn from_value(value: Value) -> Self {
+        match value {
+            Value::Array(items) => Self::Array(items.into_iter().map(Self::from_value).collect()),
+            Value::Object(_) => match ChatComponentObject::deserialize(&value) {
+                Ok(component) => Self::Object(Box::new(component)),
+                Err(_) => Self::JsonPrimitive(value),
+            },
+            primitive => Self::JsonPrimitive(primitive),
+        }
+    }
+
     pub fn get_motd(&self) -> String {
         let mut raw = String::new();
         self.push_text(&mut raw);
@@ -120,26 +119,57 @@ mod tests {
     }
 
     #[test]
-    fn deeply_nested_arrays_parse_in_linear_passes() {
-        let mut value = json!(0);
-        for _ in 0..60 {
-            let mut level = vec![Value::Null; 13];
-            level.push(value);
-            level.push(json!(0));
-            value = Value::Array(level);
+    fn nested_arrays_keep_leaf_storage_at_different_scales() {
+        for (depth, width) in [(1, 8), (16, 32), (60, 128)] {
+            let leaves: Vec<_> = (0..width).map(|i| format!("§a[{i}]").repeat(16)).collect();
+            let expected_motd = leaves
+                .iter()
+                .map(|leaf| leaf.replace("§a", ""))
+                .collect::<String>();
+            let original_storage: Vec<_> = leaves.iter().map(|leaf| leaf.as_ptr()).collect();
+            let mut value = Value::Array(leaves.into_iter().map(Value::String).collect());
+            for _ in 0..depth {
+                value = Value::Array(vec![Value::Null, value, json!(false)]);
+            }
+            let chat: ChatObject = serde_json::from_value(value).unwrap();
+            let mut current = &chat;
+            for _ in 0..depth {
+                let ChatObject::Array(children) = current else {
+                    panic!("expected a nested array");
+                };
+                assert!(matches!(
+                    children[0],
+                    ChatObject::JsonPrimitive(Value::Null)
+                ));
+                assert!(matches!(
+                    children[2],
+                    ChatObject::JsonPrimitive(Value::Bool(false))
+                ));
+                current = &children[1];
+            }
+            let ChatObject::Array(children) = current else {
+                panic!("expected an array of leaves");
+            };
+            assert_eq!(children.len(), width);
+            for (i, (child, original)) in children.iter().zip(original_storage).enumerate() {
+                let ChatObject::JsonPrimitive(Value::String(leaf)) = child else {
+                    panic!("expected a string leaf");
+                };
+                assert_eq!(
+                    leaf.as_ptr(),
+                    original,
+                    "leaf {i} was copied at depth {depth}"
+                );
+            }
+            assert_eq!(chat.get_motd(), expected_motd);
         }
-        let started = std::time::Instant::now();
-        assert_eq!(motd(value), "");
-        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 
     #[test]
     fn invalid_component_falls_back_to_primitive() {
-        let value = json!({"text": 5});
-        assert!(matches!(
-            serde_json::from_value::<ChatObject>(value).unwrap(),
-            ChatObject::JsonPrimitive(_)
-        ));
+        let value = json!({"text": 5, "extra": [["nested"]]});
+        let chat: ChatObject = serde_json::from_value(value.clone()).unwrap();
+        assert!(matches!(chat, ChatObject::JsonPrimitive(raw) if raw == value));
     }
 
     #[test]
