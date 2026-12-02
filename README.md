@@ -1,244 +1,77 @@
-# <img src="frontend/public/favicon.png" width="32" height="32"> MineSearch
+# MineSearch
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+MineSearch indexes Minecraft servers and player names. Use the web panel to
+search the catalog, inspect server details and manage workers.
 
-**MineSearch** is a powerful search engine for Minecraft servers. It scans and indexes active servers and nicknames so you can easily find a server and analyze its data.
+## Quick start
 
-> [!CAUTION]
-> RUNNING THE WORKER MAY RESULT IN YOUR SERVER BEING BLOCKED DUE TO ABUSIVE SCANNING ACTIVITIES. MAKE SURE YOU UNDERSTAND THE RISKS INVOLVED.
-
-# Installation
-
-## Prerequisites
-
-- [Docker](https://docs.docker.com/get-docker/) with Docker Compose
-
-## 1. Clone the repository
+Install Docker with Compose. For a fresh deployment, create the local config files.
 
 ```bash
 git clone https://github.com/kauri-off/mine_search.git
 cd mine_search
-```
 
-## 2. Configure environment
-
-Copy the example configs and fill in your values. The backend reads `config.toml`
-(`[database]` + `[backend]`). The worker reads `worker-data/worker.toml`
-(`[worker]`) and rewrites it when retuned from the UI. Its pending results live
-in `worker-data/outbox.log`. The backend stores accepted names and settings in
-PostgreSQL and replays them when the same worker ID reconnects.
-
-```bash
-cp config.example.toml config.toml
+install -m 600 config.example.toml config.toml
+install -m 600 .env.example .env
 mkdir -m 700 worker-data
 install -m 600 worker.example.toml worker-data/worker.toml
-cp .env.example .env
 ```
 
-Generate a separate random value (`openssl rand -hex 32`) for each secret below. Do not start the stack with the `change_me` placeholders.
+Replace the `change_me` values and set a stable JWT secret. Use `openssl rand -hex 32`
+to generate a separate value for each secret, then reuse it wherever the table
+requires a match.
 
-Edit `config.toml` — set `[database].url`, `[backend].password`, `[backend].jwt_secret`, `[backend].worker_token`, and `[backend].watchtower_token`.
-Edit `worker-data/worker.toml` — set `[worker].backend_url` and `[worker].token` (the token must match `[backend].worker_token`).
-Edit `.env` — set `POSTGRES_PASSWORD` (matching `[database].url`) and `WATCHTOWER_HTTP_API_TOKEN` (matching `[backend].watchtower_token`), plus `MINESEARCH_UID`/`MINESEARCH_GID` to the output of `id -u` / `id -g`.
+| File | Settings |
+| --- | --- |
+| `config.toml` | Set `[backend].password`, `jwt_secret`, `worker_token` and `watchtower_token`. Match `[database].url` to the `POSTGRES_*` values in `.env`. |
+| `worker-data/worker.toml` | Match `[worker].token` to `[backend].worker_token`. The example `backend_url` works for the bundled worker. |
+| `.env` | Set `POSTGRES_PASSWORD`, match `WATCHTOWER_HTTP_API_TOKEN` to `[backend].watchtower_token`, and set `MINESEARCH_UID` and `MINESEARCH_GID` to `id -u` and `id -g` for the account that owns the config files and `worker-data/`. |
 
-The backend and worker run as `MINESEARCH_UID` and `MINESEARCH_GID`. That user must be able to read `config.toml` and own the writable `worker-data/` directory and its files. Keep the directory private with mode `0700` and the config files with `chmod 600 config.toml worker-data/worker.toml`. Compose mounts the entire `worker-data/` directory, so keep its contents limited to files the worker needs.
-
-> [!IMPORTANT]
-> The `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` values in `.env` are only applied **on first container creation**. If you change the password after the database volume already exists, you must update it manually inside the container:
->
-> ```sql
-> ALTER ROLE <user> WITH PASSWORD 'new_password';
-> ```
-
-## 3. Start
+To limit access to this machine, set `APP_BIND` and `WORKER_GRPC_BIND` to
+`127.0.0.1` in `.env` before starting.
 
 ```bash
 docker compose up -d
 ```
 
-The backend automatically runs any pending database migrations on startup. The app will be available at `http://localhost:8080`.
+The backend applies database migrations on startup. Open [the web panel](http://localhost:8080)
+and sign in with `[backend].password`.
 
-If your worker already uses `worker-data/`, upgrade with `git pull && docker compose pull && docker compose up -d`. If it still uses a top-level `worker.toml` and a Docker volume, migrate its data first.
+## Network access
 
-## Migrate an existing Compose worker
+| Port | Service | Bind variable |
+| --- | --- | --- |
+| `8080` | Web panel and gRPC-Web API | `APP_BIND` |
+| `50051` | Native gRPC for remote workers and the import CLI | `WORKER_GRPC_BIND` |
 
-Run the migration from the deployment directory after updating the checkout and before bringing up the new stack. Use the same Compose project name and any `-f` options you normally use. In a local override such as `docker-compose-local.yml`, remove the old worker mounts targeting `/app/data` and `/app/data/worker.toml` so Compose uses the new directory mount. Leave any separate mounts the worker still needs, such as a TLS CA.
+Compose publishes both ports on all interfaces over plaintext by default. For
+remote access, use HTTPS for the panel and follow the TLS settings for native
+gRPC in [nginx.conf](nginx.conf). Scan only networks you have permission to scan.
 
-Pause host and UI edits during the migration. If the old worker is still running, save its view of `worker.toml` before stopping it. A previous atomic host save can leave the container reading an older inode with newer worker-side edits. This comparison keeps both files private.
+## Updates and maintenance
 
-```bash
-worker_snapshot=$(mktemp)
-docker compose exec -T worker cat /app/data/worker.toml > "$worker_snapshot" &&
-  cmp ./worker.toml "$worker_snapshot"
-```
-
-If the files differ, review the copies privately. Use `export LEGACY_WORKER_CONFIG="$worker_snapshot"` if the container copy has the settings and worker ID you want to keep. You can also set `LEGACY_WORKER_CONFIG` to a merged copy. If the old container is already gone, set `LEGACY_WORKER_VOLUME` to the verified name of its existing Docker volume, usually `<project>_worker-data`.
-
-Run the following in Bash as the host account configured by `MINESEARCH_UID` and `MINESEARCH_GID`. It stages the existing config and outbox, then installs the directory after both copies succeed.
+For deployments already using `worker-data/`, update from the deployment directory.
 
 ```bash
-(
-  set -eu
-  umask 077
-  if [ -e ./worker-data ] || [ -L ./worker-data ]; then
-    printf 'worker-data already exists. Verify its contents before continuing.\n' >&2
-    exit 1
-  fi
-  worker_config=${LEGACY_WORKER_CONFIG:-./worker.toml}
-  test -s "$worker_config"
-
-  docker compose stop watchtower worker
-  legacy_volume=${LEGACY_WORKER_VOLUME:-}
-  if [ -z "$legacy_volume" ]; then
-    legacy_worker=$(docker compose ps -aq worker)
-    legacy_volume=$(docker inspect --format '{{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "/app/data")}}{{.Name}}{{end}}{{end}}' "${legacy_worker:?}")
-  fi
-  docker volume inspect "${legacy_volume:?}" >/dev/null
-  helper_image=$(docker compose config --images postgres)
-
-  staging=$(mktemp -d ./.worker-data-migrate.XXXXXX)
-  printf 'Staging worker data in %s\n' "$staging"
-  install -m 600 "$worker_config" "$staging/worker.toml"
-  docker run --rm --pull=never --network none --read-only --user 0:0 \
-    --mount "type=volume,source=$legacy_volume,target=/legacy,readonly" \
-    --entrypoint sh "$helper_image" -eu -c '
-      if [ -e /legacy/outbox.log ] || [ -L /legacy/outbox.log ]; then
-        test -f /legacy/outbox.log
-        cat /legacy/outbox.log
-      fi
-    ' > "$staging/outbox.log"
-  mv -T -n -- "$staging" ./worker-data
-  test ! -d "$staging"
-)
+git pull && docker compose pull && docker compose up -d
 ```
 
-If you stored files referenced by `worker.toml` directly in the old volume, copy them into `worker-data/` at the same relative paths before starting. Then run `docker compose pull && docker compose up -d` and confirm the worker reconnects with its existing ID and settings.
+Keep `worker-data/` writable by the worker. It stores `worker.toml` and pending
+results in `outbox.log`. The backend restores saved worker settings when the same
+worker ID reconnects.
 
-The old config, Docker volume, and any outbox recovery files in that volume remain available. Once the worker starts on the new layout, `worker-data/` holds the current config and queue. Keep that directory mount if you roll back images or Compose settings. Restoring the old split mounts requires stopping the worker and copying the current config and outbox back before restarting, since the originals are now a snapshot from before migration.
+PostgreSQL applies `POSTGRES_*` only when initializing the volume. To change the
+password on an existing volume, update the role with `ALTER ROLE` and keep `.env`
+and `config.toml` in sync.
 
-## Runtime tests
-
-CI runs the backend and worker runtime tests with loopback services and synthetic data, including historical database upgrades, result replay, and worker configuration persistence.
-
-The persistence test truncates tables. Use only a fresh, disposable database for these commands. From the repository root, run the following in Bash with Docker, Rust 1.93.1, and the PostgreSQL client development libraries (`libpq-dev` on Ubuntu).
-
-```bash
-(
-  set -e
-  test_db=$(docker run --rm --detach --publish 127.0.0.1::5432 \
-    --env POSTGRES_USER=minesearch_test \
-    --env POSTGRES_PASSWORD=minesearch_test \
-    --env POSTGRES_DB=minesearch_test \
-    postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42)
-  trap 'docker stop "$test_db" >/dev/null' EXIT
-
-  for attempt in {1..30}; do
-    docker exec "$test_db" pg_isready -h 127.0.0.1 -U minesearch_test -d minesearch_test >/dev/null && break
-    sleep 1
-  done
-  docker exec "$test_db" pg_isready -h 127.0.0.1 -U minesearch_test -d minesearch_test
-  db_address=$(docker port "$test_db" 5432/tcp)
-  test_database_url="postgresql://minesearch_test:minesearch_test@${db_address:?}/minesearch_test"
-
-  TEST_DATABASE_URL="$test_database_url" cargo test -p backend --locked runtime_ -- --ignored --test-threads=1
-  cargo test -p worker --locked runtime_
-  TEST_DATABASE_URL="$test_database_url" cargo test -p backend --locked persistence_and_queries_against_real_postgres
-)
-```
-
-## Network exposure
-
-| Port    | Purpose                                     | Default                     |
-| ------- | ------------------------------------------- | --------------------------- |
-| `8080`  | Web panel and gRPC-web API over plain HTTP  | All interfaces (`APP_BIND`) |
-| `50051` | Native gRPC for remote workers and `masscan_wrapper`, plaintext | All interfaces (`WORKER_GRPC_BIND`) |
-
-Neither port is encrypted by default, so passwords and tokens are sent in clear text. For anything beyond localhost, put HTTPS in front of `8080`, and either enable TLS on `50051` (mount a certificate and follow the comments in `nginx.conf`) or set `WORKER_GRPC_BIND=127.0.0.1` if you have no remote workers.
+[Import CLI source](masscan_wrapper/) for existing Masscan `-oG` results.
 
 ## Screenshots
 
-![Dashboard](dashboard.png)
-![Server Details](server.png)
-![Stats](stats.png)
-![Workers](workers.png)
+![MineSearch dashboard](dashboard.png)
 
-## masscan_wrapper
-
-> **Linux only** — `masscan` requires raw socket access and is only supported on Linux.
-
-`masscan_wrapper` is a CLI utility (written in Rust) that reads a `masscan` grepable output file and asks a chosen worker to scan the discovered IPs over gRPC.
-
-### Prerequisites
-
-- Linux
-- [Rust / Cargo](https://rustup.rs/) installed
-- [`masscan`](https://github.com/robertdavidgraham/masscan) installed (`sudo apt install masscan` or equivalent)
-
-### Build
-
-```bash
-cd masscan_wrapper
-cargo build --release
-# Binary will be at: ./target/release/masscan_wrapper
-```
-
-### Usage
-
-#### Step 1 — Scan for Minecraft servers with masscan
-
-Run `masscan` against your target IP range and save the results in grepable (`-oG`) format:
-
-```bash
-sudo masscan <range> -p25565 --rate 10000 -oG output.txt
-```
-
-Replace `<range>` with the IP range you want to scan, e.g. `10.0.0.0/8`.
-
-#### Step 2 — Import results into the API
-
-```bash
-./target/release/masscan_wrapper \
-  --endpoint https://example.com:50051 \
-  --password <your-password> \
-  --worker <worker-id> \
-  --file output.txt
-```
-
-| Flag         | Short | Description                                                        |
-| ------------ | ----- | ------------------------------------------------------------------ |
-| `--endpoint` | `-e`  | Native gRPC endpoint (e.g. `https://example.com:50051`), not `8080` |
-| `--password` | `-p`  | API login password                                                 |
-| `--worker`   | `-w`  | ID of the worker that should run the scans                         |
-| `--file`     | `-f`  | Path to the masscan `-oG` output file                              |
-
-The password is visible to other local users in the process list while the tool runs.
-
-The tool will:
-
-1. Log in to the API using the provided password.
-2. Parse the masscan output file and extract all discovered IPs.
-3. Show you how many IPs were found and prompt for confirmation before importing.
-4. Send the IP list to the backend for the chosen worker to scan.
-
-#### Example session
-
-```
-[*] Connecting to https://example.com:50051...
-[*] Logging in...
-[+] Logged in successfully.
-[*] Reading masscan output from output.txt...
-[+] Found 42 IPs.
-
-Add these 42 IP(s) to https://example.com:50051? [y/N] y
-[*] Done.
-```
-
-### Notes
-
-- The wrapper expects masscan output in **grepable format** (`-oG`). Other output formats (JSON, XML, binary) are not supported.
-- Masscan must be run as **root** (or with `sudo`) because it requires raw socket access.
-- Rate (`--rate`) controls packets per second — adjust based on your network and target. High rates may trigger network alarms or cause packet loss.
+[Server details](server.png) · [Statistics](stats.png) · [Workers](workers.png)
 
 ## License
 
-This project is licensed under the GNU General Public License v3.0. See the [LICENSE](LICENSE) file for details.
+[GNU General Public License v3.0](LICENSE)
