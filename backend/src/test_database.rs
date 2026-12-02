@@ -1,141 +1,58 @@
-use diesel::{Connection, PgConnection, connection::SimpleConnection};
-use url::Url;
+use std::path::PathBuf;
 
-use crate::auth;
+use diesel::SqliteConnection;
+
+use crate::database::DatabaseWrapper;
 
 pub(crate) struct TestDatabase {
-    admin_url: Url,
-    name: String,
-    url: Url,
+    _directory: tempfile::TempDir,
+    path: PathBuf,
 }
 
 impl TestDatabase {
-    fn connect_to(url: &Url) -> Result<PgConnection, Box<dyn std::error::Error>> {
-        let mut conn = PgConnection::establish(url.as_str())?;
-        conn.batch_execute("SET statement_timeout = '10s'")?;
-        Ok(conn)
-    }
-
     pub(crate) fn create() -> Self {
-        let url = std::env::var("TEST_DATABASE_URL")
-            .expect("set TEST_DATABASE_URL to a disposable PostgreSQL URL with permission to create databases");
-        let url = Url::parse(&url).expect("TEST_DATABASE_URL must be a PostgreSQL connection URL");
-        Self::create_on(url)
-    }
-
-    fn create_on(mut admin_url: Url) -> Self {
-        admin_url
-            .query_pairs_mut()
-            .append_pair("connect_timeout", "5");
-        let name = format!(
-            "runtime_{}",
-            auth::generate_random_string(20).to_ascii_lowercase()
-        );
-        Self::connect_to(&admin_url)
-            .expect("connect to disposable PostgreSQL")
-            .batch_execute(&format!("CREATE DATABASE {name} TEMPLATE template0"))
-            .expect("create isolated runtime test database");
-        let mut url = admin_url.clone();
-        url.set_path(&name);
-        let query = admin_url
-            .query()
-            .unwrap_or_default()
-            .split('&')
-            .filter(|pair| !pair.is_empty())
-            .zip(admin_url.query_pairs())
-            .filter_map(|(raw, (key, _))| (key != "dbname").then_some(raw))
-            .collect::<Vec<_>>()
-            .join("&");
-        url.set_query(Some(&query));
-        Self {
-            admin_url,
-            name,
-            url,
-        }
-    }
-
-    pub(crate) fn connect(&self) -> PgConnection {
-        Self::connect_to(&self.url).expect("connect to isolated runtime test database")
-    }
-
-    pub(crate) fn url(&self) -> &str {
-        self.url.as_str()
-    }
-}
-
-impl Drop for TestDatabase {
-    fn drop(&mut self) {
-        let result = Self::connect_to(&self.admin_url).and_then(|mut conn| {
-            conn.batch_execute(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
-                .map_err(Into::into)
-        });
-        if let Err(error) = result {
-            if std::thread::panicking() {
-                eprintln!(
-                    "failed to drop runtime test database {}: {error}",
-                    self.name
-                );
-            } else {
-                panic!(
-                    "failed to drop runtime test database {}: {error}",
-                    self.name
-                );
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use diesel::{
-        RunQueryDsl,
-        dsl::{select, sql},
-        sql_types::Text,
-    };
-
-    use super::*;
-
-    #[test]
-    #[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
-    fn runtime_test_database_ignores_dbname_override_for_test_connection() {
-        let admin = TestDatabase::create();
-        let mut url = admin.url.clone();
-        let query = format!(
-            "{}&%64bname={}&dbname={}&options=-c%20search_path%3Dpublic",
-            url.query().unwrap(),
-            admin.name,
-            admin.name
-        );
-        url.set_path("missing_database");
-        url.set_query(Some(&query));
-        let database = TestDatabase::create_on(url);
-
-        let actual: String = select(sql::<Text>("current_database()"))
-            .get_result(&mut database.connect())
-            .unwrap();
-        assert_eq!(actual, database.name);
-        assert!(
-            database
-                .url
-                .query()
-                .unwrap()
-                .contains("options=-c%20search_path%3Dpublic")
-        );
-        assert!(
-            database
-                .url
-                .query_pairs()
-                .any(|(key, _)| key == "connect_timeout")
-        );
+        let directory = tempfile::tempdir().expect("create isolated database directory");
+        let path = directory.path().join("catalog.sqlite3");
+        let database = Self {
+            _directory: directory,
+            path,
+        };
+        DatabaseWrapper::migrate(database.path()).expect("migrate isolated SQLite database");
         database
-            .connect()
-            .batch_execute("CREATE TABLE fixture (id integer)")
-            .unwrap();
-        let admin_fixture: Option<String> = select(sql::<diesel::sql_types::Nullable<Text>>(
-            "to_regclass('fixture')::text",
-        ))
-        .get_result(&mut admin.connect())
-        .unwrap();
-        assert_eq!(admin_fixture, None);
     }
+
+    pub(crate) fn connect(&self) -> SqliteConnection {
+        DatabaseWrapper::open_connection(self.path()).expect("connect to isolated SQLite database")
+    }
+
+    pub(crate) fn path(&self) -> &str {
+        self.path.to_str().expect("test database path is UTF-8")
+    }
+}
+
+#[test]
+fn runtime_test_databases_are_isolated() {
+    use diesel::{RunQueryDsl, connection::SimpleConnection, dsl::sql, select, sql_types::Bool};
+
+    let first = TestDatabase::create();
+    let second = TestDatabase::create();
+    first
+        .connect()
+        .batch_execute("CREATE TABLE fixture (id INTEGER)")
+        .unwrap();
+    let has_fixture = || {
+        select(sql::<Bool>(
+            "EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'fixture')",
+        ))
+    };
+    assert!(
+        has_fixture()
+            .get_result::<bool>(&mut first.connect())
+            .unwrap()
+    );
+    assert!(
+        !has_fixture()
+            .get_result::<bool>(&mut second.connect())
+            .unwrap()
+    );
 }

@@ -1,3 +1,5 @@
+#![allow(clippy::redundant_field_names)]
+
 use diesel::{
     dsl::sql,
     prelude::*,
@@ -51,8 +53,8 @@ pub async fn get(db: &DatabaseWrapper) -> Result<StatsResponse, Status> {
             count(*) FILTER (WHERE is_crashed) AS crashed, \
             count(*) FILTER (WHERE requires_mods) AS mod_required, \
             count(*) FILTER (WHERE join_status = 'spoofable') AS spoofable, \
-            AVG(ping)::float8 AS avg_ping, \
-            COALESCE(SUM(octet_length(favicon)), 0)::int8 AS favicon_bytes \
+            AVG(ping) AS avg_ping, \
+            (SELECT COALESCE(SUM(octet_length(favicon)), 0) FROM icons) AS favicon_bytes \
          FROM servers",
     )
     .get_result(&mut conn)
@@ -77,10 +79,12 @@ pub async fn get(db: &DatabaseWrapper) -> Result<StatsResponse, Status> {
         .await
         .map_err(|e| db_err("versions", e))?;
 
-    let db_size_bytes = diesel::select(sql::<BigInt>("pg_database_size(current_database())"))
-        .get_result::<i64>(&mut conn)
-        .await
-        .map_err(|e| db_err("db size", e))?;
+    let db_size_bytes = diesel::select(sql::<BigInt>(
+        "(SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size())",
+    ))
+    .get_result::<i64>(&mut conn)
+    .await
+    .map_err(|e| db_err("db size", e))?;
 
     Ok(StatsResponse {
         total_servers: server_agg.total,

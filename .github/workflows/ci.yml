@@ -19,27 +19,10 @@ jobs:
     timeout-minutes: 45
     env:
       CARGO_TERM_COLOR: always
-    services:
-      postgres:
-        image: postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
-        env:
-          POSTGRES_USER: minesearch_test
-          POSTGRES_PASSWORD: minesearch_test
-          POSTGRES_DB: minesearch_test
-        ports:
-          - 127.0.0.1::5432
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U minesearch_test -d minesearch_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-
-      - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpq-dev
 
       - name: Install toolchain
         run: |
@@ -64,32 +47,12 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      - name: Test PostgreSQL dump importer
+        run: python3 -m unittest discover -s scripts
+
       - name: Check masscan_wrapper
         working-directory: masscan_wrapper
         run: cargo check --locked
-
-      - name: Validate backend and worker runtime
-        shell: bash
-        env:
-          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
-        run: |
-          export TEST_DATABASE_URL="postgresql://minesearch_test:minesearch_test@127.0.0.1:${POSTGRES_PORT:?}/minesearch_test"
-          results=$(mktemp)
-          trap 'rm -f -- "$results"' EXIT
-
-          run_selected_tests() {
-            local minimum=$1
-            shift
-            "$@" | tee "$results"
-            if ! awk -v minimum="$minimum" '/^test result: ok\. [0-9]+ passed;/ { passed += $4 } END { exit (passed < minimum) }' "$results"; then
-              echo "Expected at least $minimum passing tests from: $*" >&2
-              return 1
-            fi
-          }
-
-          run_selected_tests 20 cargo test -p backend --locked runtime_ -- --ignored --test-threads=1
-          run_selected_tests 4 cargo test -p worker --locked runtime_
-          run_selected_tests 1 cargo test -p backend --locked persistence_and_queries_against_real_postgres -- --ignored
 
   frontend:
     runs-on: ubuntu-24.04
@@ -138,7 +101,7 @@ jobs:
       - name: Validate docker-compose.yml
         run: |
           cp config.example.toml config.toml
-          mkdir worker-data
+          mkdir backend-data worker-data
           cp worker.example.toml worker-data/worker.toml
           check_binds() {
             jq -e --arg panel "$1" --arg grpc "$2" '
@@ -147,6 +110,11 @@ jobs:
             '
           }
           docker compose config --format json | check_binds 127.0.0.1 127.0.0.1
+          docker compose config --services | sort | diff -u <(printf '%s\n' backend frontend nginx) -
+          docker compose --profile worker config --services | sort | diff -u <(printf '%s\n' backend frontend nginx worker) -
+          docker compose config --format json | jq -e '
+            .services.backend.volumes | any(.target == "/app/data" and .read_only != true)
+          '
           docker compose --env-file .env.example config --format json | check_binds 127.0.0.1 127.0.0.1
           APP_BIND=192.0.2.10 WORKER_GRPC_BIND=0.0.0.0 docker compose config --format json |
             check_binds 192.0.2.10 0.0.0.0

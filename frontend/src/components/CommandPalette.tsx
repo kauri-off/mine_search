@@ -8,7 +8,7 @@ import { DEFAULT_FILTERS } from "@/constants/dashboardFilters";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useTranslation } from "@/i18n";
 import { cn } from "@/cn";
-import { serverPath } from "@/utils/address";
+import { formatAddress, serverPath } from "@/utils/address";
 
 interface CommandItem {
   id: string;
@@ -81,11 +81,11 @@ export const CommandPalette = ({ onClose, onShowHelp }: CommandPaletteProps) => 
     trimmed.length >= 2
       ? (servers ?? []).map((s) => ({
           id: `server-${s.id}`,
-          label: s.ip,
+          label: formatAddress(s.ip, s.port),
           hint: s.version_name,
           icon: Server,
           mono: true,
-          run: () => go(serverPath(s.ip)),
+          run: () => go(serverPath(s.id)),
         }))
       : [];
 

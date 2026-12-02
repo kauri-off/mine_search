@@ -305,7 +305,7 @@ mod tests {
 
     fn registry() -> Arc<WorkerRegistry> {
         Arc::new(WorkerRegistry::new(Arc::new(DatabaseWrapper::establish(
-            "postgresql://127.0.0.1:1/unused",
+            ":memory:",
         ))))
     }
 

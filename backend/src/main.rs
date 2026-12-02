@@ -1,7 +1,5 @@
 use std::sync::Arc;
 
-use diesel::{Connection, PgConnection};
-use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 use proto::{api::api_server::ApiServer, worker::worker_control_server::WorkerControlServer};
 use tonic::transport::Server;
 use tonic_web::GrpcWebLayer;
@@ -13,8 +11,6 @@ use crate::{
     services::{api::ApiService, worker::WorkerService},
     state::AppState,
 };
-
-pub const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
 
 mod auth;
 mod chat;
@@ -69,13 +65,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .expect("Missing [database] section in config.toml");
 
     // See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#database-and-stack-updates
-    let mut migration_conn = PgConnection::establish(&database_cfg.url)
-        .expect("Failed to connect to database for migrations");
-    migration_conn
-        .run_pending_migrations(MIGRATIONS)
-        .expect("Failed to run database migrations");
-
-    let db = Arc::new(DatabaseWrapper::establish(&database_cfg.url));
+    DatabaseWrapper::migrate(&database_cfg.path)
+        .map_err(|error| format!("Failed to migrate SQLite database: {error}"))?;
+    let db = Arc::new(DatabaseWrapper::establish(&database_cfg.path));
 
     if backend_cfg.password.is_empty() {
         return Err("[backend].password must not be empty".into());

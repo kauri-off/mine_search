@@ -1,13 +1,15 @@
+#![allow(clippy::redundant_field_names)]
+
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use diesel::{
-    PgSortExpressionMethods,
-    pg::Pg,
+    dsl::sql,
     prelude::*,
-    sql_types::{BigInt, Bool, Double, Integer, Nullable, Timestamptz},
+    result::{DatabaseErrorKind, Error},
+    sql_types::{BigInt, Bool, Double, Integer, Nullable, Text},
+    sqlite::Sqlite,
 };
-use diesel_async::RunQueryDsl;
+use diesel_async::{AsyncConnection, RunQueryDsl};
 use futures::{Stream, stream};
 use proto::api::{
     OverwriteServerRequest, ServerInfo, ServerListRequest, ServerListResponse, ServerSnapshot,
@@ -20,8 +22,10 @@ use tonic::Status;
 
 use super::{
     conn,
-    convert::{Cursor, db_join_status, filters_from, page_limit, server_info, server_sort},
-    db_err, require_affected,
+    convert::{
+        Cursor, db_join_status, filters_from, page_limit, server_info, server_sort, timestamp,
+    },
+    db_err,
 };
 use crate::{
     database::DatabaseWrapper,
@@ -29,6 +33,7 @@ use crate::{
         player_count_snapshots::SnapshotModel,
         servers::{JoinStatus, ServerModel},
     },
+    persistence::{prune_icon, store_icon},
     sanitize::clean_text,
     schema::{self, servers},
     state::AppState,
@@ -38,8 +43,9 @@ const DEFAULT_PAGE: i64 = 50;
 const MAX_PAGE: i64 = 200;
 const MAX_SNAPSHOTS: i64 = 1000;
 const MAX_VERSION_CHARS: usize = 256;
+const FAVICON: &str = "(SELECT favicon FROM icons WHERE icons.id = servers.icon_id)";
 
-type ServerPredicate = Box<dyn BoxableExpression<servers::table, Pg, SqlType = Bool>>;
+type ServerPredicate = Box<dyn BoxableExpression<servers::table, Sqlite, SqlType = Bool>>;
 
 fn keyset(cursor: Cursor) -> ServerPredicate {
     let ping = || servers::ping.assume_not_null();
@@ -59,14 +65,11 @@ fn keyset(cursor: Cursor) -> ServerPredicate {
         Cursor::Ping { ping: None, id } => {
             Box::new(servers::ping.is_null().and(servers::id.lt(id)))
         }
-        Cursor::Updated { micros, id } => {
-            let at = DateTime::from_timestamp_micros(micros).unwrap_or_default();
-            Box::new(
-                servers::updated_at
-                    .lt(at)
-                    .or(servers::updated_at.eq(at).and(servers::id.lt(id))),
-            )
-        }
+        Cursor::Updated { micros, id } => Box::new(
+            servers::updated_at
+                .lt(micros)
+                .or(servers::updated_at.eq(micros).and(servers::id.lt(id))),
+        ),
     }
 }
 
@@ -94,7 +97,7 @@ pub async fn list(
     let mut conn = conn(db).await?;
 
     let mut query = crate::apply_server_filters!(servers::table, &filters)
-        .select(ServerModel::as_select())
+        .select((ServerModel::as_select(), sql::<Nullable<Text>>(FAVICON)))
         .limit(limit)
         .into_boxed();
     if let Some(cursor) = cursor {
@@ -105,19 +108,23 @@ pub async fn list(
         ServerSort::PlayersDesc => {
             query.order((servers::players_online.desc(), servers::id.desc()))
         }
-        ServerSort::PingAsc => query.order((servers::ping.asc().nulls_last(), servers::id.desc())),
+        ServerSort::PingAsc => query.order((
+            servers::ping.is_null(),
+            servers::ping.asc(),
+            servers::id.desc(),
+        )),
         ServerSort::RecentlyUpdated => {
             query.order((servers::updated_at.desc(), servers::id.desc()))
         }
     };
 
     let rows = query
-        .load::<ServerModel>(&mut conn)
+        .load::<(ServerModel, Option<String>)>(&mut conn)
         .await
         .map_err(|e| db_err("list servers", e))?;
 
     let next_cursor = (rows.len() as i64 == limit)
-        .then(|| rows.last().map(|s| Cursor::after(sort, s).encode()))
+        .then(|| rows.last().map(|(s, _)| Cursor::after(sort, s).encode()))
         .flatten();
     Ok(ServerListResponse {
         servers: rows.into_iter().map(server_info).collect(),
@@ -125,50 +132,39 @@ pub async fn list(
     })
 }
 
-pub async fn load_info(db: &DatabaseWrapper, ip: &str) -> Result<ServerInfo, Status> {
-    load_info_for_row(db, ip, None).await
-}
-
-async fn load_info_for_row(
-    db: &DatabaseWrapper,
-    ip: &str,
-    server_id: Option<i32>,
-) -> Result<ServerInfo, Status> {
+pub async fn load_info(db: &DatabaseWrapper, server_id: i32) -> Result<ServerInfo, Status> {
+    if server_id <= 0 {
+        return Err(Status::invalid_argument("server_id must be positive"));
+    }
     let mut conn = conn(db).await?;
-    let server = servers::table
-        .filter(servers::ip.eq(ip))
-        .select(ServerModel::as_select())
-        .first::<ServerModel>(&mut conn)
+    let row = servers::table
+        .find(server_id)
+        .select((ServerModel::as_select(), sql::<Nullable<Text>>(FAVICON)))
+        .first::<(ServerModel, Option<String>)>(&mut conn)
         .await
         .optional()
         .map_err(|e| db_err("load server", e))?
-        .filter(|server| server_id.is_none_or(|id| id == server.id))
-        .ok_or_else(|| Status::not_found(format!("server '{ip}' not found")))?;
-    Ok(server_info(server))
+        .ok_or_else(|| Status::not_found(format!("server '{server_id}' not found")))?;
+    Ok(server_info(row))
 }
 
 pub async fn stream_info(
     state: Arc<AppState>,
-    ip: String,
+    server_id: i32,
 ) -> Result<impl Stream<Item = Result<ServerInfo, Status>> + Send + 'static, Status> {
     let rx = state.events.subscribe();
-    let initial = load_info(&state.db, &ip).await?;
-    let server_id = initial.id;
-
-    let updates = stream::try_unfold(
-        (rx, state.db.clone(), ip),
-        move |(mut rx, db, ip)| async move {
-            loop {
-                match rx.recv().await {
-                    Ok(id) if id != server_id => continue,
-                    Ok(_) | Err(RecvError::Lagged(_)) => break,
-                    Err(RecvError::Closed) => return Ok(None),
-                }
+    let initial = load_info(&state.db, server_id).await?;
+    let updates = stream::try_unfold((rx, state.db.clone()), move |(mut rx, db)| async move {
+        loop {
+            match rx.recv().await {
+                Ok(id) if id != server_id => continue,
+                Ok(_) | Err(RecvError::Lagged(_)) => break,
+                Err(RecvError::Closed) => return Ok(None),
             }
-            let info = load_info_for_row(&db, &ip, Some(server_id)).await?;
-            Ok(Some((info, (rx, db, ip))))
-        },
-    );
+        }
+        let info = load_info(&db, server_id).await?;
+        Ok(Some((info, (rx, db))))
+    });
 
     Ok(tokio_stream::once(Ok(initial)).chain(updates))
 }
@@ -192,9 +188,9 @@ pub async fn snapshots(
             .into_iter()
             .map(|s| ServerSnapshot {
                 server_id: s.server_id,
-                players_online: i32::from(s.players_online),
-                players_max: i32::from(s.players_max),
-                recorded_at: s.recorded_at.to_rfc3339(),
+                players_online: s.players_online,
+                players_max: s.players_max,
+                recorded_at: timestamp(s.recorded_at),
             })
             .collect(),
     })
@@ -208,10 +204,10 @@ struct SnapshotAgg {
     avg: f64,
     #[diesel(sql_type = BigInt)]
     samples: i64,
-    #[diesel(sql_type = Nullable<Timestamptz>)]
-    first_at: Option<DateTime<Utc>>,
-    #[diesel(sql_type = Nullable<Timestamptz>)]
-    last_at: Option<DateTime<Utc>>,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    first_at: Option<i64>,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    last_at: Option<i64>,
 }
 
 #[derive(QueryableByName)]
@@ -227,19 +223,19 @@ pub async fn summary(db: &DatabaseWrapper, server_id: i32) -> Result<ServerSumma
     let created_at = servers::table
         .filter(servers::id.eq(server_id))
         .select(servers::created_at)
-        .first::<DateTime<Utc>>(&mut conn)
+        .first::<i64>(&mut conn)
         .await
         .optional()
         .map_err(|e| db_err("load server", e))?
         .ok_or_else(|| Status::not_found("server not found"))?;
 
     let snaps: SnapshotAgg = diesel::sql_query(
-        "SELECT COALESCE(MAX(players_online), 0)::int4 AS peak, \
-                COALESCE(AVG(players_online), 0)::float8 AS avg, \
+        "SELECT COALESCE(MAX(players_online), 0) AS peak, \
+                COALESCE(AVG(players_online), 0.0) AS avg, \
                 count(*) AS samples, \
                 MIN(recorded_at) AS first_at, \
                 MAX(recorded_at) AS last_at \
-         FROM player_count_snapshots WHERE server_id = $1",
+         FROM player_count_snapshots WHERE server_id = ?",
     )
     .bind::<Integer, _>(server_id)
     .get_result(&mut conn)
@@ -248,7 +244,7 @@ pub async fn summary(db: &DatabaseWrapper, server_id: i32) -> Result<ServerSumma
 
     let players: PlayerAgg = diesel::sql_query(
         "SELECT count(*) AS known, count(*) FILTER (WHERE status = 'admin') AS admin \
-         FROM players WHERE server_id = $1",
+         FROM players WHERE server_id = ?",
     )
     .bind::<Integer, _>(server_id)
     .get_result(&mut conn)
@@ -257,12 +253,12 @@ pub async fn summary(db: &DatabaseWrapper, server_id: i32) -> Result<ServerSumma
 
     Ok(ServerSummary {
         server_id,
-        first_seen: created_at.to_rfc3339(),
+        first_seen: timestamp(created_at),
         peak_online: snaps.peak,
         avg_online: snaps.avg,
         samples: snaps.samples,
-        first_sample_at: snaps.first_at.map(|t| t.to_rfc3339()),
-        last_sample_at: snaps.last_at.map(|t| t.to_rfc3339()),
+        first_sample_at: snaps.first_at.map(timestamp),
+        last_sample_at: snaps.last_at.map(timestamp),
         known_players: players.known,
         admin_players: players.admin,
     })
@@ -280,6 +276,9 @@ pub async fn update(state: &AppState, body: UpdateServerRequest) -> Result<(), S
     if body.is_checked.is_none() && body.join_status.is_none() && body.is_crashed.is_none() {
         return Err(Status::invalid_argument("no fields to update"));
     }
+    if body.server_id <= 0 {
+        return Err(Status::invalid_argument("server_id must be positive"));
+    }
     let flags = ServerFlags {
         is_checked: body.is_checked,
         join_status: body.join_status.map(db_join_status).transpose()?,
@@ -287,7 +286,7 @@ pub async fn update(state: &AppState, body: UpdateServerRequest) -> Result<(), S
     };
     let mut conn = conn(&state.db).await?;
     let id = diesel::update(servers::table)
-        .filter(servers::ip.eq(&body.server_ip))
+        .filter(servers::id.eq(body.server_id))
         .set(flags)
         .returning(servers::id)
         .get_result::<i32>(&mut conn)
@@ -309,13 +308,13 @@ struct Overwrite {
     requires_mods: Option<bool>,
     is_online: Option<bool>,
     ping: Option<i64>,
-    favicon: Option<String>,
+    icon_id: Option<i64>,
     is_checked: Option<bool>,
     join_status: Option<JoinStatus>,
     is_crashed: Option<bool>,
 }
 
-fn overwrite_changes(body: OverwriteServerRequest) -> Result<Overwrite, Status> {
+fn overwrite_changes(body: &OverwriteServerRequest) -> Result<Overwrite, Status> {
     if body.port.is_some_and(|p| !(1..=65535).contains(&p)) {
         return Err(Status::invalid_argument("port out of range"));
     }
@@ -335,13 +334,16 @@ fn overwrite_changes(body: OverwriteServerRequest) -> Result<Overwrite, Status> 
     }
     Ok(Overwrite {
         port: body.port,
-        version_name: body.version_name.map(|v| clean_text(&v, MAX_VERSION_CHARS)),
+        version_name: body
+            .version_name
+            .as_deref()
+            .map(|v| clean_text(v, MAX_VERSION_CHARS)),
         protocol: body.protocol,
         is_online_mode: body.is_online_mode,
         requires_mods: body.requires_mods,
         is_online: body.is_online,
         ping: body.ping,
-        favicon: body.favicon.map(|f| f.replace('\0', "")),
+        icon_id: None,
         is_checked: body.is_checked,
         join_status: body.join_status.map(db_join_status).transpose()?,
         is_crashed: body.is_crashed,
@@ -350,26 +352,53 @@ fn overwrite_changes(body: OverwriteServerRequest) -> Result<Overwrite, Status> 
 
 pub async fn overwrite(state: &AppState, body: OverwriteServerRequest) -> Result<(), Status> {
     let id = body.server_id;
-    let changes = overwrite_changes(body)?;
+    let mut changes = overwrite_changes(&body)?;
     let mut conn = conn(&state.db).await?;
-    let affected = diesel::update(servers::table)
-        .filter(servers::id.eq(id))
-        .set(changes)
-        .execute(&mut conn)
-        .await
-        .map_err(|e| db_err("overwrite server", e))?;
-    require_affected(affected, "server")?;
-    state.events.notify(id);
+    let result = conn
+        .transaction::<(), Error, _>(async |conn| {
+            let old_icon = if let Some(favicon) = body.favicon {
+                changes.icon_id = Some(store_icon(conn, &favicon.replace('\0', "")).await?);
+                servers::table
+                    .find(id)
+                    .select(servers::icon_id)
+                    .first(conn)
+                    .await?
+            } else {
+                None
+            };
+            diesel::update(servers::table.find(id))
+                .set(changes)
+                .returning(servers::id)
+                .get_result::<i32>(conn)
+                .await?;
+            prune_icon(conn, old_icon).await
+        })
+        .await;
+    match result {
+        Ok(()) => state.events.notify(id),
+        Err(Error::NotFound) => return Err(Status::not_found("server not found")),
+        Err(Error::DatabaseError(DatabaseErrorKind::UniqueViolation, _)) => {
+            return Err(Status::already_exists("server address already exists"));
+        }
+        Err(e) => return Err(db_err("overwrite server", e)),
+    }
     Ok(())
 }
 
 pub async fn delete(state: &AppState, id: i32) -> Result<(), Status> {
     let mut conn = conn(&state.db).await?;
-    let affected = diesel::delete(servers::table.filter(servers::id.eq(id)))
-        .execute(&mut conn)
-        .await
-        .map_err(|e| db_err("delete server", e))?;
-    require_affected(affected, "server")?;
+    conn.transaction::<(), Error, _>(async |conn| {
+        let icon = diesel::delete(servers::table.find(id))
+            .returning(servers::icon_id)
+            .get_result::<Option<i64>>(conn)
+            .await?;
+        prune_icon(conn, icon).await
+    })
+    .await
+    .map_err(|e| match e {
+        Error::NotFound => Status::not_found("server not found"),
+        _ => db_err("delete server", e),
+    })?;
     state.events.notify(id);
     Ok(())
 }
@@ -386,7 +415,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            overwrite_changes(empty).err().unwrap().code(),
+            overwrite_changes(&empty).err().unwrap().code(),
             Code::InvalidArgument
         );
         let bad = OverwriteServerRequest {
@@ -395,7 +424,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            overwrite_changes(bad).err().unwrap().code(),
+            overwrite_changes(&bad).err().unwrap().code(),
             Code::InvalidArgument
         );
         let ok = OverwriteServerRequest {
@@ -403,7 +432,7 @@ mod tests {
             port: Some(25565),
             ..Default::default()
         };
-        assert!(overwrite_changes(ok).is_ok());
+        assert!(overwrite_changes(&ok).is_ok());
     }
 
     #[test]

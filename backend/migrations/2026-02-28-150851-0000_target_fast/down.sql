@@ -1,1 +1,0 @@
-ALTER TABLE scan_targets DROP COLUMN quick;

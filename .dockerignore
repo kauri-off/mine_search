@@ -10,6 +10,7 @@ target
 config.toml
 worker.toml
 worker-data
+backend-data
 .worker-data-migrate.*
 .env
 .env.*

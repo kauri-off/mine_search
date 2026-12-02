@@ -9,7 +9,7 @@ import { useTranslation } from "@/i18n";
 import { CopyButton, ErrorState, Spinner, StatusBlock } from "@/components";
 import { PLAYER_STATUSES, PLAYER_STATUS_COLOR } from "@/constants/serverDetail";
 import { cn } from "@/cn";
-import { serverPath } from "@/utils/address";
+import { formatAddress, serverPath } from "@/utils/address";
 import { boolParam, parseBool } from "@/utils/filterParams";
 import { absoluteTime, relativeTime } from "@/utils/time";
 
@@ -137,8 +137,8 @@ const PlayerRows = ({
                   </div>
                 </div>
                 <div role="cell" className="flex-1 min-w-0 sm:py-2.5 sm:px-3">
-                  <Link to={serverPath(player.server_ip)} className="text-indigo-400 hover:text-indigo-300 hover:underline text-xs truncate block">
-                    {player.server_ip}
+                  <Link to={serverPath(player.server_id)} className="text-indigo-400 hover:text-indigo-300 hover:underline text-xs truncate block">
+                    {formatAddress(player.server_ip, player.server_port)}
                   </Link>
                 </div>
                 <div role="cell" className="ml-auto sm:ml-0 sm:py-2.5 sm:pr-5 text-right shrink-0">

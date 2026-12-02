@@ -6,7 +6,7 @@ FROM chef AS planner
 COPY Cargo.toml Cargo.lock ./
 COPY worker/Cargo.toml worker/
 COPY worker/src worker/src
-COPY backend/Cargo.toml backend/
+COPY backend/Cargo.toml backend/build.rs backend/
 COPY backend/src backend/src
 COPY proto/Cargo.toml proto/build.rs proto/
 COPY proto/src proto/src
@@ -16,7 +16,7 @@ RUN cargo chef prepare --recipe-path recipe.json
 FROM chef AS builder
 # See docs/adr/0001-build-images-and-generate-shared-bindings.md#rust-container-builds
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libpq-dev libssl-dev pkg-config \
+    && apt-get install -y --no-install-recommends libssl-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -26,7 +26,7 @@ RUN cargo chef cook --release --locked --recipe-path recipe.json
 COPY Cargo.toml Cargo.lock ./
 COPY worker/Cargo.toml worker/
 COPY worker/src worker/src
-COPY backend/Cargo.toml backend/
+COPY backend/Cargo.toml backend/build.rs backend/
 COPY backend/src backend/src
 COPY backend/migrations backend/migrations
 COPY proto/Cargo.toml proto/build.rs proto/
@@ -46,10 +46,6 @@ CMD ["./worker"]
 
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS backend
 WORKDIR /app
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends libpq5 \
-    && rm -rf /var/lib/apt/lists/*
-
 COPY --from=builder /app/target/release/backend .
 
 EXPOSE 3000

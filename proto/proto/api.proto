@@ -138,6 +138,7 @@ message ServerInfo {
   optional string favicon = 16;
   optional int64 ping = 17;
   string created = 18;
+  int32 port = 19;
 }
 
 message ServerListResponse {
@@ -146,7 +147,9 @@ message ServerListResponse {
 }
 
 message ServerInfoRequest {
-  string ip = 1;
+  reserved 1;
+  reserved "ip";
+  int32 server_id = 2;
 }
 
 message ServerSnapshotsRequest {
@@ -192,7 +195,9 @@ message ExportChunk {
 }
 
 message UpdateServerRequest {
-  string server_ip = 1;
+  reserved 1;
+  reserved "server_ip";
+  int32 server_id = 5;
   optional bool is_checked = 2;
   optional JoinStatus join_status = 3;
   optional bool is_crashed = 4;
@@ -271,6 +276,7 @@ message PlayerSearchResult {
   PlayerStatus status = 5;
   string last_seen_at = 6;
   bool licensed = 7;
+  int32 server_port = 8;
 }
 message PlayerSearchResponse {
   repeated PlayerSearchResult players = 1;

@@ -22,4 +22,10 @@ export function parseAddrLines(raw: string): { valid: string[]; invalidCount: nu
   return { valid: [...valid], invalidCount };
 }
 
-export const serverPath = (ip: string) => `/server/${encodeURIComponent(ip)}`;
+export const serverPath = (serverId: number) => `/server/${serverId}`;
+
+export function formatAddress(ip: string, port: number): string {
+  if (!port || port === 25565) return ip;
+  const host = ip.includes(":") ? `[${ip}]` : ip;
+  return `${host}:${port}`;
+}

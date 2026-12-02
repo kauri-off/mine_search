@@ -39,7 +39,8 @@ const page = (first, length = 1) => Array.from({ length }, (_, index) => {
   const id = first - index;
   return {
     id,
-    ip: `server-${id}.example.test:25565`,
+    ip: `server-${id}.example.test`,
+    port: 25565,
     online: 0,
     max: 10,
     versionName: "1.21",
@@ -99,7 +100,7 @@ async function mount(t, path, storedFilters, withShell = false) {
     navigate = useNavigate();
     const routes = createElement(Routes, null,
       createElement(Route, { path: "/", element: createElement(Dashboard) }),
-      createElement(Route, { path: "/server/:ip", element: createElement("h1", null, "Server detail") }));
+      createElement(Route, { path: "/server/:serverId", element: createElement("h1", null, "Server detail") }));
     return withShell ? createElement(AppShell, null, routes) : routes;
   }
   await act(async () => root.render(createElement(StrictMode, null,
@@ -350,7 +351,7 @@ test("a failed reset keeps default filters in the current history entry and can 
   assert.equal(ui.search().value, "");
   assert.match(ui.document.querySelector('[role="alert"]')?.textContent ?? "", /Could not clear saved filters/);
 
-  await ui.go("/server/synthetic");
+  await ui.go("/server/1");
   await ui.back();
   assert.equal(ui.window.location.search, "");
   assert.equal(ui.search().value, "");
@@ -483,7 +484,7 @@ test("failed and disposed exports do not download partial CSVs", { timeout: 5000
   assert.equal(ui.button("Export CSV").disabled, false);
 
   await act(async () => ui.button("Export CSV").click());
-  await ui.go("/server/synthetic");
+  await ui.go("/server/1");
   assert.equal(pending[1].signal.aborted, true);
   assert.equal(errorToast.mock.callCount(), 1);
   assert.equal(makeUrl.mock.callCount(), 0);

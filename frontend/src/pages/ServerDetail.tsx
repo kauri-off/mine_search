@@ -29,25 +29,25 @@ const OnlineGraph = lazy(() =>
 
 const STALE_MS = 10 * 60 * 1000;
 
-const ServerDetailView = ({ ip }: { ip: string }) => {
+const ServerDetailView = ({ id }: { id: number }) => {
   const { t, lang } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [isEditing, setIsEditing] = useState(false);
-  const { isPinging, isMissing, startPing, stopPing } = useServerStream(ip);
+  const { isPinging, isMissing, startPing, stopPing } = useServerStream(id);
 
   const findCachedServer = () => {
     for (const query of queryClient.getQueryCache().findAll({ queryKey: ["servers"] })) {
       const data = query.state.data as InfiniteData<ServerListPage> | undefined;
-      const hit = data?.pages.flatMap((page) => page.servers).find((s) => s.ip === ip);
+      const hit = data?.pages.flatMap((page) => page.servers).find((s) => s.id === id);
       if (hit) return { server: hit, updatedAt: query.state.dataUpdatedAt };
     }
     return undefined;
   };
 
   const info = useQuery({
-    queryKey: ["server", ip],
-    queryFn: () => serverApi.fetchServerInfo(ip),
+    queryKey: ["server", id],
+    queryFn: () => serverApi.fetchServerInfo(id),
     enabled: !isMissing,
     staleTime: STALE_MS,
     initialData: () => findCachedServer()?.server,
@@ -83,12 +83,12 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
   const pingMutation = useMutation({ mutationFn: serverApi.pingServer });
 
   const updateMutation = useMutation({
-    mutationKey: serverUpdateKey(ip),
+    mutationKey: serverUpdateKey(id),
     mutationFn: (body: UpdateServerRequest) => serverApi.updateServer(body),
     onMutate: async (body) => {
-      await queryClient.cancelQueries({ queryKey: ["server", ip] });
-      const previous = queryClient.getQueryData<ServerInfoResponse>(["server", ip]);
-      queryClient.setQueryData<ServerInfoResponse>(["server", ip], (old) =>
+      await queryClient.cancelQueries({ queryKey: ["server", id] });
+      const previous = queryClient.getQueryData<ServerInfoResponse>(["server", id]);
+      queryClient.setQueryData<ServerInfoResponse>(["server", id], (old) =>
         old && {
           ...old,
           ...(body.is_checked !== null && { is_checked: body.is_checked }),
@@ -99,12 +99,12 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
       return { previous };
     },
     onError: (_err, _body, context) => {
-      if (context?.previous) queryClient.setQueryData(["server", ip], context.previous);
+      if (context?.previous) queryClient.setQueryData(["server", id], context.previous);
       toast.error(t.feedback.updateError);
     },
     onSettled: () => {
-      if (queryClient.isMutating({ mutationKey: serverUpdateKey(ip) }) === 1) {
-        queryClient.invalidateQueries({ queryKey: ["server", ip] });
+      if (queryClient.isMutating({ mutationKey: serverUpdateKey(id) }) === 1) {
+        queryClient.invalidateQueries({ queryKey: ["server", id] });
       }
     },
   });
@@ -117,7 +117,7 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
       );
       queryClient.invalidateQueries({ queryKey: ["servers"] });
       queryClient.invalidateQueries({ queryKey: ["stats"] });
-      queryClient.removeQueries({ queryKey: ["server", ip] });
+      queryClient.removeQueries({ queryKey: ["server", id] });
       queryClient.removeQueries({ queryKey: serverSummaryKey(id) });
     },
     onError: () => toast.error(t.feedback.deleteError),
@@ -165,7 +165,7 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
     onSuccess: () => {
       setIsEditing(false);
       toast.success(t.feedback.saved);
-      queryClient.invalidateQueries({ queryKey: ["server", ip] });
+      queryClient.invalidateQueries({ queryKey: ["server", id] });
       queryClient.invalidateQueries({ queryKey: ["servers"] });
     },
   });
@@ -199,8 +199,8 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
             isEditing={isEditing}
             isEditPending={overwriteMutation.isPending}
             editError={overwriteMutation.isError ? t.serverInfo.editError : null}
-            onFlagToggle={(field) => updateMutation.mutate(buildFlagUpdate(server.ip, field, server[field]))}
-            onJoinStatusChange={(status) => updateMutation.mutate(buildJoinStatusUpdate(server.ip, status))}
+            onFlagToggle={(field) => updateMutation.mutate(buildFlagUpdate(server.id, field, server[field]))}
+            onJoinStatusChange={(status) => updateMutation.mutate(buildJoinStatusUpdate(server.id, status))}
             onPing={(workerId, withConnection) => {
               startPing();
               pingMutation.mutate(
@@ -273,7 +273,11 @@ const ServerDetailView = ({ ip }: { ip: string }) => {
 };
 
 export const ServerDetail = () => {
-  const { ip } = useParams<{ ip: string }>();
-  if (!ip) return null;
-  return <ServerDetailView key={ip} ip={ip} />;
+  const { serverId } = useParams<{ serverId: string }>();
+  const id = Number(serverId);
+  const { t } = useTranslation();
+  if (!serverId || !/^[1-9]\d*$/.test(serverId) || id > 2_147_483_647) {
+    return <div className="text-muted text-center mt-20">{t.serverDetail.notFound}</div>;
+  }
+  return <ServerDetailView key={id} id={id} />;
 };

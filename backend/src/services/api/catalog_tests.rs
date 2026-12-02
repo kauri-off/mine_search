@@ -1,7 +1,6 @@
 use std::{net::Ipv4Addr, sync::Arc, time::Duration};
 
 use diesel::connection::SimpleConnection;
-use diesel_migrations::MigrationHarness;
 use proto::api::{
     ExportServersRequest, JoinStatus, ServerListRequest, ServerListResponse, ServerSort,
     api_client::ApiClient, api_server::ApiServer,
@@ -57,19 +56,11 @@ async fn exported_ids(
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
 async fn runtime_catalog_list_and_export_agree_on_selection() {
     let database = TestDatabase::create();
     let mut seed = database.connect();
-    seed.run_pending_migrations(crate::MIGRATIONS).unwrap();
     seed.batch_execute(
-        "INSERT INTO servers (id, ip, port, version_name, protocol, description, is_online_mode,
-                              is_checked, players_online, players_max, ping, updated_at, join_status, motd)
-         SELECT id, '192.0.2.' || id, 25565, version, 767, jsonb_build_object('text', motd), TRUE,
-                checked, players_online, 32767, ping,
-                timestamptz '2026-01-01 00:00:00+00' + updated * interval '1 microsecond',
-                status::join_status, motd
-         FROM (VALUES
+        "WITH fixture(id, players_online, ping, updated, checked, status, version, motd) AS (VALUES
              ( 1,  0,     NULL, 3, FALSE, 'undetermined', 'Paper',   '100%_real'),
              ( 2,  7,        8, 2, FALSE, 'undetermined', 'Paper',   '100%_real'),
              ( 3,  7,        8, 1, FALSE, 'undetermined', 'Paper',   '100%_real'),
@@ -81,16 +72,25 @@ async fn runtime_catalog_list_and_export_agree_on_selection() {
              ( 9,  7,        8, 2, FALSE, 'whitelist',    'Paper',   '100%_real'),
              (10,  7,        8, 2, FALSE, 'undetermined', 'Paper',   '100XYreal'),
              (11,  7,        8, 2, FALSE, 'undetermined', 'Vanilla', '100%_real')
-         ) AS fixture(id, players_online, ping, updated, checked, status, version, motd);
-         INSERT INTO players (server_id, name, status)
-         VALUES (3, 'regular', 'regular'), (5, 'admin', 'admin'), (8, 'unknown', 'none');",
+         )
+         INSERT INTO servers (id, ip, port, version_name, protocol, description, is_online_mode,
+                              is_checked, players_online, players_max, ping, created_at, updated_at,
+                              requires_mods, join_status, motd)
+         SELECT id, '192.0.2.' || id, 25565, version, 767, json_object('text', motd), TRUE,
+                checked, players_online, 32767, ping, 1767225600000000, 1767225600000000 + updated,
+                FALSE, status, motd
+         FROM fixture;
+         INSERT INTO players (server_id, name, status, last_seen_at)
+         VALUES (3, 'regular', 'regular', 1767225600000000),
+                (5, 'admin', 'admin', 1767225600000000),
+                (8, 'unknown', 'none', 1767225600000000);",
     )
     .unwrap();
     drop(seed);
 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let db = Arc::new(DatabaseWrapper::establish(database.url()));
+    let db = Arc::new(DatabaseWrapper::establish(database.path()));
     let service = ApiServer::new(ApiService {
         state: Arc::new(AppState {
             registry: Arc::new(WorkerRegistry::new(db.clone())),
@@ -225,6 +225,36 @@ async fn runtime_catalog_list_and_export_agree_on_selection() {
         );
         assert!(page.next_cursor.is_none());
     }
+    database
+        .connect()
+        .batch_execute(r#"UPDATE servers SET motd = 'СЕРВЕР "Мир"' WHERE id = 7;"#)
+        .unwrap();
+    for term in ["сервер", "рв", r#""мир""#] {
+        let filter = ServerListRequest {
+            query: Some(term.into()),
+            ..Default::default()
+        };
+        let page = api
+            .list_servers(request(filter.clone()))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(ids(&page), [7], "lookup for {term}");
+        assert_eq!(exported_ids(&mut api, Some(filter), None).await, [7]);
+    }
+    let old_text = api
+        .list_servers(request(ServerListRequest {
+            query: Some("100%_real".into()),
+            ..Default::default()
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(
+        !ids(&old_text).contains(&7),
+        "updating MOTD removes the old FTS entry"
+    );
+
     assert_eq!(exported_ids(&mut api, None, None).await, all);
     assert_eq!(
         exported_ids(&mut api, Some(selected), Some(2)).await,

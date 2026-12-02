@@ -5,14 +5,9 @@ use std::{
     time::Duration,
 };
 
-use chrono::{DateTime, Utc};
-use diesel::{
-    prelude::*,
-    sql_query,
-    sql_types::{Bool, Text},
-};
-use diesel_async::{AsyncConnection, RunQueryDsl};
-use diesel_migrations::MigrationHarness;
+use chrono::Utc;
+use diesel::{prelude::*, sql_query};
+use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 use futures::poll;
 use proto::api::{
     GetWorkerRequest, SetWorkerNameRequest, UpdateWorkerConfigRequest, api_client::ApiClient,
@@ -46,10 +41,8 @@ use crate::{
 const WORKER_ID: &str = "runtime-worker";
 const WORKER_TOKEN: &str = "synthetic-runtime-worker-token";
 const SERVER_IP: &str = "192.0.2.42";
-const PLAYERS_ONLINE: i16 = 73;
-const PLAYERS_MAX: i16 = 100;
-const SNAPSHOTS: &str = "player_count_snapshots";
-const SETTINGS: &str = "worker_desired_settings";
+const PLAYERS_ONLINE: i32 = 73;
+const PLAYERS_MAX: i32 = 100;
 const DEADLINE: Duration = Duration::from_secs(10);
 
 async fn bounded<T>(operation: &str, action: impl Future<Output = T>) -> T {
@@ -67,8 +60,8 @@ struct Runtime {
 
 impl Runtime {
     async fn start() -> Self {
-        let database = migrated_database();
-        let mut runtime = Self::at(database.url()).await;
+        let database = TestDatabase::create();
+        let mut runtime = Self::at(database.path()).await;
         runtime._database = Some(database);
         runtime
     }
@@ -132,42 +125,24 @@ impl Runtime {
         Session { outgoing, incoming }
     }
 
-    async fn while_writes_blocked(&self, table: &str, action: impl Future<Output = ()> + Send) {
+    async fn while_writes_blocked(&self, action: impl Future<Output = ()>) {
         let mut conn = self.state.db.conn().await.unwrap();
-        bounded(
-            "the gated write",
-            conn.transaction::<_, diesel::result::Error, _>(async |conn| {
-                sql_query(format!("LOCK TABLE {table} IN SHARE MODE"))
-                    .execute(conn)
-                    .await?;
-                action.await;
-                Ok(())
-            }),
-        )
-        .await
-        .expect("hold test table lock");
+        conn.batch_execute("BEGIN IMMEDIATE").await.unwrap();
+        bounded("the gated write", action).await;
+        conn.batch_execute("ROLLBACK").await.unwrap();
     }
 
-    async fn wait_for_write(&self, table: &str) {
-        let mut conn = self.state.db.conn().await.unwrap();
-        bounded("the writer to reach the database", async {
+    async fn wait_for_write(&self) {
+        bounded("the writer to acquire its database connection", async {
             loop {
-                let waiting = diesel::select(
-                    diesel::dsl::sql::<Bool>("EXISTS (SELECT 1 FROM pg_locks WHERE relation = ")
-                    .bind::<Text, _>(table)
-                    .sql("::regclass
-                        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-                        AND mode = 'RowExclusiveLock' AND NOT granted)"),
-                )
-                .get_result::<bool>(&mut conn)
-                .await
-                .unwrap();
-                if waiting {
+                let status = self.state.db.pool.status();
+                if status.size > status.available + 1 {
                     return;
                 }
-                sleep(Duration::from_millis(10)).await;
+                sleep(Duration::from_millis(5)).await;
             }
-        }).await;
+        })
+        .await;
     }
 
     async fn stored_result(&self, result_id: &str) -> StoredResult {
@@ -215,15 +190,6 @@ impl Runtime {
         .await
         .expect("change the test schema");
     }
-}
-
-fn migrated_database() -> TestDatabase {
-    let database = TestDatabase::create();
-    database
-        .connect()
-        .run_pending_migrations(crate::MIGRATIONS)
-        .expect("migrate isolated runtime test database");
-    database
 }
 
 fn api_request<T>(body: T) -> Request<T> {
@@ -293,8 +259,8 @@ impl Session {
                 port: 25565,
                 version_name: "Runtime fixture".into(),
                 description_json: r#"{"text":"Synthetic report"}"#.into(),
-                players_online: PLAYERS_ONLINE.into(),
-                players_max: PLAYERS_MAX.into(),
+                players_online: PLAYERS_ONLINE,
+                players_max: PLAYERS_MAX,
                 ..Default::default()
             })),
         }))
@@ -327,9 +293,8 @@ impl Session {
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
 async fn runtime_offline_worker_edits_survive_backend_replacement() {
-    let database = migrated_database();
+    let database = TestDatabase::create();
     let bootstrap = WorkerConfig {
         update_interval_secs: 603,
         ..Default::default()
@@ -343,7 +308,7 @@ async fn runtime_offline_worker_edits_survive_backend_replacement() {
         ..bootstrap.clone()
     };
     let name = Some("Offline rename".to_owned());
-    let first = Runtime::at(database.url()).await;
+    let first = Runtime::at(database.path()).await;
     let mut worker = first.open_session().await;
     worker
         .report_settings(Some("Local name"), bootstrap.clone())
@@ -377,7 +342,7 @@ async fn runtime_offline_worker_edits_survive_backend_replacement() {
     drop(api);
     drop(first);
 
-    let second = Runtime::at(database.url()).await;
+    let second = Runtime::at(database.path()).await;
     let mut worker = second.open_session().await;
     worker.report_settings(Some("Local name"), bootstrap).await;
     assert_eq!(worker.command().await, Cmd::SetConfig(desired));
@@ -387,8 +352,8 @@ async fn runtime_offline_worker_edits_survive_backend_replacement() {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct StoredResult {
-    server: Option<(i32, i16, i16, DateTime<Utc>)>,
-    snapshots: Vec<(i16, i16)>,
+    server: Option<(i32, i32, i32, i64)>,
+    snapshots: Vec<(i32, i32)>,
     claimed: bool,
 }
 
@@ -403,16 +368,15 @@ impl StoredResult {
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL"]
 async fn runtime_result_persists_before_ack() {
     let runtime = Runtime::start().await;
     let mut worker = runtime.session(None).await;
     let result_id = "runtime-commit-before-ack";
 
     runtime
-        .while_writes_blocked(SNAPSHOTS, async {
+        .while_writes_blocked(async {
             worker.result(result_id).await;
-            runtime.wait_for_write(SNAPSHOTS).await;
+            runtime.wait_for_write().await;
             worker.register(None).await;
             assert_eq!(
                 runtime.stored_result(result_id).await,
@@ -427,7 +391,6 @@ async fn runtime_result_persists_before_ack() {
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL"]
 async fn runtime_blank_result_ids_are_dropped_without_closing_session() {
     let runtime = Runtime::start().await;
     let mut worker = runtime.session(None).await;
@@ -449,7 +412,6 @@ async fn runtime_blank_result_ids_are_dropped_without_closing_session() {
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL"]
 async fn runtime_lost_ack_replays_once() {
     let runtime = Runtime::start().await;
     let worker = runtime.session(None).await;
@@ -457,9 +419,9 @@ async fn runtime_lost_ack_replays_once() {
     let result_id = "0c3fd891-cbb2-4819-8022-e8cf78d16b57";
 
     runtime
-        .while_writes_blocked(SNAPSHOTS, async {
+        .while_writes_blocked(async {
             worker.result(result_id).await;
-            runtime.wait_for_write(SNAPSHOTS).await;
+            runtime.wait_for_write().await;
             drop(worker);
         })
         .await;
@@ -479,23 +441,27 @@ async fn runtime_lost_ack_replays_once() {
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL"]
 async fn runtime_failed_write_rolls_back_claim() {
     let runtime = Runtime::start().await;
     let worker = runtime.session(None).await;
     let mut events = runtime.state.events.subscribe();
     let result_id = "runtime-rollback";
-    runtime.execute_ddl(&format!("ALTER TABLE player_count_snapshots ADD CONSTRAINT runtime_reject_count CHECK (players_online <> {PLAYERS_ONLINE})")).await;
+    runtime
+        .execute_ddl(
+            "CREATE TRIGGER runtime_reject_snapshot BEFORE INSERT ON player_count_snapshots
+            BEGIN SELECT RAISE(ABORT, 'fixture snapshot rejected'); END",
+        )
+        .await;
 
     runtime
-        .while_writes_blocked(SNAPSHOTS, async {
+        .while_writes_blocked(async {
             worker.result(result_id).await;
-            runtime.wait_for_write(SNAPSHOTS).await;
+            runtime.wait_for_write().await;
         })
         .await;
     worker.finish().await;
     runtime
-        .execute_ddl("ALTER TABLE player_count_snapshots DROP CONSTRAINT runtime_reject_count")
+        .execute_ddl("DROP TRIGGER runtime_reject_snapshot")
         .await;
     assert_eq!(
         runtime.stored_result(result_id).await,
@@ -512,7 +478,6 @@ async fn runtime_failed_write_rolls_back_claim() {
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL"]
 async fn runtime_stale_disconnect_keeps_replacement_online() {
     let runtime = Runtime::start().await;
     let worker = runtime.session(None).await;
@@ -534,19 +499,16 @@ async fn runtime_stale_disconnect_keeps_replacement_online() {
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
 async fn runtime_offline_rename_reaches_reconnecting_worker() {
     assert_name_replay(Some("Offline rename")).await;
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
 async fn runtime_offline_clear_reaches_reconnecting_worker() {
     assert_name_replay(None).await;
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
 async fn runtime_unpinned_reconnect_uses_reported_settings() {
     let runtime = Runtime::start().await;
     let registry = &runtime.state.registry;
@@ -570,8 +532,8 @@ async fn runtime_unpinned_reconnect_uses_reported_settings() {
 }
 
 async fn assert_name_replay(pinned_name: Option<&str>) {
-    let database = migrated_database();
-    let runtime = Runtime::at(database.url()).await;
+    let database = TestDatabase::create();
+    let runtime = Runtime::at(database.path()).await;
     let registry = &runtime.state.registry;
     let worker = runtime.session(Some("Worker-reported name")).await;
     assert_eq!(
@@ -586,7 +548,7 @@ async fn assert_name_replay(pinned_name: Option<&str>) {
     assert_eq!(registry.get(WORKER_ID).await.unwrap().name, name);
     drop(runtime);
 
-    let runtime = Runtime::at(database.url()).await;
+    let runtime = Runtime::at(database.path()).await;
     let registry = &runtime.state.registry;
     let mut replacement = runtime.open_session().await;
     let config = WorkerConfig {
@@ -618,7 +580,6 @@ async fn assert_name_replay(pinned_name: Option<&str>) {
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
 async fn runtime_reconnect_replays_the_concurrent_retune_after_commit() {
     let runtime = Runtime::start().await;
     let registry = &runtime.state.registry;
@@ -641,9 +602,9 @@ async fn runtime_reconnect_replays_the_concurrent_retune_after_commit() {
     let mut retune = pin!(registry.set_config(WORKER_ID, next.clone()));
     let mut reconnect = pin!(registry.register(WORKER_ID.into(), None, original.clone(), tx));
     runtime
-        .while_writes_blocked(SETTINGS, async {
+        .while_writes_blocked(async {
             assert!(poll!(&mut retune).is_pending());
-            runtime.wait_for_write(SETTINGS).await;
+            runtime.wait_for_write().await;
             assert!(poll!(&mut reconnect).is_pending());
             assert_eq!(
                 registry.get(WORKER_ID).await.unwrap().config,
@@ -671,10 +632,9 @@ async fn runtime_reconnect_replays_the_concurrent_retune_after_commit() {
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
 async fn runtime_cancelled_retune_finishes_commit_and_publication() {
-    let database = migrated_database();
-    let runtime = Runtime::at(database.url()).await;
+    let database = TestDatabase::create();
+    let runtime = Runtime::at(database.path()).await;
     let registry = &runtime.state.registry;
     let mut worker = runtime.session(None).await;
     let bootstrap = WorkerConfig {
@@ -683,12 +643,12 @@ async fn runtime_cancelled_retune_finishes_commit_and_publication() {
     };
     let next = WorkerConfig::default();
     runtime
-        .while_writes_blocked(SETTINGS, async {
+        .while_writes_blocked(async {
             worker.report_settings(None, bootstrap.clone()).await;
             assert_eq!(worker.command().await, Cmd::SetConfig(bootstrap.clone()));
             let mut retune = Box::pin(registry.set_config(WORKER_ID, next.clone()));
             assert!(poll!(&mut retune).is_pending());
-            runtime.wait_for_write(SETTINGS).await;
+            runtime.wait_for_write().await;
             assert_eq!(
                 registry.get(WORKER_ID).await.unwrap().config,
                 Some(bootstrap.clone())
@@ -705,7 +665,7 @@ async fn runtime_cancelled_retune_finishes_commit_and_publication() {
     worker.finish().await;
     drop(runtime);
 
-    let replacement = Runtime::at(database.url()).await;
+    let replacement = Runtime::at(database.path()).await;
     let mut worker = replacement.open_session().await;
     worker.report_settings(Some("Local name"), bootstrap).await;
     assert_eq!(worker.command().await, Cmd::SetConfig(next));
@@ -724,7 +684,6 @@ async fn runtime_cancelled_retune_finishes_commit_and_publication() {
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
 async fn runtime_live_edits_follow_backpressured_replay_on_the_new_session() {
     let runtime = Runtime::start().await;
     let registry = &runtime.state.registry;
@@ -799,7 +758,6 @@ async fn runtime_live_edits_follow_backpressured_replay_on_the_new_session() {
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
 async fn runtime_failed_storage_does_not_publish_edits_or_replay_bootstrap() {
     let runtime = Runtime::start().await;
     let registry = &runtime.state.registry;

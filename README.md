@@ -17,8 +17,7 @@ cd mine_search
 
 install -m 600 config.example.toml config.toml
 install -m 600 .env.example .env
-mkdir -m 700 worker-data
-install -m 600 worker.example.toml worker-data/worker.toml
+mkdir -m 700 backend-data
 ```
 
 Replace the `change_me` values and set a stable JWT secret. Use `openssl rand -hex 32`
@@ -27,9 +26,8 @@ requires a match.
 
 | File | Settings |
 | --- | --- |
-| `config.toml` | Set `[backend].password`, `jwt_secret` and `worker_token`. Match `[database].url` to the `POSTGRES_*` values in `.env`. |
-| `worker-data/worker.toml` | Match `[worker].token` to `[backend].worker_token`. The example `backend_url` works for the bundled worker. |
-| `.env` | Set `POSTGRES_PASSWORD` and set `MINESEARCH_UID` and `MINESEARCH_GID` to `id -u` and `id -g` for the account that owns the config files and `worker-data/`. |
+| `config.toml` | Set `[backend].password`, `jwt_secret`, and `worker_token`. Set `[database].path` to the file inside the backend container. The example uses `/app/data/minesearch.sqlite3`. |
+| `.env` | Set `MINESEARCH_UID` and `MINESEARCH_GID` to `id -u` and `id -g` for the account that owns `config.toml` and `backend-data/`. |
 
 ```bash
 docker compose up -d
@@ -37,6 +35,43 @@ docker compose up -d
 
 The backend applies database migrations on startup. Open [the web panel](http://127.0.0.1:8080)
 and sign in with `[backend].password`.
+
+The bundled worker joins the stack when you enable its Compose profile. To use
+it, create the worker configuration, set `[worker].token` to the backend's
+`worker_token`, and start the profile.
+
+```bash
+mkdir -m 700 worker-data
+install -m 600 worker.example.toml worker-data/worker.toml
+docker compose --profile worker up -d
+```
+
+## Import a PostgreSQL catalog
+
+For a live PostgreSQL installation, stop the old backend and worker before
+taking the final dump. Use a UTF-8 plain SQL dump with text `COPY` blocks from
+`pg_dump` or `pg_dumpall`. Either an uncompressed file or `.sql.gz` works.
+The importer supports MineSearch dumps with the July 2026 join-status and MOTD
+schema and the subsequent PostgreSQL revisions in this repository.
+
+Create `backend-data/` as in Quick start and run the importer while the
+destination file is absent. Use Python 3.11 or newer linked to SQLite with FTS5
+and the trigram tokenizer.
+
+```bash
+python3 scripts/import_postgres_dump.py /path/to/backup.sql.gz backend-data/minesearch.sqlite3
+```
+
+The importer decodes the dump without executing its SQL. It preserves server
+and player IDs, sequence positions, and timestamps, deduplicates favicons,
+and validates integrity before publishing the new SQLite file. For older
+dumps, it reconstructs current server counts from the latest stored snapshot.
+It clamps negative player counts to zero. Keep the original dump and
+PostgreSQL volume until you have verified the imported catalog in the panel.
+
+Replace the old `[database].url` setting with `[database].path`. Update the
+backend and frontend together. With this release, server detail links use the
+numeric server ID and gRPC detail and update requests identify the row by ID.
 
 ## Network access
 
@@ -73,8 +108,10 @@ and `com.docker.compose.service=watchtower`, then remove that container by ID
 with `docker rm -f`. Delete `WATCHTOWER_HTTP_API_TOKEN` from `.env` and
 `watchtower_url` and `watchtower_token` from `config.toml`.
 
-Before updating, review the target revision and back up PostgreSQL and
-`worker-data/`. The backend can apply schema migrations at startup.
+Before updating, review the target revision and back up the SQLite database
+and any `worker-data/`. Use SQLite’s `.backup` command for a live database,
+or stop the backend and copy `backend-data/`. The backend applies schema
+migrations at startup.
 
 ```bash
 git pull --ff-only
@@ -86,18 +123,18 @@ to finish successfully for that revision before pulling its images. The worker,
 backend, and frontend publish their `latest` tags separately. Use the commands
 below only when that revision is the latest published one and no newer publish
 is in progress. For exact version selection, use a Compose override with the
-three image digests from the chosen workflow run. Start with PostgreSQL healthy.
+image digests from the chosen workflow run.
 
 ```bash
 docker compose config --quiet &&
-docker compose pull backend frontend worker nginx &&
-docker compose up -d --wait --no-deps --pull never backend frontend worker nginx &&
+docker compose pull backend frontend nginx &&
+docker compose up -d --wait --no-deps --pull never backend frontend nginx &&
 docker compose ps
 ```
 
-Verify panel sign-in and worker reconnection. These commands leave the pinned
-PostgreSQL container out of the update. Plan PostgreSQL image upgrades separately
-with a verified backup and, for major upgrades, a compatible migration procedure.
+Verify panel sign-in. If the deployment uses the bundled worker, include
+`--profile worker` and add `worker` to the service lists when pulling and
+recreating containers, then verify reconnection.
 
 Keep `worker-data/` writable by the worker. It stores `worker.toml` and pending
 results in `outbox.log`. The backend restores saved worker settings when the same
@@ -117,18 +154,14 @@ mount from any Compose override, mount `worker-data/` at `/app/data`, and set
 persistence requires a directory where the worker can create a temporary file
 and rename it over the existing TOML.
 
-PostgreSQL applies `POSTGRES_*` only when initializing the volume. To change the
-password on an existing volume, update the role with `ALTER ROLE` and keep `.env`
-and `config.toml` in sync.
-
 [Import CLI source](masscan_wrapper/) for existing Masscan `-oG` results.
 
 ## Local database tests
 
-Use a disposable PostgreSQL instance for `TEST_DATABASE_URL` and give the test role permission to create databases. The catalog persistence test creates and migrates an isolated database, then drops it when the test ends.
+Backend integration tests use temporary SQLite databases and apply the embedded migrations.
 
 ```bash
-cargo test -p backend --locked persistence_and_queries_against_real_postgres -- --ignored
+cargo test -p backend --locked
 ```
 
 ## Screenshots

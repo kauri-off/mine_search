@@ -1,84 +1,76 @@
-// @generated automatically by Diesel CLI.
-
-pub mod sql_types {
-    #[derive(diesel::query_builder::QueryId, diesel::sql_types::SqlType)]
-    #[diesel(postgres_type(name = "join_status"))]
-    pub struct JoinStatus;
-
-    #[derive(diesel::query_builder::QueryId, diesel::sql_types::SqlType)]
-    #[diesel(postgres_type(name = "player_status"))]
-    pub struct PlayerStatus;
-}
-
 diesel::table! {
-    player_count_snapshots (server_id, recorded_at) {
-        server_id -> Int4,
-        players_online -> Int2,
-        players_max -> Int2,
-        recorded_at -> Timestamptz,
+    icons (id) {
+        id -> BigInt,
+        digest -> Binary,
+        favicon -> Text,
     }
 }
 
 diesel::table! {
-    use diesel::sql_types::*;
-    use super::sql_types::PlayerStatus;
+    player_count_snapshots (server_id, recorded_at) {
+        server_id -> Integer,
+        players_online -> Integer,
+        players_max -> Integer,
+        recorded_at -> BigInt,
+    }
+}
 
+diesel::table! {
     players (id) {
-        id -> Int4,
-        server_id -> Int4,
-        name -> Varchar,
-        status -> PlayerStatus,
-        last_seen_at -> Timestamptz,
+        id -> Integer,
+        server_id -> Integer,
+        name -> Text,
+        status -> Text,
+        last_seen_at -> BigInt,
     }
 }
 
 diesel::table! {
     processed_results (result_id) {
         result_id -> Text,
-        processed_at -> Timestamptz,
+        processed_at -> BigInt,
     }
 }
 
 diesel::table! {
-    use diesel::sql_types::*;
-    use super::sql_types::JoinStatus;
-
     servers (id) {
-        id -> Int4,
-        ip -> Varchar,
-        port -> Int4,
-        version_name -> Varchar,
-        protocol -> Int4,
-        description -> Jsonb,
+        id -> Integer,
+        ip -> Text,
+        port -> Integer,
+        version_name -> Text,
+        protocol -> Integer,
+        description -> Text,
         is_online_mode -> Bool,
         is_checked -> Bool,
         is_crashed -> Bool,
         is_online -> Bool,
-        created_at -> Timestamptz,
-        updated_at -> Timestamptz,
-        disconnect_reason -> Nullable<Jsonb>,
+        created_at -> BigInt,
+        updated_at -> BigInt,
+        disconnect_reason -> Nullable<Text>,
         requires_mods -> Bool,
-        favicon -> Nullable<Text>,
-        ping -> Nullable<Int8>,
+        icon_id -> Nullable<BigInt>,
+        ping -> Nullable<BigInt>,
         motd -> Text,
-        join_status -> JoinStatus,
-        players_online -> Int2,
-        players_max -> Int2,
+        join_status -> Text,
+        players_online -> Integer,
+        players_max -> Integer,
     }
 }
 
 diesel::table! {
     worker_desired_settings (worker_id) {
-        worker_id -> Bytea,
-        desired_name -> Nullable<Bytea>,
-        desired_config -> Nullable<Bytea>,
+        worker_id -> Binary,
+        desired_name -> Nullable<Binary>,
+        desired_config -> Nullable<Binary>,
     }
 }
 
 diesel::joinable!(player_count_snapshots -> servers (server_id));
 diesel::joinable!(players -> servers (server_id));
+diesel::joinable!(servers -> icons (icon_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    icons,
     player_count_snapshots,
     players,
     processed_results,

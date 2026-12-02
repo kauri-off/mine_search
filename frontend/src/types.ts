@@ -29,6 +29,7 @@ export type PlayerSearchResponse = {
   id: number;
   server_id: number;
   server_ip: string;
+  server_port: number;
   name: string;
   status: PlayerStatus;
   last_seen_at: string;
@@ -48,11 +49,12 @@ export type AddAddrRequest = { addr: string; quick: boolean };
 
 export type ServerDeleteRequest = { id: number };
 
-export type ServerInfoRequest = { ip: string };
+export type ServerInfoRequest = { server_id: number };
 
 export type ServerInfoResponse = {
   id: number;
   ip: string;
+  port: number;
   online: number;
   max: number;
   version_name: string;
@@ -90,7 +92,7 @@ export type ServerListPage = {
 };
 
 export type UpdateServerRequest = {
-  server_ip: string;
+  server_id: number;
   is_checked: boolean | null;
   join_status: JoinStatus | null;
   is_crashed: boolean | null;

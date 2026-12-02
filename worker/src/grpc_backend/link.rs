@@ -129,9 +129,12 @@ impl GrpcSink {
             .await;
     }
 
-    pub async fn offline(&self, ip: &str) {
+    pub async fn offline(&self, ip: &str, port: u16) {
         self.send(scan_result::Outcome::Offline(
-            proto::worker::ServerOffline { ip: ip.to_string() },
+            proto::worker::ServerOffline {
+                ip: ip.to_string(),
+                port: Some(i32::from(port)),
+            },
         ))
         .await;
     }
