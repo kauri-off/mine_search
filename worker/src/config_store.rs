@@ -9,8 +9,6 @@ use proto::worker::{DiscoveryFilter, ServerFilter, WorkerConfig};
 use toml_edit::{DocumentMut, Item, Table, table, value};
 use tracing::{info, warn};
 
-const IN_PLACE_FALLBACK_ERRNOS: [i32; 5] = [16, 18, 30, 13, 1];
-
 pub fn persist_config(path: &Path, c: &WorkerConfig) -> bool {
     let result = edit_worker_table(path, |worker| apply_config(worker, c));
     let saved = result.is_ok();
@@ -57,7 +55,10 @@ fn edit_worker_table(path: &Path, apply: impl FnOnce(&mut Table)) -> anyhow::Res
         .as_table_mut()
         .ok_or_else(|| anyhow!("[worker] is not a standard table"))?;
     apply(worker);
-    write_atomic(path, doc.to_string().as_bytes()).context("writing config")
+    write_atomic(path, doc.to_string().as_bytes(), |tmp, target| {
+        fs::rename(tmp, target)
+    })
+    .context("writing config")
 }
 
 fn apply_config(worker: &mut Table, c: &WorkerConfig) {
@@ -116,61 +117,39 @@ fn discovery_table(f: Option<&DiscoveryFilter>) -> Table {
     t
 }
 
-pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
+fn write_atomic(
+    path: &Path,
+    contents: &[u8],
+    rename: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    match replace_via_rename(&target, contents) {
-        Ok(()) => Ok(()),
-        Err(e)
-            if e.raw_os_error()
-                .is_some_and(|c| IN_PLACE_FALLBACK_ERRNOS.contains(&c)) =>
-        {
-            warn!(
-                "atomic replace of {} unavailable ({e}); writing in place",
-                target.display()
-            );
-            write_in_place(&target, contents)
-        }
-        Err(e) => Err(e),
-    }
-}
-
-fn replace_via_rename(target: &Path, contents: &[u8]) -> io::Result<()> {
-    let tmp = temp_path(target);
-    let result = write_temp_then_rename(target, &tmp, contents);
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
-}
-
-fn write_temp_then_rename(target: &Path, tmp: &Path, contents: &[u8]) -> io::Result<()> {
+    let tmp = temp_path(&target);
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(tmp)?;
-    if let Ok(meta) = fs::metadata(target) {
-        file.set_permissions(meta.permissions())?;
+    let mut file = options.open(&tmp)?;
+    let result = (|| {
+        if let Ok(meta) = fs::metadata(&target) {
+            file.set_permissions(meta.permissions())?;
+        }
+        file.write_all(contents)?;
+        file.sync_all()?;
+        drop(file);
+        rename(&tmp, &target)?;
+        if let Some(Ok(dir)) = target
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .map(File::open)
+        {
+            let _ = dir.sync_all();
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    file.write_all(contents)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(tmp, target)?;
-    if let Some(Ok(dir)) = target
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-        .map(File::open)
-    {
-        let _ = dir.sync_all();
-    }
-    Ok(())
-}
-
-fn write_in_place(target: &Path, contents: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).open(target)?;
-    file.write_all(contents)?;
-    file.set_len(contents.len() as u64)?;
-    file.sync_all()
+    result
 }
 
 fn temp_path(target: &Path) -> PathBuf {
@@ -296,7 +275,7 @@ mod tests {
     fn atomic_write_preserves_mode_and_leaves_no_temp_files() {
         let dir = TempDir::with_config(BASE);
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o640)).unwrap();
-        write_atomic(&dir.path(), b"new").unwrap();
+        write_atomic(&dir.path(), b"new", |tmp, target| fs::rename(tmp, target)).unwrap();
         assert_eq!(dir.read(), "new");
         let mode = fs::metadata(dir.path()).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o640);
@@ -308,7 +287,7 @@ mod tests {
         let dir = TempDir::with_config(BASE);
         let link = dir.0.join("link.toml");
         std::os::unix::fs::symlink(dir.path(), &link).unwrap();
-        write_atomic(&link, b"via link").unwrap();
+        write_atomic(&link, b"via link", |tmp, target| fs::rename(tmp, target)).unwrap();
         assert!(
             fs::symlink_metadata(&link)
                 .unwrap()
@@ -319,9 +298,20 @@ mod tests {
     }
 
     #[test]
-    fn in_place_write_shrinks_the_file() {
-        let dir = TempDir::with_config("a much longer original body");
-        write_in_place(&dir.path(), b"short").unwrap();
-        assert_eq!(dir.read(), "short");
+    fn failed_replacement_preserves_credentials_and_removes_temp_file() {
+        let original = format!("{BASE}id = \"synthetic-worker\"\n");
+        let dir = TempDir::with_config(&original);
+        let updated = format!("{original}threads = 7\n");
+
+        let err = write_atomic(&dir.path(), updated.as_bytes(), |tmp, target| {
+            assert_eq!(tmp.parent(), target.parent());
+            assert_eq!(fs::read_to_string(tmp).unwrap(), updated);
+            Err(io::Error::from_raw_os_error(16))
+        })
+        .unwrap_err();
+
+        assert_eq!(err.raw_os_error(), Some(16));
+        assert_eq!(dir.read(), original);
+        assert_eq!(dir.entries(), 1);
     }
 }

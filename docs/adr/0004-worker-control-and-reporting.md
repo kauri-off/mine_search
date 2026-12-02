@@ -10,11 +10,13 @@ The backend owns the catalog database. Each worker opens a bidirectional `Sessio
 
 Persist operator overrides before publishing them in the registry or sending live commands. Serialize registration and edits per worker, and let an edit that has started finish even if the request is cancelled. Only the current session’s sender can update its heartbeat or mark it offline, so an old connection cannot change its replacement’s state. The worker saves a name override locally. An empty or omitted name clears it and the dashboard falls back to the worker ID for display. In the backend’s desired settings, SQL NULL means no override. A present, empty `SetName` means an explicit clear that continues to apply on reconnect.
 
-When editing the worker TOML, abort on a failed read instead of building a fresh document that could erase credentials. The normal replacement path uses a temporary file, preserves the existing mode, and renames it over the original. Some older deployments mount the config as a single file, which can prevent a rename. The worker falls back to overwriting the file for certain rename errors. An interruption during that fallback can leave partial contents.
+When editing the worker TOML, abort on a failed read to protect its credentials. Write and sync a temporary file in the same directory, preserve the existing mode, and rename it over the original. If replacement fails, report the error and keep the original file intact. Deployments need a writable directory mount for this replacement. [Migration from a single-file mount](../../README.md#updates-and-maintenance)
 
 ## Update targets and discovery filters
 
 Workers request update targets from the backend through a separate server-streaming RPC. The backend sends the count of matching servers first, followed by one target per frame. Streaming avoids a table-sized gRPC message, and the count gives the progress display a denominator at the start of the cycle.
+
+The first automatic cycle starts when updates are enabled and the worker has applied the session's initial `SetConfig`. That command follows registration and carries the effective settings. Each attempt stays with its ready session and reads the current settings when requesting targets. If the session is lost while discovery settles, the worker ends the attempt and resumes discovery. A manual trigger can run with updates disabled. An attempt that finds no ready session leaves the startup gate in place. After startup, cycles keep their configured interval and use a ten-second retry when the session is unavailable or the target request fails.
 
 The backend translates the optional catalog filters into database predicates. An unset predicate means any value. `licensed` refers to `is_online_mode`. Join status uses the database enum labels, and free text matches IP, version, or MOTD. The local file stores these predicates under `[worker.update_filter]`.
 

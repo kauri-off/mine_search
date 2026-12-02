@@ -103,6 +103,20 @@ Keep `worker-data/` writable by the worker. It stores `worker.toml` and pending
 results in `outbox.log`. The backend restores saved worker settings when the same
 worker ID reconnects.
 
+For deployments with a single-file bind mount for `worker.toml`, stop the worker
+before switching to the writable directory mount. Copy the existing TOML to
+`worker-data/worker.toml` to retain its worker ID and credentials. If the old
+worker data volume contains an `outbox.log`, copy it to `worker-data/outbox.log`
+before removing the volume. Copy any file referenced by `[worker].exclude_file`
+or `[worker].tls_ca` from the old mount, or update those settings to point to
+files the worker can read. Relative exclusion paths are resolved from the TOML
+directory. Use an absolute container path for the CA bundle. Give the worker UID
+and GID ownership of the copied files and directory. Remove the single-file
+mount from any Compose override, mount `worker-data/` at `/app/data`, and set
+`CONFIG_PATH=/app/data/worker.toml` before recreating the worker. Config
+persistence requires a directory where the worker can create a temporary file
+and rename it over the existing TOML.
+
 PostgreSQL applies `POSTGRES_*` only when initializing the volume. To change the
 password on an existing volume, update the role with `ALTER ROLE` and keep `.env`
 and `config.toml` in sync.
