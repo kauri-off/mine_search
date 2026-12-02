@@ -196,7 +196,10 @@ async fn measure_ping<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) -> Opti
 mod tests {
     use super::*;
     use serde_json::json;
-    use tokio::io::{AsyncWriteExt, DuplexStream, duplex};
+    use tokio::{
+        io::{AsyncWriteExt, DuplexStream, duplex},
+        net::TcpListener,
+    };
 
     const SHORT: Duration = Duration::from_millis(100);
 
@@ -213,19 +216,6 @@ mod tests {
 
     async fn exchange(client: DuplexStream) -> anyhow::Result<(Status, Option<i64>)> {
         status_exchange(client, "8.8.8.8", 25565, SHORT, SHORT).await
-    }
-
-    #[tokio::test]
-    async fn status_and_pong_are_read() {
-        let (client, mut server) = duplex(1 << 20);
-        respond(&mut server, 0x00, OK_BODY).await;
-        UncompressedPacket::new(0x01, 7i64.to_be_bytes().to_vec())
-            .write_async(&mut server)
-            .await
-            .unwrap();
-        let (status, ping) = exchange(client).await.unwrap();
-        assert_eq!(status.version.protocol, 765);
-        assert!(ping.is_some());
     }
 
     #[tokio::test]
@@ -430,33 +420,61 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
-    async fn probe_real_server() {
-        let ip = "";
-        let port = 25565;
+    async fn probes_status_and_pong_from_loopback_fixture() {
+        let host = "127.0.0.1";
+        let listener = TcpListener::bind((host, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let fixture = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let packet = decode_frame(&read_frame(&mut stream).await.unwrap(), None).unwrap();
+            assert_eq!(packet.packet_id, c2s::Handshake::PACKET_ID);
+            let handshake: c2s::Handshake = packet.deserialize_payload().unwrap();
+            assert_eq!(handshake.protocol_version.0, 765);
+            assert_eq!(handshake.server_address, host);
+            assert_eq!(handshake.server_port, port);
+            assert_eq!(handshake.intent.0, 1);
 
-        let (status, ping) = super::get_status(ip, port, None)
+            let packet = decode_frame(&read_frame(&mut stream).await.unwrap(), None).unwrap();
+            assert_eq!(packet.packet_id, c2s::StatusRequest::PACKET_ID);
+            assert!(packet.payload.is_empty());
+            let response = json!({
+                "version": { "name": "Forge fixture", "protocol": 765 },
+                "description": { "text": "Synthetic status fixture" },
+                "forgeData": { "channels": [{ "res": "fixture:main", "required": false }] },
+                "modinfo": { "type": "FML", "modList": [{ "modid": "fixture" }] },
+            });
+            UncompressedPacket::from_packet(&s2c::StatusResponse {
+                response: response.to_string(),
+            })
+            .unwrap()
+            .write_async(&mut stream)
             .await
-            .expect("status ping failed");
+            .unwrap();
 
-        eprintln!("=== {ip}:{port} (ping {ping:?}ms) ===");
-        eprintln!("version.name     = {:?}", status.version.name);
-        eprintln!("version.protocol = {}", status.version.protocol);
-        eprintln!("forge_data       = {}", status.forge_data.is_some());
-        eprintln!("modinfo          = {}", status.modinfo.is_some());
-        if let Some(fd) = &status.forge_data {
-            eprintln!(
-                "forgeData JSON   = {}",
-                serde_json::to_string_pretty(fd).unwrap()
-            );
-        }
-        if let Some(mi) = &status.modinfo {
-            eprintln!(
-                "modinfo JSON     = {}",
-                serde_json::to_string_pretty(mi).unwrap()
-            );
-        }
-        eprintln!("is_server_side_only = {}", status.is_server_side_only());
-        eprintln!(">>> requires_mods   = {}", status.requires_mods());
+            let packet = decode_frame(&read_frame(&mut stream).await.unwrap(), None).unwrap();
+            assert_eq!(packet.packet_id, c2s::PingRequest::PACKET_ID);
+            let ping: c2s::PingRequest = packet.deserialize_payload().unwrap();
+            UncompressedPacket::from_packet(&s2c::PongResponse {
+                timestamp: ping.timestamp,
+            })
+            .unwrap()
+            .write_async(&mut stream)
+            .await
+            .unwrap();
+        };
+        let (probe, ()) = timeout(STATUS_TIMEOUT + PONG_TIMEOUT, async {
+            tokio::join!(get_status(host, port, None), fixture)
+        })
+        .await
+        .unwrap();
+        let (status, ping) = probe.unwrap();
+        assert_eq!(status.version.name, "Forge fixture");
+        assert_eq!(status.version.protocol, 765);
+        assert_eq!(status.description["text"], "Synthetic status fixture");
+        assert!(status.forge_data.is_some());
+        assert!(status.modinfo.is_some());
+        assert!(status.is_server_side_only());
+        assert!(!status.requires_mods());
+        assert!(ping.is_some());
     }
 }

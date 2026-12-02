@@ -246,6 +246,7 @@ async fn handle_command(
 async fn write_config(ctx: &SessionContext, requested: Option<RuntimeConfig>) -> Option<Instant> {
     let mut pending = ctx.config_write_pending.clone().lock_owned().await;
     let live = ctx.engine.config();
+    let received_config = requested.is_some();
     let runtime = match requested {
         Some(next) if next != live => {
             *pending = true;
@@ -254,6 +255,9 @@ async fn write_config(ctx: &SessionContext, requested: Option<RuntimeConfig>) ->
         }
         _ => live,
     };
+    if received_config {
+        ctx.link.mark_ready();
+    }
     if !*pending {
         return None;
     }
@@ -374,13 +378,18 @@ mod tests {
         scan_result,
         worker_control_server::{WorkerControl, WorkerControlServer},
     };
-    use std::{fs, path::Path, pin::Pin};
-    use tokio::{net::TcpListener, time::timeout};
+    use std::{fs, net::SocketAddr, path::Path, pin::Pin};
+    use tokio::{
+        net::TcpListener,
+        task::yield_now,
+        time::{advance, timeout},
+    };
     use tokio_stream::{Stream, wrappers::TcpListenerStream};
     use tonic::{Request, Response, Status, Streaming, transport::Server};
 
     type Commands = mpsc::Sender<Result<ServerCommand, Status>>;
-    type MockSession = (Streaming<WorkerMessage>, Commands);
+    type MockSession = (SocketAddr, Streaming<WorkerMessage>, Commands);
+    type UpdateRequest = (SocketAddr, FetchUpdateTargetsRequest);
 
     struct TempDir(PathBuf);
 
@@ -401,6 +410,7 @@ mod tests {
 
     struct MockBackend {
         sessions: mpsc::Sender<MockSession>,
+        update_requests: Option<mpsc::Sender<UpdateRequest>>,
     }
 
     #[tonic::async_trait]
@@ -414,8 +424,9 @@ mod tests {
             request: Request<Streaming<WorkerMessage>>,
         ) -> Result<Response<Self::SessionStream>, Status> {
             let (commands, responses) = mpsc::channel(16);
+            let peer = request.remote_addr().unwrap();
             self.sessions
-                .send((request.into_inner(), commands))
+                .send((peer, request.into_inner(), commands))
                 .await
                 .map_err(|_| Status::unavailable("mock backend stopped"))?;
             Ok(Response::new(ReceiverStream::new(responses)))
@@ -423,9 +434,16 @@ mod tests {
 
         async fn fetch_update_targets(
             &self,
-            _request: Request<FetchUpdateTargetsRequest>,
+            request: Request<FetchUpdateTargetsRequest>,
         ) -> Result<Response<Self::FetchUpdateTargetsStream>, Status> {
-            Err(Status::unimplemented("not used"))
+            let tx = self
+                .update_requests
+                .as_ref()
+                .ok_or_else(|| Status::unimplemented("not used"))?;
+            tx.send((request.remote_addr().unwrap(), request.into_inner()))
+                .await
+                .map_err(|_| Status::unavailable("mock backend stopped"))?;
+            Ok(Response::new(Box::pin(tokio_stream::empty())))
         }
     }
 
@@ -466,6 +484,299 @@ mod tests {
         }
     }
 
+    fn update_context(dir: &TempDir, enabled: bool) -> SessionContext {
+        let outbox = Outbox::open(dir.0.join("outbox.log")).unwrap();
+        let ctx = runtime_context(
+            worker_config("http://127.0.0.1:0".into()),
+            &dir.0.join("worker.toml"),
+            outbox,
+        );
+        let mut cfg = rc(enabled, 0);
+        cfg.search_module = true;
+        cfg.update_interval_secs = 2;
+        ctx.engine.set_config(cfg);
+        ctx
+    }
+
+    fn open_update_transport(ctx: &SessionContext) -> mpsc::Receiver<WorkerMessage> {
+        let channel = Channel::from_static("http://127.0.0.1:0").connect_lazy();
+        let client =
+            WorkerControlClient::with_interceptor(channel, AuthInterceptor { token: None });
+        let (tx, rx) = mpsc::channel(16);
+        ctx.link.set(tx, client);
+        rx
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn updater_starts_with_an_already_ready_session() {
+        let dir = TempDir::new();
+        let ctx = update_context(&dir, true);
+        let _backend = open_update_transport(&ctx);
+        ctx.link.mark_ready();
+
+        ctx.engine.start();
+        yield_now().await;
+        assert!(!ctx.engine.searching());
+        ctx.engine.stop().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn updater_waits_for_delayed_session_readiness() {
+        let dir = TempDir::new();
+        let ctx = update_context(&dir, true);
+        ctx.engine.start();
+        yield_now().await;
+        advance(Duration::from_secs(2)).await;
+        assert!(ctx.engine.searching());
+
+        let _backend = open_update_transport(&ctx);
+        advance(Duration::from_secs(2)).await;
+        assert!(ctx.engine.searching());
+        ctx.link.mark_ready();
+
+        yield_now().await;
+        assert!(!ctx.engine.searching());
+        ctx.engine.stop().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn updater_waits_while_updates_are_disabled_at_startup() {
+        let dir = TempDir::new();
+        let ctx = update_context(&dir, false);
+        let _backend = open_update_transport(&ctx);
+        ctx.link.mark_ready();
+        ctx.engine.start();
+        yield_now().await;
+        advance(Duration::from_secs(3)).await;
+        assert!(ctx.engine.searching());
+
+        let mut cfg = ctx.engine.config();
+        cfg.update_module = true;
+        ctx.engine.set_config(cfg);
+        yield_now().await;
+        assert!(!ctx.engine.searching());
+        ctx.engine.stop().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn updater_keeps_disconnected_backoff_after_the_initial_cycle() {
+        let dir = TempDir::new();
+        let ctx = update_context(&dir, true);
+        let _backend = open_update_transport(&ctx);
+        ctx.link.mark_ready();
+        ctx.engine.start();
+        yield_now().await;
+        assert!(!ctx.engine.searching());
+
+        ctx.engine.abort_update();
+        yield_now().await;
+        assert!(ctx.engine.searching());
+        ctx.link.clear();
+        yield_now().await;
+        advance(Duration::from_millis(2100)).await;
+        yield_now().await;
+        assert!(ctx.engine.searching());
+
+        let _replacement = open_update_transport(&ctx);
+        ctx.link.mark_ready();
+        advance(Duration::from_secs(9)).await;
+        yield_now().await;
+        assert!(ctx.engine.searching());
+
+        advance(Duration::from_millis(1100)).await;
+        yield_now().await;
+        assert!(!ctx.engine.searching());
+        ctx.engine.stop().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn updater_keeps_startup_gate_after_manual_trigger_loses_session() {
+        let dir = TempDir::new();
+        let ctx = update_context(&dir, true);
+        let _backend = open_update_transport(&ctx);
+        ctx.engine.start();
+        yield_now().await;
+
+        ctx.link.mark_ready();
+        ctx.engine.trigger_update();
+        ctx.link.clear();
+        yield_now().await;
+        advance(Duration::from_secs(1)).await;
+        assert!(ctx.engine.searching());
+
+        let _replacement = open_update_transport(&ctx);
+        ctx.link.mark_ready();
+        yield_now().await;
+        assert!(!ctx.engine.searching());
+        ctx.engine.stop().await;
+    }
+
+    async fn send_command(commands: &Commands, cmd: server_command::Cmd) {
+        commands
+            .send(Ok(ServerCommand { cmd: Some(cmd) }))
+            .await
+            .unwrap();
+    }
+
+    async fn send_config(commands: &Commands, cfg: &RuntimeConfig) {
+        send_command(
+            commands,
+            server_command::Cmd::SetConfig(runtime_to_proto(cfg)),
+        )
+        .await;
+    }
+
+    async fn assert_no_target_requests(requests: &mut mpsc::Receiver<UpdateRequest>) {
+        tokio::time::resume();
+        let request = timeout(Duration::from_millis(100), requests.recv()).await;
+        tokio::time::pause();
+        assert!(request.is_err(), "unexpected target request: {request:?}");
+    }
+
+    async fn expect_searching(engine: &Engine, searching: bool) {
+        while engine.searching() != searching {
+            yield_now().await;
+        }
+    }
+
+    async fn connect_runtime(
+        ctx: &Arc<SessionContext>,
+        sessions: &mut mpsc::Receiver<MockSession>,
+    ) -> (
+        tokio::task::JoinHandle<anyhow::Result<Infallible>>,
+        MockSession,
+    ) {
+        let ctx = ctx.clone();
+        let session = tokio::spawn(async move { run(&ctx).await });
+        let (peer, mut inbound, commands) = sessions.recv().await.unwrap();
+        assert!(matches!(
+            inbound.message().await.unwrap().unwrap().kind,
+            Some(worker_message::Kind::Register(_))
+        ));
+        (session, (peer, inbound, commands))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn runtime_update_uses_replacement_readiness_and_current_config() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (session_tx, mut session_rx) = mpsc::channel(1);
+        let (update_tx, mut update_rx) = mpsc::channel(4);
+        let backend = tokio::spawn(
+            Server::builder()
+                .add_service(WorkerControlServer::new(MockBackend {
+                    sessions: session_tx,
+                    update_requests: Some(update_tx),
+                }))
+                .serve_with_incoming(TcpListenerStream::new(listener)),
+        );
+
+        let dir = TempDir::new();
+        let config_path = dir.0.join("worker.toml");
+        fs::write(
+            &config_path,
+            format!("[worker]\nbackend_url = \"http://{addr}\"\n"),
+        )
+        .unwrap();
+        let ctx = Arc::new(runtime_context(
+            worker_config(format!("http://{addr}")),
+            &config_path,
+            Outbox::open(dir.0.join("outbox.log")).unwrap(),
+        ));
+        let mut ready = ctx.engine.targets.ready_client();
+        let mut live = watch_config(&ctx.engine);
+        ctx.engine.start();
+
+        let exercise = async {
+            let (session, (first_peer, _inbound, commands)) =
+                connect_runtime(&ctx, &mut session_rx).await;
+            let mut cfg = rc(true, 0);
+            cfg.search_module = true;
+            cfg.update_filter.query = Some("original".into());
+            send_config(&commands, &cfg).await;
+            ready.wait_for(Option::is_some).await.unwrap();
+            expect_searching(&ctx.engine, false).await;
+
+            let paused_at = Instant::now();
+            commands
+                .send(Err(Status::unavailable("mock backend disconnected")))
+                .await
+                .unwrap();
+            session
+                .await
+                .unwrap()
+                .expect_err("session should end on disconnect");
+            expect_searching(&ctx.engine, true).await;
+            assert_eq!(Instant::now(), paused_at);
+
+            let (session, (replacement_peer, _replacement_inbound, commands)) =
+                connect_runtime(&ctx, &mut session_rx).await;
+            assert_ne!(replacement_peer, first_peer);
+            assert!(!ctx.engine.targets.is_ready());
+            advance(Duration::from_secs(21)).await;
+            assert_no_target_requests(&mut update_rx).await;
+
+            cfg.update_module = false;
+            cfg.update_filter.query = Some("replacement".into());
+            send_config(&commands, &cfg).await;
+            ready.wait_for(Option::is_some).await.unwrap();
+            advance(Duration::from_secs(21)).await;
+            assert_no_target_requests(&mut update_rx).await;
+            assert!(ctx.engine.searching());
+
+            cfg.update_module = true;
+            send_config(&commands, &cfg).await;
+            expect_searching(&ctx.engine, false).await;
+            cfg.update_module = false;
+            send_config(&commands, &cfg).await;
+            live.wait_for(|live| live == &cfg).await.unwrap();
+            advance(Duration::from_secs(21)).await;
+            expect_searching(&ctx.engine, true).await;
+            assert_no_target_requests(&mut update_rx).await;
+
+            send_command(
+                &commands,
+                server_command::Cmd::Control(Control::TriggerUpdate.into()),
+            )
+            .await;
+            expect_searching(&ctx.engine, false).await;
+            cfg.update_filter.query = Some("retuned during pause".into());
+            send_config(&commands, &cfg).await;
+            live.wait_for(|live| live == &cfg).await.unwrap();
+            advance(Duration::from_secs(21)).await;
+            let (peer, request) = update_rx.recv().await.unwrap();
+            assert_eq!(peer, replacement_peer);
+            assert_eq!(request.worker_id, ctx.worker_id);
+            assert_eq!(request.filter, Some(cfg.update_filter));
+            expect_searching(&ctx.engine, true).await;
+            assert!(ctx.engine.last_update_unix.load(Ordering::Relaxed) > 0);
+            assert_no_target_requests(&mut update_rx).await;
+
+            commands
+                .send(Err(Status::unavailable("mock backend disconnected")))
+                .await
+                .unwrap();
+            session
+                .await
+                .unwrap()
+                .expect_err("session should end on disconnect");
+        };
+
+        tokio::select! {
+            _ = exercise => {}
+            _ = async {
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                while std::time::Instant::now() < deadline {
+                    yield_now().await;
+                }
+            } => panic!("loopback update exercise did not finish"),
+        }
+
+        ctx.engine.stop().await;
+        backend.abort();
+        assert!(backend.await.unwrap_err().is_cancelled());
+    }
+
     async fn run_runtime_session(
         ctx: &SessionContext,
         sessions: &mut mpsc::Receiver<MockSession>,
@@ -474,7 +785,7 @@ mod tests {
         replies: impl IntoIterator<Item = server_command::Cmd>,
     ) {
         let backend = async {
-            let (mut inbound, commands) = sessions.recv().await.expect("mock backend stopped");
+            let (_, mut inbound, commands) = sessions.recv().await.expect("mock backend stopped");
             let first = inbound.message().await.unwrap().expect("missing register");
             let Some(worker_message::Kind::Register(reg)) = first.kind else {
                 panic!("register must be the first message");
@@ -525,6 +836,7 @@ mod tests {
             Server::builder()
                 .add_service(WorkerControlServer::new(MockBackend {
                     sessions: session_tx,
+                    update_requests: None,
                 }))
                 .serve_with_incoming(TcpListenerStream::new(listener)),
         );
@@ -605,6 +917,7 @@ mod tests {
             Server::builder()
                 .add_service(WorkerControlServer::new(MockBackend {
                     sessions: session_tx,
+                    update_requests: None,
                 }))
                 .serve_with_incoming(TcpListenerStream::new(listener)),
         );
@@ -628,11 +941,12 @@ mod tests {
         let mut live = watch_config(&ctx.engine);
 
         let exercise = async {
-            let (mut inbound, commands) = session_rx.recv().await.unwrap();
+            let (_, mut inbound, commands) = session_rx.recv().await.unwrap();
             assert!(matches!(
                 inbound.message().await.unwrap().unwrap().kind,
                 Some(worker_message::Kind::Register(_))
             ));
+            assert!(!ctx.engine.targets.is_ready());
             fs::rename(&config_path, &parked_config).unwrap();
 
             let mut older = rc(false, 0);
@@ -676,6 +990,7 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             assert!(ctx.link.connected());
+            assert!(ctx.engine.targets.is_ready());
             assert!(!live.has_changed().unwrap());
             commands
                 .send(Err(Status::unavailable("mock backend disconnected")))
@@ -690,6 +1005,7 @@ mod tests {
         .expect("worker did not persist the latest config on the open session");
         outcome.expect_err("session should end after the backend disconnects");
         assert!(!ctx.link.connected());
+        assert!(!ctx.engine.targets.is_ready());
 
         backend.abort();
         assert!(backend.await.unwrap_err().is_cancelled());
@@ -704,6 +1020,7 @@ mod tests {
             Server::builder()
                 .add_service(WorkerControlServer::new(MockBackend {
                     sessions: session_tx,
+                    update_requests: None,
                 }))
                 .serve_with_incoming(TcpListenerStream::new(listener)),
         );

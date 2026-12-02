@@ -8,7 +8,7 @@ use proto::worker::{
     ScanResult, ServerFilter as PbFilter, WorkerMessage, fetch_update_targets_response::Kind,
     scan_result, worker_control_client::WorkerControlClient, worker_message,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio_stream::StreamExt;
 use tonic::{
     Request, Status,
@@ -43,13 +43,14 @@ impl Interceptor for AuthInterceptor {
     }
 }
 
-pub(super) type Client = WorkerControlClient<InterceptedService<Channel, AuthInterceptor>>;
+pub(crate) type Client = WorkerControlClient<InterceptedService<Channel, AuthInterceptor>>;
 
 type Transport = (mpsc::Sender<WorkerMessage>, Client);
 
 #[derive(Clone, Default)]
 pub struct SessionLink {
     current: Arc<Mutex<Option<Transport>>>,
+    ready_client: watch::Sender<Option<Client>>,
 }
 
 impl SessionLink {
@@ -58,19 +59,34 @@ impl SessionLink {
     }
 
     pub(super) fn set(&self, tx: mpsc::Sender<WorkerMessage>, client: Client) {
-        self.with_current(|current| *current = Some((tx, client)));
+        self.with_current(|current| {
+            self.ready_client
+                .send_if_modified(|ready| ready.take().is_some());
+            *current = Some((tx, client));
+        });
+    }
+
+    pub(super) fn mark_ready(&self) {
+        self.with_current(|current| {
+            self.ready_client.send_if_modified(|ready| {
+                if ready.is_some() {
+                    return false;
+                }
+                *ready = current.as_ref().map(|(_, client)| client.clone());
+                ready.is_some()
+            });
+        });
     }
 
     pub(super) fn clear(&self) {
-        self.with_current(|current| *current = None);
+        self.with_current(|current| {
+            self.ready_client.send_replace(None);
+            *current = None;
+        });
     }
 
     fn sender(&self) -> Option<mpsc::Sender<WorkerMessage>> {
         self.with_current(|current| current.as_ref().map(|(tx, _)| tx.clone()))
-    }
-
-    fn client(&self) -> Option<Client> {
-        self.with_current(|current| current.as_ref().map(|(_, client)| client.clone()))
     }
 
     pub fn connected(&self) -> bool {
@@ -130,20 +146,22 @@ pub struct GrpcTargetSource {
 }
 
 impl GrpcTargetSource {
-    pub fn connected(&self) -> bool {
-        self.link.connected()
+    pub fn ready_client(&self) -> watch::Receiver<Option<Client>> {
+        self.link.ready_client.subscribe()
+    }
+
+    #[cfg(test)]
+    pub fn is_ready(&self) -> bool {
+        self.link.ready_client.borrow().is_some()
     }
 
     pub async fn update_targets(
         &self,
+        mut client: Client,
         filter: PbFilter,
     ) -> anyhow::Result<
         impl tokio_stream::Stream<Item = anyhow::Result<UpdateTargetItem>> + Send + use<>,
     > {
-        let mut client = self
-            .link
-            .client()
-            .ok_or_else(|| anyhow!("no active backend session"))?;
         let stream = client
             .fetch_update_targets(proto::worker::FetchUpdateTargetsRequest {
                 worker_id: self.worker_id.clone(),
