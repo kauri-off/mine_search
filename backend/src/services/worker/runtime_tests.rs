@@ -81,7 +81,6 @@ impl Runtime {
             registry: Arc::new(WorkerRegistry::new(db.clone())),
             db,
             events: Default::default(),
-            watchtower: None,
         });
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
             .await

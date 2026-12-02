@@ -23,8 +23,6 @@ services:
     <<: *hardening
     image: postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
     container_name: postgres-container
-    labels:
-      - "com.centurylinklabs.watchtower.enable=false"
     cap_add:
       - CHOWN
       - DAC_OVERRIDE
@@ -52,8 +50,6 @@ services:
   worker:
     <<: *hardening
     image: ghcr.io/kauri-off/mine_search/worker:latest
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
     user: "${MINESEARCH_UID:-1000}:${MINESEARCH_GID:-1000}"
     read_only: true
     environment:
@@ -74,8 +70,6 @@ services:
   backend:
     <<: *hardening
     image: ghcr.io/kauri-off/mine_search/backend:latest
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
     user: "${MINESEARCH_UID:-1000}:${MINESEARCH_GID:-1000}"
     read_only: true
     volumes:
@@ -83,7 +77,6 @@ services:
     networks:
       - app-network
       - db-network
-      - watchtower-network
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3000"]
       interval: 10s
@@ -98,8 +91,6 @@ services:
   frontend:
     <<: [*hardening, *nginx-tmpfs]
     image: ghcr.io/kauri-off/mine_search/frontend:latest
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
       interval: 10s
@@ -118,8 +109,8 @@ services:
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
-      - "${APP_BIND:-0.0.0.0}:8080:80"
-      - "${WORKER_GRPC_BIND:-0.0.0.0}:50051:50051"
+      - "${APP_BIND:-127.0.0.1}:8080:80"
+      - "${WORKER_GRPC_BIND:-127.0.0.1}:50051:50051"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/healthz"]
       interval: 10s
@@ -134,27 +125,9 @@ services:
       - app-network
     mem_limit: 256m
     pids_limit: 256
-  watchtower:
-    <<: *hardening
-    image: containrrr/watchtower:1.7.1@sha256:6dd50763bbd632a83cb154d5451700530d1e44200b268a4e9488fefdfcf2b038
-    environment:
-      - WATCHTOWER_POLL_INTERVAL=3600
-      - WATCHTOWER_CLEANUP=true
-      - DOCKER_API_VERSION=1.44
-      - WATCHTOWER_LABEL_ENABLE=true
-      - WATCHTOWER_HTTP_API_UPDATE=true
-      - WATCHTOWER_HTTP_API_PERIODIC_POLLS=true
-      - WATCHTOWER_HTTP_API_TOKEN=${WATCHTOWER_HTTP_API_TOKEN:-change_me_watchtower_token}
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-    networks:
-      - watchtower-network
-    mem_limit: 256m
-    pids_limit: 128
 networks:
   app-network:
   db-network:
     internal: true
-  watchtower-network:
 volumes:
   postgres-data:

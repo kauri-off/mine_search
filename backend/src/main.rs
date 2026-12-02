@@ -33,6 +33,22 @@ mod services;
 mod state;
 #[cfg(test)]
 mod test_database;
+#[cfg(test)]
+mod tls_tests;
+
+fn server_builder(config: &config::BackendConfig) -> Result<Server, Box<dyn std::error::Error>> {
+    let mut builder = Server::builder()
+        .concurrency_limit_per_connection(256)
+        .tcp_keepalive(Some(std::time::Duration::from_secs(75)))
+        .http2_keepalive_interval(Some(std::time::Duration::from_secs(30)))
+        .http2_keepalive_timeout(Some(std::time::Duration::from_secs(20)))
+        .accept_http1(true);
+    if let Some(tls) = config.tls_config()? {
+        builder = builder.tls_config(tls)?;
+        tracing::info!("TLS enabled");
+    }
+    Ok(builder)
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -45,11 +61,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let backend_cfg = config
         .backend
         .expect("Missing [backend] section in config.toml");
+    let builder = server_builder(&backend_cfg)?;
+    let addr = backend_cfg.grpc_addr().parse()?;
     let database_cfg = config
         .database
         .expect("Missing [database] section in config.toml");
-
-    let addr = backend_cfg.grpc_addr().parse()?;
 
     let mut migration_conn = PgConnection::establish(&database_cfg.url)
         .expect("Failed to connect to database for migrations");
@@ -95,25 +111,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         *WORKER_TOKEN.lock().unwrap() = token;
     }
 
-    let watchtower = match (
-        backend_cfg.watchtower_url.filter(|s| !s.is_empty()),
-        backend_cfg.watchtower_token.filter(|s| !s.is_empty()),
-    ) {
-        (Some(url), Some(token)) => Some(crate::state::WatchtowerConfig { url, token }),
-        _ => {
-            tracing::info!(
-                "No [backend].watchtower_url/watchtower_token configured — the manual \
-                 stack-update action is disabled."
-            );
-            None
-        }
-    };
-
     let state = Arc::new(AppState {
         registry: Arc::new(WorkerRegistry::new(db.clone())),
         db,
         events: Arc::new(crate::events::ServerEvents::default()),
-        watchtower,
     });
 
     {
@@ -144,22 +145,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     })
     .max_decoding_message_size(MAX_DECODING)
     .max_encoding_message_size(MAX_ENCODING);
-
-    let mut builder = Server::builder()
-        .concurrency_limit_per_connection(256)
-        .tcp_keepalive(Some(std::time::Duration::from_secs(75)))
-        .http2_keepalive_interval(Some(std::time::Duration::from_secs(30)))
-        .http2_keepalive_timeout(Some(std::time::Duration::from_secs(20)))
-        .accept_http1(true);
-
-    if let (Some(cert_path), Some(key_path)) = (&backend_cfg.tls_cert, &backend_cfg.tls_key) {
-        let cert = std::fs::read(cert_path)?;
-        let key = std::fs::read(key_path)?;
-        let identity = tonic::transport::Identity::from_pem(cert, key);
-        builder =
-            builder.tls_config(tonic::transport::ServerTlsConfig::new().identity(identity))?;
-        tracing::info!("TLS enabled");
-    }
 
     tracing::info!("gRPC server listening on {addr}");
 

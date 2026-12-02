@@ -93,8 +93,9 @@ impl Api for ApiService {
 
     async fn trigger_update(&self, request: Request<Empty>) -> Reply<Empty> {
         auth::require_session(&request)?;
-        system::trigger_update(&self.state).await?;
-        empty()
+        Err(Status::unimplemented(
+            "stack updates are managed by the operator with Docker Compose",
+        ))
     }
 
     async fn get_stats(&self, request: Request<Empty>) -> Reply<StatsResponse> {

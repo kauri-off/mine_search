@@ -28,11 +28,13 @@ serde = { workspace = true }
 jsonwebtoken = { version = "11.0.0", features = ["rust_crypto"] }
 rand = { workspace = true }
 lazy_static = "1.5.0"
-reqwest = { version = "0.13.4", default-features = false }
 
 [dev-dependencies]
+rcgen = "0.14.10"
+tempfile = "3.27.0"
 tokio = { workspace = true, features = ["test-util"] }
 tokio-stream = { workspace = true, features = ["net"] }
+url = "2.5.8"
 
 [target.'cfg(windows)'.dependencies]
 pq-sys = { version = "0.7.5", features = ["bundled_without_openssl"] }

@@ -6,6 +6,3 @@ password   = "change_me"
 jwt_secret = ""
 grpc_addr  = "0.0.0.0:3000"
 worker_token = "change_me_worker_token"
-
-watchtower_url = "http://watchtower:8080"
-watchtower_token = "change_me_watchtower_token"

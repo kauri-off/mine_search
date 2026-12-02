@@ -91,7 +91,6 @@ export const ru: Translations = {
   },
   session: {
     logout: "Выйти",
-    updateError: "Не удалось запустить обновление",
   },
   dashboard: {
     title: "Дашборд",
@@ -347,11 +346,6 @@ export const ru: Translations = {
     renameError: "Не удалось переименовать",
   },
   system: {
-    updateStack: "Обновить систему",
-    updating: "Обновление...",
-    updateConfirm: "Загрузить новые образы и перезапустить все контейнеры?",
-    updateStarted: "Обновление запущено",
-    updateWaiting: "Обновление не подтверждено — ожидание сервера...",
-    updateUnknown: "Не удалось подтвердить обновление. Сервер не ответил вовремя.",
+    updateInstructions: "Инструкция по обновлению",
   },
 };

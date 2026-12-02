@@ -84,7 +84,6 @@ export const en: Translations = {
   },
   session: {
     logout: "Sign out",
-    updateError: "Update could not be started",
   },
   dashboard: {
     title: "Dashboard",
@@ -340,11 +339,6 @@ export const en: Translations = {
     renameError: "Rename failed",
   },
   system: {
-    updateStack: "Update stack",
-    updating: "Updating...",
-    updateConfirm: "Pull new images and restart all containers now?",
-    updateStarted: "Update triggered",
-    updateWaiting: "Update unconfirmed — waiting for the backend...",
-    updateUnknown: "Could not confirm the update. The backend did not respond in time.",
+    updateInstructions: "Update instructions",
   },
 };
