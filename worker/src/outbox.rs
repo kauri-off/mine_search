@@ -16,7 +16,6 @@ use tracing::{info, warn};
 
 const MAX_ENTRIES: usize = 10_000;
 const MAX_LIVE_BYTES: usize = 256 * 1024 * 1024;
-// Keep in sync with the backend's processed_results retention.
 const MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 const COMPACT_RECORDS: u64 = 20_000;
 const COMPACT_BYTES: u64 = 128 * 1024 * 1024;
@@ -114,7 +113,6 @@ impl Log {
             .write_all(&record)
             .and_then(|()| if sync { self.file.sync_data() } else { Ok(()) });
         if let Err(e) = written {
-            // A torn record would hide everything appended after it from replay.
             self.needs_rewrite = self.file.set_len(self.len).is_err();
             return Err(e);
         }
@@ -134,7 +132,6 @@ impl Log {
 
 struct Inner {
     path: PathBuf,
-    // Take the log lock before changing which entries are pending.
     entries: Mutex<Entries>,
     log: Mutex<Log>,
     evicted: AtomicU64,
@@ -193,7 +190,6 @@ impl Outbox {
     pub async fn add(&self, id: &str, msg: WorkerMessage) {
         let inner = self.inner.clone();
         let id = id.to_string();
-        // Runs to completion even if the calling task is cancelled.
         if let Err(e) = tokio::task::spawn_blocking(move || inner.add(&id, msg)).await {
             warn!("outbox: add task failed: {e}");
         }
@@ -292,7 +288,6 @@ impl Inner {
         if !lock(&self.entries).remove(id) {
             return;
         }
-        // No fsync: a lost ack only causes a replay, which the backend deduplicates.
         log.append_ack(id);
         self.maybe_compact(&mut log);
     }
@@ -383,7 +378,6 @@ impl Inner {
                 }
             }
             Err(e) => {
-                // Back off so a persistent failure isn't retried on every append.
                 log.records_since_compact = 0;
                 log.bytes_since_compact = 0;
                 warn!("outbox: compaction failed: {e}");
@@ -429,7 +423,6 @@ fn compact_to_disk(
     })
 }
 
-// Layout: [op:u8][created_secs:u64le][id_len:u32le][id][payload_len:u32le][payload]
 fn encode_record(op: u8, created_secs: u64, id: &str, payload: &[u8]) -> Vec<u8> {
     let mut buf = Vec::with_capacity(1 + 8 + 4 + id.len() + 4 + payload.len());
     buf.push(op);

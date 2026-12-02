@@ -2,10 +2,6 @@ use chrono::Utc;
 use diesel::prelude::*;
 use serde_json::Value;
 
-/// Manual "how do I get in" classification for a server, set by an operator after
-/// probing it. Independent of `is_checked`/`is_crashed` and of the auto-detected
-/// `requires_mods`. Postgres enum `join_status`; variants lowercase to the DB
-/// labels via `diesel_derive_enum` (see [`crate::models::players::PlayerStatus`]).
 #[derive(diesel_derive_enum::DbEnum, Debug, Clone, Copy, PartialEq, Eq)]
 #[ExistingTypePath = "crate::schema::sql_types::JoinStatus"]
 pub enum JoinStatus {
@@ -61,8 +57,6 @@ pub struct ServerInsert<'a> {
     pub version_name: &'a str,
     pub protocol: i32,
     pub description: &'a Value,
-    /// Plaintext MOTD flattened from `description`, kept as a queryable column so
-    /// free-text search can hit a trigram index instead of scanning JSONB.
     pub motd: &'a str,
     pub is_online_mode: bool,
     pub disconnect_reason: Option<Value>,
@@ -80,7 +74,6 @@ pub struct ServerUpdate<'a> {
     pub version_name: &'a str,
     pub protocol: i32,
     pub description: &'a serde_json::Value,
-    /// Plaintext MOTD flattened from `description` (see [`ServerInsert::motd`]).
     pub motd: &'a str,
     pub updated_at: chrono::DateTime<Utc>,
     pub is_online: bool,

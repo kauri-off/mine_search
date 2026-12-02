@@ -19,7 +19,6 @@ const FAVICON_PREFIXES: [&str; 4] = [
     "data:image/webp;base64,",
 ];
 
-// Postgres rejects NUL in text and jsonb.
 pub fn clean_text(input: &str, max_chars: usize) -> String {
     input
         .chars()
@@ -48,7 +47,6 @@ pub fn parse_chat_json(raw: &str) -> Value {
     serde_json::from_str(raw).map_or(Value::Null, clean_json)
 }
 
-// Only inline images: a remote URL would make every viewer's browser call a scanned host.
 pub fn clean_favicon(favicon: Option<&str>) -> Option<&str> {
     favicon.filter(|f| {
         f.len() <= MAX_FAVICON_BYTES

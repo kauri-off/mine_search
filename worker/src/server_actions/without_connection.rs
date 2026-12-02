@@ -29,16 +29,9 @@ pub struct Status {
     pub favicon: Option<String>,
 }
 
-/// Loader tokens in `version.name` implying a client needs a loader/mods to join.
-/// "forge" also matches "neoforge"; hybrids (mohist/arclight/magma/catserver/banner)
-/// carry their own name and are intentionally absent — they admit vanilla clients.
 const LOADER_KEYWORDS: [&str; 5] = ["forge", "neoforge", "fabric", "quilt", "fml"];
 
 impl Status {
-    /// True when a vanilla client cannot join without downloading mods.
-    /// `(heuristic || markers) && !server_side_only` — a loader named in the version
-    /// string OR an advertised Forge/FML mod list flags the server, unless the Forge
-    /// channels prove the mods are all optional (server-side-only), which cancels it.
     pub fn requires_mods(&self) -> bool {
         let name = self.version.name.to_ascii_lowercase();
         let heuristic = LOADER_KEYWORDS.iter().any(|kw| name.contains(kw));
@@ -48,10 +41,6 @@ impl Status {
         (heuristic || markers) && !self.is_server_side_only()
     }
 
-    /// True when legacy `modinfo` advertises at least one mod. An empty `modList`
-    /// (commonly spoofed as `{ "type": "FML", "modList": [] }` to look
-    /// Forge-friendly) requires nothing of the client, so a vanilla player can
-    /// still join — that must not flag the server.
     fn has_legacy_mods(&self) -> bool {
         self.modinfo
             .as_ref()
@@ -60,9 +49,6 @@ impl Status {
             .is_some_and(|list| !list.is_empty())
     }
 
-    /// True only when `forgeData` lists channels and *every* one is `required: false`.
-    /// Truncated FML3 pings (channels live in the binary `"d"` blob → array empty/absent)
-    /// and legacy `modinfo` (no channel data) fall through to `false`.
     fn is_server_side_only(&self) -> bool {
         let Some(channels) = self
             .forge_data
@@ -370,8 +356,6 @@ mod tests {
         assert!(serde_json::from_str::<Status>(r#"{"players":{"online":1,"max":2}}"#).is_err());
     }
 
-    /// Builds a `Status` from a `version.name` and an optional raw status body
-    /// (merged in), so tests can focus on the fields the detector reads.
     fn status(version_name: &str, extra: serde_json::Value) -> Status {
         let mut body = json!({
             "players": { "online": 0, "max": 20 },
@@ -445,9 +429,6 @@ mod tests {
         assert!(!s.requires_mods());
     }
 
-    /// Live probe — pings a real server and dumps the fields the detector reads,
-    /// so we can see *why* it gets flagged. Ignored by default (needs network).
-    /// Run with: `cargo test -p worker probe_real_server -- --ignored --nocapture`
     #[tokio::test]
     #[ignore]
     async fn probe_real_server() {

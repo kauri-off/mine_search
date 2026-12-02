@@ -1,9 +1,3 @@
-//! Minecraft chat-component model (server MOTD / disconnect reason).
-//!
-//! Shared between the worker (plaintext extraction via [`ChatObject::get_motd`]) and
-//! the backend (HTML rendering). The data model lives here; renderers live with their
-//! respective consumer so this crate stays presentation-free.
-
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::Value;
 
@@ -15,7 +9,6 @@ pub enum ChatObject {
     JsonPrimitive(Value),
 }
 
-// Dispatch on the JSON type so each nesting level is parsed once.
 impl<'de> Deserialize<'de> for ChatObject {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = Value::deserialize(deserializer)?;

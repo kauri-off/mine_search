@@ -68,7 +68,6 @@ fn session_remaining(claims: &Claims) -> Duration {
     Duration::from_secs((claims.exp as u64).saturating_sub(now))
 }
 
-// Long-lived streams end when the token that opened them expires.
 fn until_session_expires<T: Send + 'static>(
     stream: impl Stream<Item = Result<T, Status>> + Send + 'static,
     claims: &Claims,

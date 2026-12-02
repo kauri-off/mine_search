@@ -8,11 +8,9 @@ export const PLAYER_STATUS_COLOR: Record<PlayerStatus, string> = {
   Admin: "amber",
 };
 
-/** Independent boolean server flags (checked / crashed) toggled one at a time. */
 export const SERVER_FLAG_FIELDS = ["is_checked", "is_crashed"] as const;
 export type ServerFlagField = (typeof SERVER_FLAG_FIELDS)[number];
 
-/** The join_status enum values, in display order. */
 export const JOIN_STATUSES: JoinStatus[] = [
   "Undetermined",
   "Spoofable",

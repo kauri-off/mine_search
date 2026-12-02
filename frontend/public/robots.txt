@@ -1,5 +1,3 @@
-# Block all bots by default
-# Block search engine crawlers
 User-agent: Googlebot
 Disallow: /
 
@@ -27,7 +25,6 @@ Disallow: /
 User-agent: ia_archiver
 Disallow: /
 
-# Allow social preview / link unfurl bots
 User-agent: Twitterbot
 Allow: /
 
@@ -46,7 +43,6 @@ Allow: /
 User-agent: LinkedInBot
 Allow: / /
 
-# Allow major search engines
 User-agent: Googlebot
 Disallow:
 

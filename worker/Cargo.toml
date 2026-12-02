@@ -19,11 +19,9 @@ uuid = "1.23.4"
 toml = "1.1.2+spec-1.1.0"
 toml_edit = "0.25.12+spec-1.1.0"
 
-# The worker streams scan results to the backend over gRPC (workers dial in).
 proto = { path = "../proto" }
 tonic = { workspace = true }
 tokio-stream = { workspace = true }
-# Encode/decode WorkerMessage for the durable outbox log.
 prost = "0.14.4"
 
 [dev-dependencies]

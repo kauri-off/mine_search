@@ -35,7 +35,6 @@ export const getToken = () => localStorage.getItem(TOKEN_KEY);
 export const setToken = (t: string) => localStorage.setItem(TOKEN_KEY, t);
 export const clearToken = () => localStorage.removeItem(TOKEN_KEY);
 
-// Inject the session token and redirect to /login on Unauthenticated.
 const authInterceptor: Interceptor = (next) => async (req) => {
   const token = getToken();
   if (token) req.header.set("Authorization", `Bearer ${token}`);
@@ -72,11 +71,6 @@ const transport = createGrpcWebTransport({
 });
 
 export const client = createClient(Api, transport);
-
-// ---------------------------------------------------------------------------
-// Conversions between protobuf wire types and the view-model shapes the
-// UI components consume (snake_case, string enums, numbers instead of bigint).
-// ---------------------------------------------------------------------------
 
 const u = <T>(v: T | undefined): T | null => (v === undefined ? null : v);
 
@@ -156,13 +150,10 @@ export const authApi = {
 };
 
 export const systemApi = {
-  // Triggers watchtower to pull new images and recreate the stack's containers.
   triggerUpdate: async (): Promise<void> => {
     await client.triggerUpdate({});
   },
 
-  // Cheap liveness probe used to detect when the backend is reachable again
-  // after an update restarts it.
   ping: async (): Promise<void> => {
     await client.me({}, { timeoutMs: 3000 });
   },
@@ -215,8 +206,6 @@ export const serverApi = {
     return toServerInfo(await client.getServerInfo({ ip }));
   },
 
-  // Live subscription: yields the current ServerInfo immediately, then again
-  // each time the server's row changes (manual ping or background re-probe).
   streamServerInfo: async function* (
     ip: string,
     signal: AbortSignal,
@@ -322,11 +311,6 @@ export const serverApi = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Worker management. Returns proto WorkerInfo directly; the page converts
-// bigint metrics with Number() at render time.
-// ---------------------------------------------------------------------------
-
 export interface WorkerConfigInput {
   threads: number;
   search_module: boolean;
@@ -338,8 +322,6 @@ export interface WorkerConfigInput {
   search_filter: ServerFilterValue;
 }
 
-// The snake-case UI filter shape maps to the camelCase protobuf `ServerFilter`;
-// `null` (no constraint) becomes an omitted optional field on the wire.
 const toProtoFilter = (f: ServerFilterValue): ServerFilter =>
   ({
     online: f.online ?? undefined,
@@ -353,10 +335,6 @@ const toProtoFilter = (f: ServerFilterValue): ServerFilter =>
     query: f.query ?? undefined,
   }) as ServerFilter;
 
-// The search-acceptance filter is the narrower `DiscoveryFilter` on the wire —
-// only the three properties a fresh probe can actually measure. The form keeps
-// the full `ServerFilterValue` shape (the Search panel renders a subset of the
-// same fields via `SEARCH_FILTER_FIELDS`), so the extra keys are dropped here.
 const toProtoDiscoveryFilter = (f: ServerFilterValue): DiscoveryFilter =>
   ({
     licensed: f.licensed ?? undefined,
@@ -364,7 +342,6 @@ const toProtoDiscoveryFilter = (f: ServerFilterValue): DiscoveryFilter =>
     hasPlayers: f.has_players ?? undefined,
   }) as DiscoveryFilter;
 
-// Inverse of `toProtoFilter` for reading a worker's live config into the form.
 export const protoToFilterValue = (f?: ServerFilter): ServerFilterValue => ({
   online: f?.online ?? null,
   licensed: f?.licensed ?? null,
@@ -377,9 +354,6 @@ export const protoToFilterValue = (f?: ServerFilter): ServerFilterValue => ({
   query: f?.query ?? null,
 });
 
-// Inverse of `toProtoDiscoveryFilter`. The fields a `DiscoveryFilter` does not
-// carry read back as `null` ("any"), so the Search panel can never surface a
-// value the worker would not act on.
 export const protoToDiscoveryFilterValue = (f?: DiscoveryFilter): ServerFilterValue => ({
   ...EMPTY_FILTER,
   licensed: f?.licensed ?? null,
@@ -408,8 +382,6 @@ export const workerApi = {
       },
     }),
 
-  // Renames a worker. An empty/whitespace name clears the override, falling back
-  // to the worker id for display.
   setWorkerName: (workerId: string, name: string) =>
     client.setWorkerName({ workerId, name: name.trim() || undefined }),
 

@@ -29,7 +29,6 @@ pub(super) async fn load(db: &DatabaseWrapper, id: &str) -> Result<DesiredSettin
         .map_err(storage_error)?;
     let (name, config) = row.unwrap_or_default();
     Ok(DesiredSettings {
-        // SQL NULL means no override. An empty SetName message explicitly clears the name.
         name: name
             .as_deref()
             .map(SetName::decode)

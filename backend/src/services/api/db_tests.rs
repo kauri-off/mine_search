@@ -107,7 +107,6 @@ async fn runtime_snapshots_follow_report_write_order() {
     assert_eq!(counts, [current.online, 11, 5]);
 }
 
-// Runs only when TEST_DATABASE_URL points at a disposable Postgres.
 #[tokio::test]
 async fn persistence_and_queries_against_real_postgres() {
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {

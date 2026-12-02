@@ -1,6 +1,3 @@
-// We compile the .proto files with `protox` (a pure-Rust protobuf compiler) and
-// feed the resulting FileDescriptorSet to tonic-build. This avoids requiring a
-// `protoc` binary on the build host (none is installed here).
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let protos = ["proto/worker.proto", "proto/api.proto"];
     let includes = ["proto"];

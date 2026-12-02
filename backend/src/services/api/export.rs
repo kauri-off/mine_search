@@ -40,7 +40,6 @@ struct ExportRow {
     updated_at: DateTime<Utc>,
 }
 
-// MOTD and version are attacker-controlled, so spreadsheet formula prefixes are neutralised.
 fn csv_text(value: &str) -> String {
     let guarded = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         format!("'{value}")

@@ -9,7 +9,6 @@ use proto::worker::{DiscoveryFilter, ServerFilter, WorkerConfig};
 use toml_edit::{DocumentMut, Item, Table, table, value};
 use tracing::{info, warn};
 
-// EBUSY (single-file bind mount), EXDEV, EROFS, EACCES, EPERM
 const IN_PLACE_FALLBACK_ERRNOS: [i32; 5] = [16, 18, 30, 13, 1];
 
 pub fn persist_config(path: &Path, c: &WorkerConfig) -> bool {
@@ -49,7 +48,6 @@ fn report(what: &str, path: &Path, result: anyhow::Result<()>) {
     }
 }
 
-// A failed read must abort: rewriting from an empty document would erase the token.
 fn edit_worker_table(path: &Path, apply: impl FnOnce(&mut Table)) -> anyhow::Result<()> {
     let existing = fs::read_to_string(path).context("reading config")?;
     let mut doc = existing.parse::<DocumentMut>().context("parsing config")?;
@@ -146,7 +144,6 @@ fn replace_via_rename(target: &Path, contents: &[u8]) -> io::Result<()> {
 }
 
 fn write_temp_then_rename(target: &Path, tmp: &Path, contents: &[u8]) -> io::Result<()> {
-    // Starts private so the token is never briefly world-readable.
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

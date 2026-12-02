@@ -28,8 +28,6 @@ export const EmptySchema: GenMessage<Empty> = /*@__PURE__*/
   messageDesc(file_api, 0);
 
 /**
- * ----- Auth -----
- *
  * @generated from message api.LoginRequest
  */
 export type LoginRequest = Message<"api.LoginRequest"> & {
@@ -64,8 +62,6 @@ export const LoginResponseSchema: GenMessage<LoginResponse> = /*@__PURE__*/
   messageDesc(file_api, 2);
 
 /**
- * ----- Stats -----
- *
  * @generated from message api.VersionStat
  */
 export type VersionStat = Message<"api.VersionStat"> & {
@@ -160,8 +156,6 @@ export const StatsResponseSchema: GenMessage<StatsResponse> = /*@__PURE__*/
   messageDesc(file_api, 4);
 
 /**
- * ----- Servers -----
- *
  * @generated from message api.ServerListRequest
  */
 export type ServerListRequest = Message<"api.ServerListRequest"> & {
@@ -216,8 +210,6 @@ export type ServerListRequest = Message<"api.ServerListRequest"> & {
   hasNonePlayers?: boolean | undefined;
 
   /**
-   * Free-text search matched against IP, version name, and plain-text MOTD.
-   *
    * @generated from field: optional string query = 11;
    */
   query?: string | undefined;
@@ -228,8 +220,6 @@ export type ServerListRequest = Message<"api.ServerListRequest"> & {
   sort?: ServerSort | undefined;
 
   /**
-   * Opaque `next_cursor` from the previous page; required to page a non-default sort.
-   *
    * @generated from field: optional string cursor = 13;
    */
   cursor?: string | undefined;
@@ -245,8 +235,6 @@ export type ServerListRequest = Message<"api.ServerListRequest"> & {
   maxPing?: bigint | undefined;
 
   /**
-   * substring of version_name
-   *
    * @generated from field: optional string version = 16;
    */
   version?: string | undefined;
@@ -304,8 +292,6 @@ export type ServerInfo = Message<"api.ServerInfo"> & {
   disconnectReasonHtml?: string | undefined;
 
   /**
-   * RFC3339
-   *
    * @generated from field: string updated = 9;
    */
   updated: string;
@@ -351,8 +337,6 @@ export type ServerInfo = Message<"api.ServerInfo"> & {
   ping?: bigint | undefined;
 
   /**
-   * RFC3339
-   *
    * @generated from field: string created = 18;
    */
   created: string;
@@ -375,8 +359,6 @@ export type ServerListResponse = Message<"api.ServerListResponse"> & {
   servers: ServerInfo[];
 
   /**
-   * set when another page may exist
-   *
    * @generated from field: optional string next_cursor = 2;
    */
   nextCursor?: string | undefined;
@@ -448,8 +430,6 @@ export type ServerSnapshot = Message<"api.ServerSnapshot"> & {
   playersMax: number;
 
   /**
-   * RFC3339
-   *
    * @generated from field: string recorded_at = 4;
    */
   recordedAt: string;
@@ -497,8 +477,6 @@ export const ServerSummaryRequestSchema: GenMessage<ServerSummaryRequest> = /*@_
   messageDesc(file_api, 12);
 
 /**
- * Aggregates cover the retained snapshots (the newest 100 per server).
- *
  * @generated from message api.ServerSummary
  */
 export type ServerSummary = Message<"api.ServerSummary"> & {
@@ -508,8 +486,6 @@ export type ServerSummary = Message<"api.ServerSummary"> & {
   serverId: number;
 
   /**
-   * RFC3339
-   *
    * @generated from field: string first_seen = 2;
    */
   firstSeen: string;
@@ -530,15 +506,11 @@ export type ServerSummary = Message<"api.ServerSummary"> & {
   samples: bigint;
 
   /**
-   * RFC3339
-   *
    * @generated from field: optional string first_sample_at = 6;
    */
   firstSampleAt?: string | undefined;
 
   /**
-   * RFC3339
-   *
    * @generated from field: optional string last_sample_at = 7;
    */
   lastSampleAt?: string | undefined;
@@ -566,15 +538,11 @@ export const ServerSummarySchema: GenMessage<ServerSummary> = /*@__PURE__*/
  */
 export type ExportServersRequest = Message<"api.ExportServersRequest"> & {
   /**
-   * Filters only; limit, offset_id, sort and cursor are ignored.
-   *
    * @generated from field: api.ServerListRequest filters = 1;
    */
   filters?: ServerListRequest | undefined;
 
   /**
-   * default and maximum 100000
-   *
    * @generated from field: optional int64 max_rows = 2;
    */
   maxRows?: bigint | undefined;
@@ -588,8 +556,6 @@ export const ExportServersRequestSchema: GenMessage<ExportServersRequest> = /*@_
   messageDesc(file_api, 14);
 
 /**
- * Concatenate `csv` from every frame to get the file; the first frame is the header.
- *
  * @generated from message api.ExportChunk
  */
 export type ExportChunk = Message<"api.ExportChunk"> & {
@@ -742,8 +708,6 @@ export type PingServerRequest = Message<"api.PingServerRequest"> & {
   withConnection: boolean;
 
   /**
-   * worker chosen by the user to run this ping
-   *
    * @generated from field: string worker_id = 3;
    */
   workerId: string;
@@ -771,8 +735,6 @@ export type AddAddrRequest = Message<"api.AddAddrRequest"> & {
   quick: boolean;
 
   /**
-   * worker chosen by the user to run this scan
-   *
    * @generated from field: string worker_id = 3;
    */
   workerId: string;
@@ -795,8 +757,6 @@ export type AddTargetListRequest = Message<"api.AddTargetListRequest"> & {
   targets: AddAddrRequest[];
 
   /**
-   * worker chosen by the user to run the whole batch
-   *
    * @generated from field: string worker_id = 2;
    */
   workerId: string;
@@ -810,8 +770,6 @@ export const AddTargetListRequestSchema: GenMessage<AddTargetListRequest> = /*@_
   messageDesc(file_api, 21);
 
 /**
- * ----- Players -----
- *
  * @generated from message api.PlayerListRequest
  */
 export type PlayerListRequest = Message<"api.PlayerListRequest"> & {
@@ -853,8 +811,6 @@ export type Player = Message<"api.Player"> & {
   status: PlayerStatus;
 
   /**
-   * RFC3339
-   *
    * @generated from field: string last_seen_at = 5;
    */
   lastSeenAt: string;
@@ -951,15 +907,11 @@ export type PlayerSearchResult = Message<"api.PlayerSearchResult"> & {
   status: PlayerStatus;
 
   /**
-   * RFC3339
-   *
    * @generated from field: string last_seen_at = 6;
    */
   lastSeenAt: string;
 
   /**
-   * mirrors the server's is_online_mode
-   *
    * @generated from field: bool licensed = 7;
    */
   licensed: boolean;
@@ -1029,8 +981,6 @@ export const DeletePlayerRequestSchema: GenMessage<DeletePlayerRequest> = /*@__P
   messageDesc(file_api, 29);
 
 /**
- * ----- Worker management -----
- *
  * @generated from message api.WorkerInfo
  */
 export type WorkerInfo = Message<"api.WorkerInfo"> & {
@@ -1050,15 +1000,11 @@ export type WorkerInfo = Message<"api.WorkerInfo"> & {
   online: boolean;
 
   /**
-   * last heartbeat (epoch seconds)
-   *
    * @generated from field: int64 last_seen_unix = 4;
    */
   lastSeenUnix: bigint;
 
   /**
-   * desired/effective config
-   *
    * @generated from field: worker.WorkerConfig config = 5;
    */
   config?: WorkerConfig | undefined;
@@ -1142,8 +1088,6 @@ export type SetWorkerNameRequest = Message<"api.SetWorkerNameRequest"> & {
   workerId: string;
 
   /**
-   * absent/empty clears the name
-   *
    * @generated from field: optional string name = 2;
    */
   name?: string | undefined;
@@ -1205,9 +1149,6 @@ export const PlayerStatusSchema: GenEnum<PlayerStatus> = /*@__PURE__*/
   enumDesc(file_api, 0);
 
 /**
- * Manual "how do I get in" classification for a server, set by an operator.
- * Independent of `is_checked`/`is_crashed` and of the auto-detected `requires_mods`.
- *
  * @generated from enum api.JoinStatus
  */
 export enum JoinStatus {
@@ -1217,36 +1158,26 @@ export enum JoinStatus {
   UNDETERMINED = 0,
 
   /**
-   * any nickname can join, no auth gate
-   *
    * @generated from enum value: JOIN_STATUS_SPOOFABLE = 1;
    */
   SPOOFABLE = 1,
 
   /**
-   * blocked by a whitelist
-   *
    * @generated from enum value: JOIN_STATUS_WHITELIST = 2;
    */
   WHITELIST = 2,
 
   /**
-   * blocked by a login/password plugin
-   *
    * @generated from enum value: JOIN_STATUS_PASSWORD = 3;
    */
   PASSWORD = 3,
 
   /**
-   * kicked for missing mods on join
-   *
    * @generated from enum value: JOIN_STATUS_MODDED = 4;
    */
   MODDED = 4,
 
   /**
-   * server responds but cannot be joined (broken/misconfigured)
-   *
    * @generated from enum value: JOIN_STATUS_BROKEN = 5;
    */
   BROKEN = 5,
@@ -1273,8 +1204,6 @@ export enum ServerSort {
   PLAYERS_DESC = 1,
 
   /**
-   * servers without a ping sort last
-   *
    * @generated from enum value: SERVER_SORT_PING_ASC = 2;
    */
   PING_ASC = 2,
@@ -1292,16 +1221,10 @@ export const ServerSortSchema: GenEnum<ServerSort> = /*@__PURE__*/
   enumDesc(file_api, 2);
 
 /**
- * Frontend ⇆ backend API.
- * Served as gRPC-web (browser) via tonic-web. All RPCs except Login require a
- * valid JWT in the `authorization` metadata (Bearer <token>).
- *
  * @generated from service api.Api
  */
 export const Api: GenService<{
   /**
-   * Auth
-   *
    * @generated from rpc api.Api.Login
    */
   login: {
@@ -1318,8 +1241,6 @@ export const Api: GenService<{
     output: typeof EmptySchema;
   },
   /**
-   * Stats
-   *
    * @generated from rpc api.Api.GetStats
    */
   getStats: {
@@ -1328,9 +1249,6 @@ export const Api: GenService<{
     output: typeof StatsResponseSchema;
   },
   /**
-   * System
-   * Triggers watchtower to pull new images and recreate the stack's containers now.
-   *
    * @generated from rpc api.Api.TriggerUpdate
    */
   triggerUpdate: {
@@ -1339,8 +1257,6 @@ export const Api: GenService<{
     output: typeof EmptySchema;
   },
   /**
-   * Servers
-   *
    * @generated from rpc api.Api.ListServers
    */
   listServers: {
@@ -1437,8 +1353,6 @@ export const Api: GenService<{
     output: typeof ExportChunkSchema;
   },
   /**
-   * Players
-   *
    * @generated from rpc api.Api.ListPlayers
    */
   listPlayers: {
@@ -1471,8 +1385,6 @@ export const Api: GenService<{
     output: typeof EmptySchema;
   },
   /**
-   * Worker management
-   *
    * @generated from rpc api.Api.ListWorkers
    */
   listWorkers: {

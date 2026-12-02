@@ -1,6 +1,3 @@
-//! Worker-local config parsing. The worker never talks to a database directly
-//! (it streams to the backend over gRPC), so this only needs to read a TOML file.
-
 use serde::Deserialize;
 use std::{
     env, fs,
@@ -12,9 +9,6 @@ pub struct Config {
     pub worker: Option<WorkerConfig>,
 }
 
-/// Optional server-property filters (mirrors `worker.ServerFilter`), deserialized
-/// from the `[worker.update_filter]` table. Every field defaults to `None` =
-/// "no constraint".
 #[derive(Debug, Deserialize, Clone, Default)]
 pub struct ServerFilter {
     pub online: Option<bool>,
@@ -28,11 +22,6 @@ pub struct ServerFilter {
     pub query: Option<String>,
 }
 
-/// Acceptance filter for freshly discovered servers (mirrors
-/// `worker.DiscoveryFilter`), deserialized from the `[worker.search_filter]`
-/// table. Only the properties a probe itself carries — the rest of a
-/// [`ServerFilter`] is evaluated against database columns the worker cannot see
-/// at discovery time. Unknown keys in the table are ignored by serde.
 #[derive(Debug, Deserialize, Clone, Default)]
 pub struct DiscoveryFilter {
     pub licensed: Option<bool>,
@@ -63,7 +52,6 @@ pub struct WorkerConfig {
     pub exclude: Vec<String>,
     pub exclude_file: Option<String>,
 
-    // gRPC mode
     pub backend_url: Option<String>,
     pub token: Option<String>,
     pub id: Option<String>,
@@ -103,10 +91,6 @@ fn default_update_concurrency() -> u32 {
     50
 }
 
-/// Path to the worker's config file: `--config <path>`, `CONFIG_PATH`, or the
-/// default `worker.toml`. The worker owns this file (it rewrites the live-tunable
-/// `[worker]` keys when retuned from the UI), so it is separate from the backend's
-/// `config.toml`.
 pub fn config_path() -> PathBuf {
     let args: Vec<String> = env::args().collect();
     if let Some(val) = args

@@ -130,7 +130,6 @@ impl WorkerRegistry {
         Ok(())
     }
 
-    // Only the session that owns the handle may change it: a reconnect replaces the sender.
     pub async fn mark_offline(&self, id: &str, session: &CommandSender) {
         if let Some(h) = self.workers.write().await.get_mut(id)
             && h.owned_by(session)
@@ -178,7 +177,6 @@ impl WorkerRegistry {
 
         let registry = self.clone();
         let id = id.to_owned();
-        // Finish a started write and publish its result even if the RPC is cancelled.
         tokio::spawn(async move {
             let _guard = guard;
             edit.persist(&registry.db, &id).await?;
