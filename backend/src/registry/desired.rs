@@ -28,6 +28,7 @@ pub(super) async fn load(db: &DatabaseWrapper, id: &str) -> Result<DesiredSettin
         .optional()
         .map_err(storage_error)?;
     let (name, config) = row.unwrap_or_default();
+    // See docs/adr/0004-worker-control-and-reporting.md#worker-initiated-control
     Ok(DesiredSettings {
         name: name
             .as_deref()

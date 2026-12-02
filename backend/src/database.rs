@@ -29,6 +29,7 @@ impl DatabaseWrapper {
         Self { pool }
     }
 
+    // See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#database-and-stack-updates
     pub async fn conn(&self) -> Result<PooledConn, Box<dyn std::error::Error + Send + Sync>> {
         match tokio::time::timeout(GET_TIMEOUT, self.pool.get()).await {
             Ok(Ok(conn)) => Ok(conn),

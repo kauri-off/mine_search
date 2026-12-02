@@ -11,6 +11,7 @@ concurrency:
   group: docker-image
   cancel-in-progress: false
 
+# See docs/adr/0001-build-images-and-generate-shared-bindings.md#rust-container-builds
 jobs:
   build-rust:
     runs-on: ubuntu-24.04

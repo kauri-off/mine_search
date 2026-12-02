@@ -17,6 +17,7 @@ const MAX_PLAYER_NAME_CHARS: usize = 64;
 const MAX_PLAYER_SAMPLE: usize = 128;
 const FAVICON_PREFIX: &str = "data:image/png;base64,";
 
+// See docs/adr/0007-worker-target-admission.md
 const LOCAL_ERRNOS: [i32; 9] = [1, 12, 13, 23, 24, 99, 100, 101, 105];
 
 #[derive(Debug, Clone)]
@@ -132,6 +133,7 @@ fn clean_text(text: &str, max_chars: usize) -> String {
         .collect()
 }
 
+// See docs/adr/0009-store-and-render-untrusted-report-data.md
 fn strip_nul(value: &mut Value) {
     match value {
         Value::String(s) if s.contains('\0') => s.retain(|c| c != '\0'),

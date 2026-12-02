@@ -36,5 +36,6 @@ tokio = { workspace = true, features = ["test-util"] }
 tokio-stream = { workspace = true, features = ["net"] }
 url = "2.5.8"
 
+# See docs/adr/0001-build-images-and-generate-shared-bindings.md#rust-container-builds
 [target.'cfg(windows)'.dependencies]
 pq-sys = { version = "0.7.5", features = ["bundled_without_openssl"] }

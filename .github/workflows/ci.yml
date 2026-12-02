@@ -12,6 +12,7 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# See docs/adr/0001-build-images-and-generate-shared-bindings.md#rust-container-builds
 jobs:
   rust:
     runs-on: ubuntu-24.04

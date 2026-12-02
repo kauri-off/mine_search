@@ -18,6 +18,7 @@ pub struct BackendConfig {
     pub password: String,
     pub jwt_secret: Option<String>,
     pub grpc_addr: Option<String>,
+    // See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#grpc-and-authentication
     pub worker_token: Option<String>,
     pub allow_insecure_workers: Option<bool>,
     pub tls_cert: Option<String>,
@@ -31,6 +32,7 @@ impl BackendConfig {
             .unwrap_or_else(|| "0.0.0.0:3000".to_string())
     }
 
+    // See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#configure-native-grpc-tls
     pub fn tls_config(&self) -> Result<Option<ServerTlsConfig>, Box<dyn std::error::Error>> {
         let (cert_path, key_path) = match (&self.tls_cert, &self.tls_key) {
             (None, None) => return Ok(None),

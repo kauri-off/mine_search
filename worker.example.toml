@@ -1,3 +1,4 @@
+# See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#configure-native-grpc-tls
 [worker]
 backend_url = "http://backend:3000"
 token       = "change_me_worker_token"

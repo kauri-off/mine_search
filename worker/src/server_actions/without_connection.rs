@@ -32,6 +32,7 @@ pub struct Status {
 const LOADER_KEYWORDS: [&str; 5] = ["forge", "neoforge", "fabric", "quilt", "fml"];
 
 impl Status {
+    // See docs/adr/0008-minecraft-probe-compatibility.md#infer-client-mod-requirements-from-status
     pub fn requires_mods(&self) -> bool {
         let name = self.version.name.to_ascii_lowercase();
         let heuristic = LOADER_KEYWORDS.iter().any(|kw| name.contains(kw));

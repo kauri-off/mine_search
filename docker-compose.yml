@@ -19,6 +19,7 @@ x-nginx-tmpfs: &nginx-tmpfs
     - /tmp:uid=101,gid=101,mode=1777
 
 services:
+  # See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#database-and-stack-updates
   postgres:
     <<: *hardening
     image: postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
@@ -109,6 +110,7 @@ services:
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
+      # See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#configure-remote-tls
       - "${APP_BIND:-127.0.0.1}:8080:80"
       - "${WORKER_GRPC_BIND:-127.0.0.1}:50051:50051"
     healthcheck:

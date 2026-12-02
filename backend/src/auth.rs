@@ -99,6 +99,7 @@ pub fn require_worker_token<T>(req: &Request<T>) -> Result<(), Status> {
     }
 }
 
+// See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#grpc-and-authentication
 pub fn client_key<T>(req: &Request<T>) -> String {
     req.metadata()
         .get("x-real-ip")

@@ -19,9 +19,11 @@ uuid = "1.23.4"
 toml = "1.1.2+spec-1.1.0"
 toml_edit = "0.25.12+spec-1.1.0"
 
+# See docs/adr/0004-worker-control-and-reporting.md#worker-initiated-control
 proto = { path = "../proto" }
 tonic = { workspace = true }
 tokio-stream = { workspace = true }
+# See docs/adr/0006-durable-worker-results.md#delivery-and-acknowledgment
 prost = "0.14.4"
 
 [dev-dependencies]

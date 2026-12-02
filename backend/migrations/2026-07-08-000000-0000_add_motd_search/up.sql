@@ -1,3 +1,4 @@
+-- See docs/adr/0003-catalog-api-contract.md#filtering-sorting-and-export
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 ALTER TABLE servers ADD COLUMN motd text NOT NULL DEFAULT '';

@@ -40,6 +40,7 @@ struct ExportRow {
     updated_at: DateTime<Utc>,
 }
 
+// See docs/adr/0009-store-and-render-untrusted-report-data.md
 fn csv_text(value: &str) -> String {
     let guarded = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         format!("'{value}")

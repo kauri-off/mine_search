@@ -22,6 +22,7 @@ use outbox::Outbox;
 const MIN_BACKOFF: Duration = Duration::from_secs(5);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const STABLE_SESSION: Duration = Duration::from_secs(60);
+// See docs/adr/0006-durable-worker-results.md#shutdown
 const DRAIN_PROBES: Duration = Duration::from_secs(4);
 const DRAIN_TOTAL: Duration = Duration::from_secs(8);
 
@@ -61,6 +62,7 @@ async fn start() -> anyhow::Result<()> {
     let worker_id = resolve_worker_id(&worker_cfg, &config_path);
     tracing::info!("worker id: {worker_id}");
 
+    // See docs/adr/0007-worker-target-admission.md
     let exclusion_source = worker_cfg.exclusion_source(&config_path);
     let exclusions = exclusion_source.load()?;
     if exclusions.range_count() > 0 {

@@ -21,6 +21,7 @@ pub fn generate_random_ip(rng: &mut ChaCha8Rng) -> Ipv4Addr {
     }
 }
 
+// See docs/adr/0007-worker-target-admission.md
 pub fn is_probeable_ip(ip: &str) -> bool {
     let Ok(addr) = ip.parse::<Ipv4Addr>() else {
         return false;
