@@ -17,7 +17,6 @@ const MAX_PLAYER_NAME_CHARS: usize = 64;
 const MAX_PLAYER_SAMPLE: usize = 128;
 const FAVICON_PREFIX: &str = "data:image/png;base64,";
 
-// EPERM, ENOMEM, EACCES, ENFILE, EMFILE, EADDRNOTAVAIL, ENETDOWN, ENETUNREACH, ENOBUFS
 const LOCAL_ERRNOS: [i32; 9] = [1, 12, 13, 23, 24, 99, 100, 101, 105];
 
 #[derive(Debug, Clone)]
@@ -133,7 +132,6 @@ fn clean_text(text: &str, max_chars: usize) -> String {
         .collect()
 }
 
-// Postgres text and jsonb both reject NUL, which would fail the write on every replay.
 fn strip_nul(value: &mut Value) {
     match value {
         Value::String(s) if s.contains('\0') => s.retain(|c| c != '\0'),

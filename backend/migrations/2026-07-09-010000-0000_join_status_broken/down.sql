@@ -1,4 +1,3 @@
--- Postgres cannot drop a value from an enum, so rebuild the type without 'broken'.
 ALTER TABLE servers ALTER COLUMN join_status DROP DEFAULT;
 DROP INDEX idx_servers_join_status;
 

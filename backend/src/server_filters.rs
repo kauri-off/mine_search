@@ -1,17 +1,9 @@
-//! Optional server-property filters shared by the dashboard server list query
-//! (`ApiService::list_servers`) and the worker update-target query
-//! (`persistence::fetch_update_targets_batch`). Keeping the predicate
-//! construction in one place means the two paths can never drift on filter
-//! semantics. Mirrors the `worker.ServerFilter` proto message and the dashboard
-//! `ServerListRequest` filter fields.
-
 use crate::models::servers::JoinStatus;
 
-/// Optional filters over the `servers` table. `None` means "no constraint".
 #[derive(Debug, Default, Clone)]
 pub struct ServerFilters {
     pub online: Option<bool>,
-    pub licensed: Option<bool>, // is_online_mode
+    pub licensed: Option<bool>,
     pub checked: Option<bool>,
     pub crashed: Option<bool>,
     pub requires_mods: Option<bool>,
@@ -41,8 +33,6 @@ impl From<&proto::worker::ServerFilter> for ServerFilters {
     }
 }
 
-/// Escapes LIKE/ILIKE wildcards (`%`, `_`) and the escape char (`\`) in a
-/// user-supplied search needle so it is matched literally inside `%...%`.
 pub fn escape_like(input: &str) -> String {
     input
         .replace('\\', "\\\\")
@@ -59,9 +49,6 @@ pub fn validate_join_status(raw: Option<&str>) -> Result<(), tonic::Status> {
     }
 }
 
-/// Parses the DB enum text of a `join_status` (case-insensitive, matching either
-/// the lowercase Postgres labels or the capitalized frontend variants) into the
-/// diesel enum. Returns `None` for an unknown/empty value ("no constraint").
 pub fn parse_join_status(s: &str) -> Option<JoinStatus> {
     match s.trim().to_ascii_lowercase().as_str() {
         "undetermined" => Some(JoinStatus::Undetermined),
@@ -74,10 +61,6 @@ pub fn parse_join_status(s: &str) -> Option<JoinStatus> {
     }
 }
 
-/// Applies every set filter in `$filters` (a `&ServerFilters`) to a Diesel query
-/// whose FROM clause includes `servers`. Works for both a bare `servers::table`
-/// and a join because each predicate is boxed and its query source is inferred
-/// at the call site. Returns the query with the filters chained on.
 #[macro_export]
 macro_rules! apply_server_filters {
     ($query:expr, $filters:expr) => {{

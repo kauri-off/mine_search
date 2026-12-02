@@ -41,7 +41,6 @@ const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(20);
 const TCP_KEEPALIVE: Duration = Duration::from_secs(60);
 const MAX_ON_DEMAND_PROBES: usize = 256;
-// Paced because the backend drops results that overflow its 1024-slot writer queue.
 const REPLAY_BATCH: usize = 256;
 const REPLAY_BATCH_GAP: Duration = Duration::from_millis(250);
 
@@ -125,7 +124,6 @@ pub async fn run(ctx: &SessionContext) -> anyhow::Result<Infallible> {
 
     let (msg_tx, msg_rx) = mpsc::channel::<WorkerMessage>(256);
 
-    // Reports live values: a retune since startup must not be reverted on reconnect.
     let name = ctx
         .name
         .lock()
@@ -313,7 +311,6 @@ async fn replay_sweep(outbox: Outbox, tx: mpsc::Sender<WorkerMessage>) {
 async fn replay(outbox: &Outbox, tx: &mpsc::Sender<WorkerMessage>, ids: Vec<String>) -> bool {
     for batch in ids.chunks(REPLAY_BATCH) {
         for id in batch {
-            // An ack may have landed since the ids were collected.
             let Some(msg) = outbox.message(id) else {
                 continue;
             };

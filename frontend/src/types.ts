@@ -1,17 +1,4 @@
-// View-model shapes consumed by the UI components. The API speaks gRPC (see
-// src/gen, generated from ../proto via `npx buf generate`); the adapter in
-// src/api/client.ts maps the protobuf messages to/from these shapes —
-// snake_case fields, string enums, and numbers instead of bigint where the UI
-// doesn't need 64-bit precision.
-//
-// These are hand-maintained. Keep
-// them in sync with proto/proto/api.proto and the conversions in client.ts.
-
-// ----- Auth -----
-
 export type AuthBody = { password: string };
-
-// ----- Players -----
 
 export type PlayerStatus = "None" | "Regular" | "Admin";
 
@@ -47,10 +34,6 @@ export type PlayerSearchResponse = {
   licensed: boolean;
 };
 
-// ----- Servers -----
-
-// Manual "how do I get in" classification, set by an operator. Independent of
-// is_checked / is_crashed and of the auto-detected requires_mods.
 export type JoinStatus =
   | "Undetermined"
   | "Spoofable"
@@ -95,7 +78,6 @@ export type ServerListRequest = {
   online: boolean | null;
   requires_mods: boolean | null;
   has_none_players: boolean | null;
-  // Free-text search matched against IP, version name, and plain-text MOTD.
   query: string | null;
 };
 
@@ -132,8 +114,6 @@ export type PingServerRequest = {
   worker_id: string;
 };
 
-// ----- Snapshots -----
-
 export type ServerSnapshotsRequest = { server_id: number; limit: number };
 
 export type ServerSnapshotsResponse = {
@@ -142,8 +122,6 @@ export type ServerSnapshotsResponse = {
   players_max: number;
   recorded_at: string;
 };
-
-// ----- Stats -----
 
 export type VersionStat = { version: string; count: number };
 

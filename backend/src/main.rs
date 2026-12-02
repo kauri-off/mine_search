@@ -51,7 +51,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let addr = backend_cfg.grpc_addr().parse()?;
 
-    // The backend owns the database: run migrations on startup.
     let mut migration_conn = PgConnection::establish(&database_cfg.url)
         .expect("Failed to connect to database for migrations");
     migration_conn
@@ -64,7 +63,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("[backend].password must not be empty".into());
     }
 
-    // Install shared secrets used by the auth helpers.
     {
         *BACKEND_PASSWORD.lock().unwrap() = backend_cfg.password.clone();
         *BACKEND_SECRET.lock().unwrap() = match backend_cfg.jwt_secret.filter(|s| !s.is_empty()) {
@@ -97,7 +95,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         *WORKER_TOKEN.lock().unwrap() = token;
     }
 
-    // The manual "update stack" action needs both a watchtower URL and token.
     let watchtower = match (
         backend_cfg.watchtower_url.filter(|s| !s.is_empty()),
         backend_cfg.watchtower_token.filter(|s| !s.is_empty()),
@@ -119,8 +116,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         watchtower,
     });
 
-    // Periodically prune the worker-result idempotency ledger. First tick fires
-    // immediately, then hourly.
     {
         let state = state.clone();
         tokio::spawn(async move {
@@ -136,9 +131,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // Explicit message-size caps (tonic's default decode cap is 4 MB; make it
-    // explicit and bound the encode side too). Requests/responses here are small
-    // — update targets stream one row at a time.
     const MAX_DECODING: usize = 4 * 1024 * 1024;
     const MAX_ENCODING: usize = 16 * 1024 * 1024;
 
@@ -153,15 +145,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .max_decoding_message_size(MAX_DECODING)
     .max_encoding_message_size(MAX_ENCODING);
 
-    // `accept_http1(true)` + `GrpcWebLayer` lets the browser talk gRPC-web while
-    // native gRPC (workers, HTTP/2) still passes through unchanged.
-    //
-    // Bound per-connection resource use: cap concurrent in-flight requests per
-    // connection, and use HTTP/2 keepalive pings to detect and reclaim dead
-    // peers (which would otherwise leak long-lived Session streams). A blanket
-    // `Server::timeout` is intentionally omitted — it would sever the
-    // long-lived bidirectional `Session` and the streaming `FetchUpdateTargets`
-    // RPCs; the unary handlers are individually cheap.
     let mut builder = Server::builder()
         .concurrency_limit_per_connection(256)
         .tcp_keepalive(Some(std::time::Duration::from_secs(75)))

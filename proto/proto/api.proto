@@ -4,22 +4,14 @@ package api;
 
 import "worker.proto";
 
-// Frontend ⇆ backend API.
-// Served as gRPC-web (browser) via tonic-web. All RPCs except Login require a
-// valid JWT in the `authorization` metadata (Bearer <token>).
 service Api {
-  // Auth
   rpc Login(LoginRequest) returns (LoginResponse);
   rpc Me(Empty) returns (Empty);
 
-  // Stats
   rpc GetStats(Empty) returns (StatsResponse);
 
-  // System
-  // Triggers watchtower to pull new images and recreate the stack's containers now.
   rpc TriggerUpdate(Empty) returns (Empty);
 
-  // Servers
   rpc ListServers(ServerListRequest) returns (ServerListResponse);
   rpc GetServerInfo(ServerInfoRequest) returns (ServerInfo);
   rpc StreamServerInfo(ServerInfoRequest) returns (stream ServerInfo);
@@ -33,13 +25,11 @@ service Api {
   rpc GetServerSummary(ServerSummaryRequest) returns (ServerSummary);
   rpc ExportServers(ExportServersRequest) returns (stream ExportChunk);
 
-  // Players
   rpc ListPlayers(PlayerListRequest) returns (PlayerListResponse);
   rpc SearchPlayers(PlayerSearchRequest) returns (PlayerSearchResponse);
   rpc UpdatePlayer(UpdatePlayerRequest) returns (Empty);
   rpc DeletePlayer(DeletePlayerRequest) returns (Empty);
 
-  // Worker management
   rpc ListWorkers(Empty) returns (WorkerList);
   rpc StreamWorkers(Empty) returns (stream WorkerList);
   rpc GetWorker(GetWorkerRequest) returns (WorkerInfo);
@@ -56,25 +46,22 @@ enum PlayerStatus {
   PLAYER_STATUS_ADMIN = 2;
 }
 
-// Manual "how do I get in" classification for a server, set by an operator.
-// Independent of `is_checked`/`is_crashed` and of the auto-detected `requires_mods`.
 enum JoinStatus {
   JOIN_STATUS_UNDETERMINED = 0;
-  JOIN_STATUS_SPOOFABLE = 1;   // any nickname can join, no auth gate
-  JOIN_STATUS_WHITELIST = 2;   // blocked by a whitelist
-  JOIN_STATUS_PASSWORD = 3;    // blocked by a login/password plugin
-  JOIN_STATUS_MODDED = 4;      // kicked for missing mods on join
-  JOIN_STATUS_BROKEN = 5;      // server responds but cannot be joined (broken/misconfigured)
+  JOIN_STATUS_SPOOFABLE = 1;
+  JOIN_STATUS_WHITELIST = 2;
+  JOIN_STATUS_PASSWORD = 3;
+  JOIN_STATUS_MODDED = 4;
+  JOIN_STATUS_BROKEN = 5;
 }
 
 enum ServerSort {
   SERVER_SORT_NEWEST = 0;
   SERVER_SORT_PLAYERS_DESC = 1;
-  SERVER_SORT_PING_ASC = 2; // servers without a ping sort last
+  SERVER_SORT_PING_ASC = 2;
   SERVER_SORT_RECENTLY_UPDATED = 3;
 }
 
-// ----- Auth -----
 message LoginRequest {
   string password = 1;
 }
@@ -82,7 +69,6 @@ message LoginResponse {
   string token = 1;
 }
 
-// ----- Stats -----
 message VersionStat {
   string version = 1;
   int64 count = 2;
@@ -102,7 +88,6 @@ message StatsResponse {
   double favicon_size_mb = 12;
 }
 
-// ----- Servers -----
 message ServerListRequest {
   int64 limit = 1;
   optional int32 offset_id = 2;
@@ -114,14 +99,12 @@ message ServerListRequest {
   optional bool online = 8;
   optional bool requires_mods = 9;
   optional bool has_none_players = 10;
-  // Free-text search matched against IP, version name, and plain-text MOTD.
   optional string query = 11;
   optional ServerSort sort = 12;
-  // Opaque `next_cursor` from the previous page; required to page a non-default sort.
   optional string cursor = 13;
   optional int32 min_players = 14;
   optional int64 max_ping = 15;
-  optional string version = 16; // substring of version_name
+  optional string version = 16;
 }
 
 message ServerInfo {
@@ -133,7 +116,7 @@ message ServerInfo {
   int32 protocol = 6;
   bool license = 7;
   optional string disconnect_reason_html = 8;
-  string updated = 9; // RFC3339
+  string updated = 9;
   string description_html = 10;
   bool was_online = 11;
   bool is_checked = 12;
@@ -142,12 +125,12 @@ message ServerInfo {
   bool requires_mods = 15;
   optional string favicon = 16;
   optional int64 ping = 17;
-  string created = 18; // RFC3339
+  string created = 18;
 }
 
 message ServerListResponse {
   repeated ServerInfo servers = 1;
-  optional string next_cursor = 2; // set when another page may exist
+  optional string next_cursor = 2;
 }
 
 message ServerInfoRequest {
@@ -162,7 +145,7 @@ message ServerSnapshot {
   int32 server_id = 1;
   int32 players_online = 2;
   int32 players_max = 3;
-  string recorded_at = 4; // RFC3339
+  string recorded_at = 4;
 }
 message ServerSnapshotsResponse {
   repeated ServerSnapshot snapshots = 1;
@@ -171,25 +154,22 @@ message ServerSnapshotsResponse {
 message ServerSummaryRequest {
   int32 server_id = 1;
 }
-// Aggregates cover the retained snapshots (the newest 100 per server).
 message ServerSummary {
   int32 server_id = 1;
-  string first_seen = 2; // RFC3339
+  string first_seen = 2;
   int32 peak_online = 3;
   double avg_online = 4;
   int64 samples = 5;
-  optional string first_sample_at = 6; // RFC3339
-  optional string last_sample_at = 7;  // RFC3339
+  optional string first_sample_at = 6;
+  optional string last_sample_at = 7;
   int64 known_players = 8;
   int64 admin_players = 9;
 }
 
 message ExportServersRequest {
-  // Filters only; limit, offset_id, sort and cursor are ignored.
   ServerListRequest filters = 1;
-  optional int64 max_rows = 2; // default and maximum 100000
+  optional int64 max_rows = 2;
 }
-// Concatenate `csv` from every frame to get the file; the first frame is the header.
 message ExportChunk {
   string csv = 1;
 }
@@ -223,20 +203,19 @@ message ServerDeleteRequest {
 message PingServerRequest {
   int32 server_id = 1;
   bool with_connection = 2;
-  string worker_id = 3;   // worker chosen by the user to run this ping
+  string worker_id = 3;
 }
 
 message AddAddrRequest {
   string addr = 1;
   bool quick = 2;
-  string worker_id = 3; // worker chosen by the user to run this scan
+  string worker_id = 3;
 }
 message AddTargetListRequest {
   repeated AddAddrRequest targets = 1;
-  string worker_id = 2; // worker chosen by the user to run the whole batch
+  string worker_id = 2;
 }
 
-// ----- Players -----
 message PlayerListRequest {
   int32 server_id = 1;
 }
@@ -245,7 +224,7 @@ message Player {
   int32 server_id = 2;
   string name = 3;
   PlayerStatus status = 4;
-  string last_seen_at = 5; // RFC3339
+  string last_seen_at = 5;
 }
 message PlayerListResponse {
   repeated Player players = 1;
@@ -264,8 +243,8 @@ message PlayerSearchResult {
   string server_ip = 3;
   string name = 4;
   PlayerStatus status = 5;
-  string last_seen_at = 6; // RFC3339
-  bool licensed = 7; // mirrors the server's is_online_mode
+  string last_seen_at = 6;
+  bool licensed = 7;
 }
 message PlayerSearchResponse {
   repeated PlayerSearchResult players = 1;
@@ -279,13 +258,12 @@ message DeletePlayerRequest {
   int32 id = 1;
 }
 
-// ----- Worker management -----
 message WorkerInfo {
   string worker_id = 1;
   optional string name = 2;
   bool online = 3;
-  int64 last_seen_unix = 4;       // last heartbeat (epoch seconds)
-  worker.WorkerConfig config = 5; // desired/effective config
+  int64 last_seen_unix = 4;
+  worker.WorkerConfig config = 5;
   worker.WorkerMetrics metrics = 6;
 }
 
@@ -304,7 +282,7 @@ message UpdateWorkerConfigRequest {
 
 message SetWorkerNameRequest {
   string worker_id = 1;
-  optional string name = 2; // absent/empty clears the name
+  optional string name = 2;
 }
 
 message ControlWorkerRequest {

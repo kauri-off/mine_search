@@ -2,36 +2,14 @@ syntax = "proto3";
 
 package worker;
 
-// Control plane between a worker and the backend.
-//
-// Workers DIAL the backend. The backend is the gRPC server; each worker opens
-// a long-lived bidirectional `Session` stream: it sends Register, periodic
-// Heartbeats and ScanResults, and receives ServerCommands (ping/scan tasks,
-// live config changes, pause/resume, update control). The unary
-// `FetchUpdateTargets` lets a worker pull the set of servers it should re-ping
-// during an update cycle (the backend owns the database, so the worker cannot
-// read it directly).
 service WorkerControl {
   rpc Session(stream WorkerMessage) returns (stream ServerCommand);
-  // Server-streaming: the backend yields one UpdateTarget per row instead of
-  // buffering the whole `servers` table into a single message (which would blow
-  // the gRPC message-size limit as the table grows). The very first message
-  // carries the total row count so the worker can show real progress up front.
   rpc FetchUpdateTargets(FetchUpdateTargetsRequest) returns (stream FetchUpdateTargetsResponse);
 }
 
-// Filter over rows of the backend's `servers` table, mirroring the dashboard's
-// server filters. Every field is tri-state via `optional`: unset = "any".
-// Evaluated server-side as a SQL WHERE clause: `join_status` carries the DB enum
-// text ("spoofable", "whitelist", ...), `query` is free-text over
-// ip / version_name / motd.
-//
-// This selects among servers the backend already knows about. The search
-// module's acceptance filter, which judges servers that do not exist yet, is a
-// separate and deliberately narrower message — see `DiscoveryFilter`.
 message ServerFilter {
   optional bool online = 1;
-  optional bool licensed = 2; // is_online_mode
+  optional bool licensed = 2;
   optional bool checked = 3;
   optional bool crashed = 4;
   optional bool requires_mods = 5;
@@ -41,36 +19,23 @@ message ServerFilter {
   optional string query = 9;
 }
 
-// Acceptance filter applied worker-side to a freshly discovered server, before
-// it is reported to the backend. Unset = "any".
-//
-// Narrower than `ServerFilter` by construction: a discovery is judged from its
-// probe alone, so only properties the probe itself carries can be tested. The
-// rest of what a `ServerFilter` expresses has nothing to evaluate against at
-// discovery time — `online` is trivially true (the server just answered),
-// `checked` / `crashed` / `join_status` are columns written later by other
-// flows, `has_none_players` is a join against `players`, and `query` is a SQL
-// text match. Keeping them out of this message makes an inert knob
-// unrepresentable rather than silently ignored.
 message DiscoveryFilter {
-  optional bool licensed = 1;      // is_online_mode, from the login handshake
+  optional bool licensed = 1;
   optional bool requires_mods = 2;
-  optional bool has_players = 3;   // players_online > 0 in the probed status
+  optional bool has_players = 3;
 }
 
-// Mirrors `[worker]` in config.toml — the live-tunable knobs the frontend can edit.
 message WorkerConfig {
   int32 threads = 1;
   bool search_module = 2;
   bool update_module = 3;
   bool update_with_connection = 4;
-  uint32 update_interval_secs = 5; // seconds between update cycles
-  uint32 update_concurrency = 6;   // max concurrent re-probes during an update cycle
-  ServerFilter update_filter = 7;    // which existing servers the update cycle re-probes
-  DiscoveryFilter search_filter = 8; // acceptance filter for freshly discovered servers
+  uint32 update_interval_secs = 5;
+  uint32 update_concurrency = 6;
+  ServerFilter update_filter = 7;
+  DiscoveryFilter search_filter = 8;
 }
 
-// Worker -> backend, multiplexed over the Session stream.
 message WorkerMessage {
   oneof kind {
     Register register = 1;
@@ -90,32 +55,23 @@ message Heartbeat {
 }
 
 message WorkerMetrics {
-  uint64 servers_found = 1;   // servers discovered this process lifetime
-  double scan_rate = 2;       // probes/sec, recent window
+  uint64 servers_found = 1;
+  double scan_rate = 2;
   uint64 uptime_secs = 3;
   bool searching = 4;
   bool updating = 5;
-  uint64 update_done = 6;     // targets re-probed in the current/last update cycle
-  uint64 update_total = 7;    // total targets in the current/last update cycle
-  double update_rate = 8;     // re-probes/sec, recent window
-  int64 last_update_unix = 9; // epoch secs of last finished cycle; 0 = never
+  uint64 update_done = 6;
+  uint64 update_total = 7;
+  double update_rate = 8;
+  int64 last_update_unix = 9;
 }
 
-// Worker -> backend: the outcome of probing a single address.
 message ScanResult {
   oneof outcome {
-    // Newly probed via the search/scan path (upsert-by-ip, conflict only bumps
-    // updated_at/is_online/favicon).
     ServerReport discovered = 1;
-    // Re-probed during an update cycle / on-demand ping (full field update by
-    // ip).
     ServerReport updated = 2;
-    // Re-probe failed during an update: mark the server offline.
     ServerOffline offline = 3;
   }
-  // Stable per-result id (UUID) assigned by the worker, persisted in its outbox.
-  // The backend uses it as an idempotency key so at-least-once replays do not
-  // duplicate writes, and echoes it back in an `Ack` once durably persisted.
   string result_id = 4;
 }
 
@@ -124,15 +80,13 @@ message ServerReport {
   int32 port = 2;
   string version_name = 3;
   int32 protocol = 4;
-  string description_json = 5; // serde_json::Value, serialized
+  string description_json = 5;
   int32 players_online = 6;
   int32 players_max = 7;
   repeated string player_names = 8;
   bool requires_mods = 9;
   optional string favicon = 10;
   optional int64 ping = 11;
-  // Present for every `discovered` report; present for `updated` only when the
-  // worker was asked to probe with a login connection (`with_connection`).
   optional ServerExtra extra = 12;
 }
 
@@ -145,27 +99,21 @@ message ServerOffline {
   string ip = 1;
 }
 
-// Backend -> worker, over the Session stream.
 message ServerCommand {
   oneof cmd {
-    PingTask ping = 1;        // replaces the ping_requests table
-    ScanTask scan = 2;        // replaces the scan_targets table
-    WorkerConfig set_config = 3; // live config update from the frontend
+    PingTask ping = 1;
+    ScanTask scan = 2;
+    WorkerConfig set_config = 3;
     Control control = 4;
-    SetName set_name = 5;     // operator renamed the worker from the frontend
-    Ack ack = 6;             // a ScanResult was durably persisted; drop it from the outbox
+    SetName set_name = 5;
+    Ack ack = 6;
   }
 }
 
-// Backend -> worker: confirms a ScanResult (by its `result_id`) is durably
-// persisted, so the worker can prune it from its outbox.
 message Ack {
   string result_id = 1;
 }
 
-// Operator-supplied display name pushed from the frontend. The worker persists
-// it to its config file so the new name survives restarts. An absent/empty name
-// clears the override.
 message SetName {
   optional string name = 1;
 }
@@ -181,15 +129,12 @@ message ScanTask {
   int32 port = 2;
 }
 
-// Parameterless commands the operator triggers from the frontend. Every value
-// has both a producer (frontend) and a handler (worker); `CONTROL_UNSPECIFIED`
-// is the proto3 zero sentinel and is treated as a no-op.
 enum Control {
   CONTROL_UNSPECIFIED = 0;
   CONTROL_PAUSE_SEARCH = 1;
   CONTROL_RESUME_SEARCH = 2;
-  CONTROL_ABORT_UPDATE = 3;    // interrupt the running update cycle
-  CONTROL_TRIGGER_UPDATE = 4;  // start an update cycle now, skipping the interval wait
+  CONTROL_ABORT_UPDATE = 3;
+  CONTROL_TRIGGER_UPDATE = 4;
 }
 
 message FetchUpdateTargetsRequest {
@@ -203,10 +148,6 @@ message UpdateTarget {
   bool with_connection = 3;
 }
 
-// One frame of the FetchUpdateTargets stream. The backend sends exactly one
-// `total` frame first (the count of servers matching the filter), then one
-// `target` frame per server. Splitting total from the targets lets the worker
-// display a fixed denominator instead of a number that climbs as rows arrive.
 message FetchUpdateTargetsResponse {
   oneof kind {
     uint64 total = 1;

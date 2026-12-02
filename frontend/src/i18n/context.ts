@@ -13,12 +13,13 @@ export function detectLanguage(): Language {
   const isLanguage = (v: string | null): v is Language =>
     v !== null && Object.hasOwn(TRANSLATIONS, v);
 
+  let saved: string | null;
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (isLanguage(saved)) return saved;
+    saved = localStorage.getItem(STORAGE_KEY);
   } catch {
-    // storage blocked: fall through to the browser language
+    saved = null;
   }
+  if (isLanguage(saved)) return saved;
 
   const browserLang = navigator.language.split("-")[0];
   return isLanguage(browserLang) ? browserLang : "en";

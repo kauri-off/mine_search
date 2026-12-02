@@ -40,7 +40,7 @@ export function saveFilters(filters: Filters): void {
     const { limit: _limit, ...persistable } = filters;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(persistable));
   } catch {
-    // Storage quota exceeded or blocked — silently ignore
+    return;
   }
 }
 
@@ -48,6 +48,6 @@ export function clearFilters(): void {
   try {
     localStorage.removeItem(STORAGE_KEY);
   } catch {
-    // ignore
+    return;
   }
 }

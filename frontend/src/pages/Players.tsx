@@ -46,7 +46,7 @@ const PlayerRows = ({
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // eslint-disable-next-line react-hooks/incompatible-library -- useVirtualizer is known-incompatible with React Compiler
+  // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: players.length,
     getScrollElement: () => scrollRef.current,

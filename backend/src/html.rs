@@ -56,7 +56,6 @@ fn mc_color(name: &str) -> Option<&'static str> {
     Some(hex)
 }
 
-// The value lands in a style attribute, so anything but a palette name or hex is dropped.
 fn resolve_color(name: &str) -> Option<String> {
     if let Some(hex) = mc_color(name) {
         return Some(hex.to_string());
@@ -200,17 +199,12 @@ mod tests {
 
     #[test]
     fn legacy_string_motd_renders_colored_spans() {
-        // The real MOTD stored for 37.34.57.166 (row 24691): legacy `§` codes
-        // in a bare JSON string.
         let value = json!("§cM§eI§dL§5A§2N§e'§6S §1P§cI§aK§eS§cE§6L§dR§cIJ§eK §c:) §f:) §1:)");
         let html = parse_html(value);
 
-        // No literal section signs survive into the output.
         assert!(!html.contains('\u{00a7}'), "raw § leaked into HTML: {html}");
-        // Codes are translated to real colors (§c -> red, §6 -> gold).
         assert!(html.contains("color: #FF5555"), "missing red span: {html}");
         assert!(html.contains("color: #FFAA00"), "missing gold span: {html}");
-        // Letters survive.
         assert!(html.contains(">M</span>"));
     }
 
@@ -240,10 +234,8 @@ mod tests {
 
     #[test]
     fn legacy_reset_and_format_codes() {
-        // §l bold, then §r resets back to plain white.
         let html = legacy_to_html("§lbold§rplain");
         assert!(html.contains("font-weight: bold;"));
-        // The "plain" run after §r has no bold.
         let plain = html.rsplit("plain").next().unwrap_or("");
         assert!(!plain.contains("font-weight: bold;"));
         assert!(html.contains(">bold</span>") && html.contains(">plain</span>"));
@@ -251,10 +243,7 @@ mod tests {
 
     #[test]
     fn legacy_color_resets_active_format() {
-        // A color code clears prior formatting (vanilla behavior): §a after §l
-        // should not stay bold.
         let html = legacy_to_html("§lX§aY");
-        // The span containing Y must be green and not bold.
         let y_span = html
             .split("<span")
             .find(|s| s.contains(">Y</span>"))

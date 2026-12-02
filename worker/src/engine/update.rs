@@ -64,7 +64,6 @@ fn wait_secs(cfg: &RuntimeConfig, last_outcome: Option<CycleOutcome>) -> u64 {
 
 pub(super) async fn update_loop(engine: Arc<Engine>) {
     let mut cfg_rx = engine.cfg_tx.subscribe();
-    // The engine starts before the first session is up.
     tokio::time::sleep(Duration::from_secs(1)).await;
 
     let mut run_now = engine.config().update_module;
@@ -103,7 +102,6 @@ pub(super) async fn update_loop(engine: Arc<Engine>) {
 }
 
 async fn run_update_cycle(engine: &Arc<Engine>) -> CycleOutcome {
-    // Pausing search with no link would only starve it while reconnecting.
     if !engine.targets.connected() {
         debug!(target: "updater", "No backend session; deferring update cycle");
         return CycleOutcome::NoSession;

@@ -32,7 +32,6 @@ const PRUNE_SQL: &str = "DELETE FROM player_count_snapshots \
          LIMIT 1 OFFSET 99 \
      )";
 
-// Must exceed the worker outbox MAX_AGE (24h) so a replay is always recognised.
 const PROCESSED_RETENTION_HOURS: i64 = 48;
 
 const RETRY_ATTEMPTS: usize = 3;
@@ -61,7 +60,6 @@ where
     }
 }
 
-// An empty id opts out of idempotency and is never written to the ledger.
 async fn claim_result(conn: &mut AsyncPgConnection, result_id: &str) -> QueryResult<bool> {
     if result_id.is_empty() {
         return Ok(true);

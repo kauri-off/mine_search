@@ -10,10 +10,8 @@ export type ServerSortOption = typeof SERVER_SORT_OPTIONS[number];
 
 export type FilterFieldKey = keyof ServerFilterValue;
 
-/** Tri-state boolean filter keys (everything except the text/dropdown fields). */
 export type BoolFilterKey = Exclude<FilterFieldKey, "query" | "join_status">;
 
-/** An empty (no-constraint) filter — every field null. */
 export const EMPTY_FILTER: ServerFilterValue = {
   online: null,
   licensed: null,
@@ -26,8 +24,6 @@ export const EMPTY_FILTER: ServerFilterValue = {
   query: null,
 };
 
-/** Full dashboard filter set for the worker's Update panel (which existing
- *  servers get re-probed). Ordered for display; `query` first. */
 export const UPDATE_FILTER_FIELDS: FilterFieldKey[] = [
   "query",
   "online",
@@ -40,8 +36,6 @@ export const UPDATE_FILTER_FIELDS: FilterFieldKey[] = [
   "join_status",
 ];
 
-/** Trimmed acceptance filter for the worker's Search panel — only fields a fresh
- *  discovery actually measures (online-mode, mods, players). */
 export const SEARCH_FILTER_FIELDS: FilterFieldKey[] = [
   "licensed",
   "requires_mods",
@@ -63,7 +57,6 @@ export const DEFAULT_FILTERS: Filters = {
   query: null,
 };
 
-/** Returns true when every filter is at its default value. */
 export function areFiltersDefault(filters: Filters): boolean {
   const keys = Object.keys(DEFAULT_FILTERS).filter(
     (k) => k !== "limit" && k !== "query",

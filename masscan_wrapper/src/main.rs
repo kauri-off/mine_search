@@ -8,7 +8,6 @@ use tonic::{
 };
 
 const DEFAULT_PORT: u16 = 25565;
-// The backend rejects gRPC messages over 4 MiB.
 const BATCH_SIZE: usize = 5000;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 

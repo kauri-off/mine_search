@@ -58,7 +58,7 @@ const VirtualGrid = ({
   const cols = useColumns();
   const rowCount = Math.ceil(servers.length / cols);
 
-  // eslint-disable-next-line react-hooks/incompatible-library -- useVirtualizer is known-incompatible with React Compiler
+  // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement: () => scrollRef.current,

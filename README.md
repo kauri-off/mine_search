@@ -46,7 +46,8 @@ and sign in with `[backend].password`.
 
 Compose publishes both ports on all interfaces over plaintext by default. For
 remote access, use HTTPS for the panel and follow the TLS settings for native
-gRPC in [nginx.conf](nginx.conf). Scan only networks you have permission to scan.
+gRPC in the [deployment ADR](docs/adr/0002-deployment-boundaries-and-grpc-transport.md#configure-native-grpc-tls).
+Scan only networks you have permission to scan.
 
 ## Updates and maintenance
 
@@ -65,6 +66,10 @@ password on an existing volume, update the role with `ALTER ROLE` and keep `.env
 and `config.toml` in sync.
 
 [Import CLI source](masscan_wrapper/) for existing Masscan `-oG` results.
+
+## Local database tests
+
+Use a disposable PostgreSQL instance for `TEST_DATABASE_URL`. The catalog persistence test applies migrations and truncates catalog tables in the database named by this URL.
 
 ## Screenshots
 

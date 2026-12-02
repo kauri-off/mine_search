@@ -21,10 +21,8 @@ x-nginx-tmpfs: &nginx-tmpfs
 services:
   postgres:
     <<: *hardening
-    # Pinned by digest: a major bump would refuse to start on the old data dir.
     image: postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
     container_name: postgres-container
-    # Watchtower must never upgrade the database unattended.
     labels:
       - "com.centurylinklabs.watchtower.enable=false"
     cap_add:
@@ -34,7 +32,6 @@ services:
       - SETGID
       - SETUID
     environment:
-      # Only applied on first creation; use ALTER ROLE on an existing database.
       POSTGRES_USER: ${POSTGRES_USER:-user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
       POSTGRES_DB: ${POSTGRES_DB:-mine_search_db}
@@ -49,7 +46,6 @@ services:
     networks:
       - db-network
     volumes:
-      # PG18 keeps a versioned PGDATA under this parent directory.
       - postgres-data:/var/lib/postgresql
     mem_limit: ${POSTGRES_MEM_LIMIT:-4g}
     pids_limit: 1024
@@ -123,7 +119,6 @@ services:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
       - "${APP_BIND:-0.0.0.0}:8080:80"
-      # Plaintext gRPC for remote workers and masscan_wrapper; see README for TLS.
       - "${WORKER_GRPC_BIND:-0.0.0.0}:50051:50051"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/healthz"]
@@ -141,20 +136,16 @@ services:
     pids_limit: 256
   watchtower:
     <<: *hardening
-    # Upstream is archived; 1.7.1 is its final release.
     image: containrrr/watchtower:1.7.1@sha256:6dd50763bbd632a83cb154d5451700530d1e44200b268a4e9488fefdfcf2b038
     environment:
       - WATCHTOWER_POLL_INTERVAL=3600
       - WATCHTOWER_CLEANUP=true
       - DOCKER_API_VERSION=1.44
       - WATCHTOWER_LABEL_ENABLE=true
-      # Enables the backend's "update stack" button; periodic polls stay on.
       - WATCHTOWER_HTTP_API_UPDATE=true
       - WATCHTOWER_HTTP_API_PERIODIC_POLLS=true
-      # Must match [backend].watchtower_token in config.toml.
       - WATCHTOWER_HTTP_API_TOKEN=${WATCHTOWER_HTTP_API_TOKEN:-change_me_watchtower_token}
     volumes:
-      # Root-equivalent on the host; keep this service off app-network.
       - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - watchtower-network

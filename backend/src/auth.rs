@@ -99,7 +99,6 @@ pub fn require_worker_token<T>(req: &Request<T>) -> Result<(), Status> {
     }
 }
 
-// nginx overwrites X-Real-IP; X-Forwarded-For keeps client-supplied hops, so it is not trusted.
 pub fn client_key<T>(req: &Request<T>) -> String {
     req.metadata()
         .get("x-real-ip")
@@ -122,7 +121,6 @@ struct RateLimitEntry {
 fn check_rate_limit_in(map: &mut HashMap<String, RateLimitEntry>, ip: &str, now: Instant) -> bool {
     map.retain(|_, entry| now.duration_since(entry.window_start) < WINDOW);
 
-    // Spoofed keys beyond the cap share one bucket, so the map and guess rate stay bounded.
     let key = if map.len() >= MAX_TRACKED_CLIENTS && !map.contains_key(ip) {
         OVERFLOW_KEY
     } else {

@@ -11,7 +11,6 @@ use crate::{
 
 const SESSION_DURATION_HOURS: i64 = 24;
 const WATCHTOWER_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-// Watchtower answers only after its pull and recreate finish.
 const WATCHTOWER_TIMEOUT: Duration = Duration::from_secs(600);
 
 pub fn login(request: Request<LoginRequest>) -> Result<LoginResponse, Status> {

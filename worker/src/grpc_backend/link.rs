@@ -94,7 +94,6 @@ impl GrpcSink {
         };
         self.outbox.add(&result_id, msg.clone()).await;
         let delivered = match self.link.sender() {
-            // Bounded so a stalled link can't wedge every probe; the sweep resends.
             Some(tx) => tx.send_timeout(msg, SEND_TIMEOUT).await.is_ok(),
             None => false,
         };

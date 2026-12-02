@@ -250,7 +250,6 @@ async fn writer_task(
                 if let Some(server_id) = maybe_id {
                     state.events.notify(server_id);
                 }
-                // A replay or vanished server is still accounted for, so it is acked too.
                 if !result_id.is_empty() {
                     let _ = cmd_tx
                         .send_timeout(
