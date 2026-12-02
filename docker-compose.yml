@@ -19,37 +19,9 @@ x-nginx-tmpfs: &nginx-tmpfs
     - /tmp:uid=101,gid=101,mode=1777
 
 services:
-  # See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#database-and-stack-updates
-  postgres:
-    <<: *hardening
-    image: postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
-    container_name: postgres-container
-    cap_add:
-      - CHOWN
-      - DAC_OVERRIDE
-      - FOWNER
-      - SETGID
-      - SETUID
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
-      POSTGRES_DB: ${POSTGRES_DB:-mine_search_db}
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
-      interval: 5s
-      timeout: 5s
-      retries: 5
-      start_period: 60s
-    networks:
-      - db-network
-    volumes:
-      - postgres-data:/var/lib/postgresql
-    mem_limit: ${POSTGRES_MEM_LIMIT:-4g}
-    pids_limit: 1024
   worker:
     <<: *hardening
+    profiles: [worker]
     image: ghcr.io/kauri-off/mine_search/worker:latest
     user: "${MINESEARCH_UID:-1000}:${MINESEARCH_GID:-1000}"
     read_only: true
@@ -75,9 +47,13 @@ services:
     read_only: true
     volumes:
       - ./config.toml:/app/config.toml:ro
+      - type: bind
+        source: ./backend-data
+        target: /app/data
+        bind:
+          create_host_path: false
     networks:
       - app-network
-      - db-network
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3000"]
       interval: 10s
@@ -86,9 +62,6 @@ services:
       start_period: 30s
     mem_limit: ${BACKEND_MEM_LIMIT:-1g}
     pids_limit: 1024
-    depends_on:
-      postgres:
-        condition: service_healthy
   frontend:
     <<: [*hardening, *nginx-tmpfs]
     image: ghcr.io/kauri-off/mine_search/frontend:latest
@@ -129,7 +102,3 @@ services:
     pids_limit: 256
 networks:
   app-network:
-  db-network:
-    internal: true
-volumes:
-  postgres-data:

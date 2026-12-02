@@ -7,7 +7,7 @@ import type { ServerInfoResponse } from "@/types";
 const PING_FALLBACK_MS = 15_000;
 const RECONNECT_MS = 2000;
 
-export const serverUpdateKey = (ip: string) => ["server-update", ip];
+export const serverUpdateKey = (serverId: number) => ["server-update", serverId];
 export const serverSummaryKey = (serverId: number | undefined) => ["serverSummary", serverId];
 
 export async function invalidateServerSummary(queryClient: QueryClient, serverId: number) {
@@ -16,10 +16,10 @@ export async function invalidateServerSummary(queryClient: QueryClient, serverId
   await queryClient.invalidateQueries({ queryKey });
 }
 
-export function useServerStream(ip: string) {
+export function useServerStream(serverId: number) {
   const queryClient = useQueryClient();
   const [isPinging, setIsPinging] = useState(false);
-  const [missingIp, setMissingIp] = useState<string>();
+  const [missingId, setMissingId] = useState<number>();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const stopPing = useCallback(() => {
@@ -43,15 +43,15 @@ export function useServerStream(ip: string) {
       while (!signal.aborted) {
         try {
           let isSnapshot = true;
-          for await (const info of serverApi.streamServerInfo(ip, signal)) {
+          for await (const info of serverApi.streamServerInfo(serverId, signal)) {
             if (signal.aborted) return;
             const isUpdate = lastInfo !== undefined &&
               (!isSnapshot || replaceEqualDeep(lastInfo, info) !== lastInfo);
             isSnapshot = false;
             lastInfo = info;
 
-            if (queryClient.isMutating({ mutationKey: serverUpdateKey(ip) }) === 0) {
-              queryClient.setQueryData<ServerInfoResponse>(["server", ip], info);
+            if (queryClient.isMutating({ mutationKey: serverUpdateKey(serverId) }) === 0) {
+              queryClient.setQueryData<ServerInfoResponse>(["server", serverId], info);
             }
             if (!isUpdate) continue;
             queryClient.invalidateQueries({ queryKey: ["serverData", info.id] });
@@ -62,8 +62,8 @@ export function useServerStream(ip: string) {
         } catch (e) {
           if (signal.aborted) return;
           if (errorCode(e) === Code.NotFound) {
-            setMissingIp(ip);
-            void queryClient.invalidateQueries({ queryKey: ["server", ip], refetchType: "none" });
+            setMissingId(serverId);
+            void queryClient.invalidateQueries({ queryKey: ["server", serverId], refetchType: "none" });
             void queryClient.invalidateQueries({ queryKey: ["servers"] });
             stopPing();
             return;
@@ -79,7 +79,7 @@ export function useServerStream(ip: string) {
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
     };
-  }, [ip, queryClient, stopPing]);
+  }, [serverId, queryClient, stopPing]);
 
-  return { isPinging, isMissing: missingIp === ip, startPing, stopPing };
+  return { isPinging, isMissing: missingId === serverId, startPing, stopPing };
 }

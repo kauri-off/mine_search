@@ -293,11 +293,11 @@ impl Engine {
             Ok(Err(e)) if is_local_error(&e) => self.note_probe_error(&e),
             Ok(Err(e)) => {
                 self.note_probe_error(&e);
-                self.sink.offline(&ip).await;
+                self.sink.offline(&ip, port).await;
             }
             Err(_) => {
                 self.stats.probe_failures.fetch_add(1, Ordering::Relaxed);
-                self.sink.offline(&ip).await;
+                self.sink.offline(&ip, port).await;
             }
         }
     }

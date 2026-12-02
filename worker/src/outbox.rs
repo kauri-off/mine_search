@@ -574,6 +574,7 @@ mod tests {
             kind: Some(worker_message::Kind::Result(ScanResult {
                 outcome: Some(scan_result::Outcome::Offline(ServerOffline {
                     ip: "8.8.8.8".into(),
+                    port: Some(25565),
                 })),
                 result_id: id.into(),
             })),

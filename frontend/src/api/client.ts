@@ -125,6 +125,7 @@ type PbServerInfo = Awaited<ReturnType<typeof client.getServerInfo>>;
 const toServerInfo = (s: PbServerInfo): ServerInfoResponse => ({
   id: s.id,
   ip: s.ip,
+  port: s.port,
   online: s.online,
   max: s.max,
   version_name: s.versionName,
@@ -192,15 +193,15 @@ export const serverApi = {
   streamServerExport: (filters: ServerFilterValue, signal: AbortSignal) =>
     client.exportServers({ filters: toCatalogFilters(filters) }, { signal }),
 
-  fetchServerInfo: async (ip: string): Promise<ServerInfoResponse> => {
-    return toServerInfo(await client.getServerInfo({ ip }));
+  fetchServerInfo: async (serverId: number): Promise<ServerInfoResponse> => {
+    return toServerInfo(await client.getServerInfo({ serverId }));
   },
 
   streamServerInfo: async function* (
-    ip: string,
+    serverId: number,
     signal: AbortSignal,
   ): AsyncGenerator<ServerInfoResponse> {
-    for await (const s of client.streamServerInfo({ ip }, { signal })) {
+    for await (const s of client.streamServerInfo({ serverId }, { signal })) {
       yield toServerInfo(s);
     }
   },
@@ -225,7 +226,7 @@ export const serverApi = {
 
   updateServer: (body: UpdateServerRequest) =>
     client.updateServer({
-      serverIp: body.server_ip,
+      serverId: body.server_id,
       isChecked: u(body.is_checked) ?? undefined,
       joinStatus: body.join_status ? JOIN_STATUS_TO_NUM[body.join_status] : undefined,
       isCrashed: u(body.is_crashed) ?? undefined,
@@ -293,6 +294,7 @@ export const serverApi = {
       id: p.id,
       server_id: p.serverId,
       server_ip: p.serverIp,
+      server_port: p.serverPort,
       name: p.name,
       status: STATUS_TO_STR[p.status] ?? "None",
       last_seen_at: p.lastSeenAt,

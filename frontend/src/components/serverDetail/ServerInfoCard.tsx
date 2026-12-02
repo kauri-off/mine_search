@@ -1,3 +1,4 @@
+import { formatAddress } from "@/utils/address";
 import { Pencil } from "lucide-react";
 import { cn } from "@/cn";
 import type { ServerInfoResponse, OverwriteServerRequest, JoinStatus } from "@/types";
@@ -68,8 +69,8 @@ export const ServerInfoCard = ({
         <ServerFavicon src={server.favicon} size="lg" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 mb-0.5">
-            <h1 className="font-mono text-base font-bold text-slate-100 break-all leading-tight">{server.ip}</h1>
-            <CopyButton text={server.ip} label={t.card.copyAddress} />
+            <h1 className="font-mono text-base font-bold text-slate-100 break-all leading-tight">{formatAddress(server.ip, server.port)}</h1>
+            <CopyButton text={formatAddress(server.ip, server.port)} label={t.card.copyAddress} />
           </div>
           <p className="text-xs text-muted truncate" title={server.version_name}>
             {server.version_name}
@@ -156,7 +157,7 @@ export const ServerInfoCard = ({
             <PingControl isPinging={isPinging} onPing={onPing} />
           </div>
           <div className="border-t border-border pt-3">
-            <DeleteControl ip={server.ip} isPending={isDeletePending} onConfirm={onDeleteConfirm} />
+            <DeleteControl ip={formatAddress(server.ip, server.port)} isPending={isDeletePending} onConfirm={onDeleteConfirm} />
           </div>
         </>
       )}

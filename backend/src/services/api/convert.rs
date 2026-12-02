@@ -65,19 +65,30 @@ pub fn db_join_status(i: i32) -> Result<JoinStatus, Status> {
     }
 }
 
-pub fn server_info(server: ServerModel) -> ServerInfo {
-    let favicon = clean_favicon(server.favicon.as_deref()).map(str::to_string);
+pub fn timestamp(micros: i64) -> String {
+    DateTime::from_timestamp_micros(micros)
+        .unwrap_or_default()
+        .to_rfc3339()
+}
+
+fn render_chat(value: &str) -> String {
+    parse_html(serde_json::from_str(value).unwrap_or_default())
+}
+
+pub fn server_info((server, favicon): (ServerModel, Option<String>)) -> ServerInfo {
+    let favicon = clean_favicon(favicon.as_deref()).map(str::to_string);
     ServerInfo {
         id: server.id,
         ip: server.ip,
-        online: i32::from(server.players_online),
-        max: i32::from(server.players_max),
+        port: server.port,
+        online: server.players_online,
+        max: server.players_max,
         version_name: server.version_name,
         protocol: server.protocol,
         license: server.is_online_mode,
-        disconnect_reason_html: server.disconnect_reason.map(parse_html),
-        updated: server.updated_at.to_rfc3339(),
-        description_html: parse_html(server.description),
+        disconnect_reason_html: server.disconnect_reason.as_deref().map(render_chat),
+        updated: timestamp(server.updated_at),
+        description_html: render_chat(&server.description),
         was_online: server.is_online,
         is_checked: server.is_checked,
         join_status: proto_join_status(server.join_status),
@@ -85,7 +96,7 @@ pub fn server_info(server: ServerModel) -> ServerInfo {
         requires_mods: server.requires_mods,
         favicon,
         ping: server.ping,
-        created: server.created_at.to_rfc3339(),
+        created: timestamp(server.created_at),
     }
 }
 
@@ -141,7 +152,7 @@ pub fn parse_addr(addr: &str) -> Result<(String, i32), Status> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cursor {
     Newest { id: i32 },
-    Players { players: i16, id: i32 },
+    Players { players: i32, id: i32 },
     Ping { ping: Option<i64>, id: i32 },
     Updated { micros: i64, id: i32 },
 }
@@ -165,7 +176,7 @@ impl Cursor {
                 id,
             },
             ServerSort::RecentlyUpdated => Cursor::Updated {
-                micros: server.updated_at.timestamp_micros(),
+                micros: server.updated_at,
                 id,
             },
         }

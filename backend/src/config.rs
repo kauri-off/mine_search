@@ -10,7 +10,7 @@ pub struct Config {
 
 #[derive(Debug, Deserialize)]
 pub struct DatabaseConfig {
-    pub url: String,
+    pub path: String,
 }
 
 #[derive(Debug, Deserialize)]

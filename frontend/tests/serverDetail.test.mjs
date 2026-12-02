@@ -76,12 +76,12 @@ async function mount(t) {
     navigate = useNavigate();
     ({ setLang } = useTranslation());
     return createElement(Routes, null,
-      createElement(Route, { path: "/server/:ip", element: createElement(ServerDetail) }),
+      createElement(Route, { path: "/server/:serverId", element: createElement(ServerDetail) }),
       createElement(Route, { path: "/", element: createElement("h1", null, "Dashboard") }));
   }
 
   await act(async () => root.render(createElement(QueryClientProvider, { client: queryClient },
-    createElement(LanguageProvider, null, createElement(MemoryRouter, { initialEntries: [`/server/${first.ip}`] },
+    createElement(LanguageProvider, null, createElement(MemoryRouter, { initialEntries: [`/server/${first.id}`] },
       createElement(TestRoutes))))));
   assert.equal(streams.length, 1);
   await act(async () => streams[0].push(first));
@@ -109,7 +109,7 @@ async function mount(t) {
     sendPing,
     queryClient,
     listKey,
-    navigate: (ip) => act(async () => navigate(`/server/${ip}`)),
+    navigate: (id) => act(async () => navigate(`/server/${id}`)),
     setLanguage: (lang) => act(async () => setLang(lang)),
     flushQueries: () => act(async () => t.mock.timers.tick(1)),
   };
@@ -132,7 +132,7 @@ test("a terminal stream overrides a cached server and only affects that route", 
   assert.equal(button("Ping server"), undefined);
   assert.equal(queryClient.getQueryState(listKey).isInvalidated, true);
 
-  await navigate(second.ip);
+  await navigate(second.id);
   await act(async () => streams[1].push(second));
   assert.doesNotMatch(document.body.textContent, /Server not found/);
   assert.ok(button("Ping server"));
@@ -174,7 +174,7 @@ test("the server summary supports loading, retry, live updates and a route with 
   assert.equal(summaryCard().querySelector("h2").textContent, "Сводка по серверу");
   assert.equal(summaryMetric("Средний онлайн"), "1,5");
   await setLanguage("en");
-  await navigate(second.ip);
+  await navigate(second.id);
   await flushQueries();
   assert.match(summaryCard().textContent, /No history recorded yet/);
   assert.equal(summaryMetric("Known players"), "0");
@@ -248,9 +248,9 @@ test("changing IP cancels the previous fallback and ignores failures from its pe
   await sendPing();
   const fallback = setTimer.mock.calls.find(({ arguments: [, delay] }) => delay === 15_000);
   assert.ok(fallback);
-  await navigate(second.ip);
+  await navigate(second.id);
   assert.equal(streams[0].signal.aborted, true);
-  assert.equal(streams[1].ip, second.ip);
+  assert.equal(streams[1].serverId, second.id);
   assert.equal(button("Ping server")?.disabled, false);
   assert.ok(clearTimer.mock.calls.some(({ arguments: [timer] }) => timer === fallback.result));
 
@@ -274,7 +274,7 @@ test("a completed delete from a previous route leaves the current stream and pin
   await click("Delete");
   assert.deepEqual(del.mock.calls[0].arguments, [{ id: first.id }]);
   assert.deepEqual(queryClient.getQueryData(["serverSummary", first.id]), firstSummary);
-  await navigate(second.ip);
+  await navigate(second.id);
   await sendPing();
 
   await act(async () => deletion.resolve());
@@ -282,7 +282,7 @@ test("a completed delete from a previous route leaves the current stream and pin
   assert.equal(queryClient.getQueryData(["serverSummary", first.id]), undefined);
   assert.deepEqual(queryClient.getQueryData(["serverSummary", second.id]), emptySummary);
   assert.equal(streams[1].signal.aborted, false);
-  assert.equal(document.querySelector("h1")?.textContent, second.ip);
+  assert.equal(document.querySelector("h1")?.textContent, `${second.ip}:${second.port}`);
   assert.equal(button("Pinging...")?.disabled, true);
   await act(async () => ping.resolve());
 });

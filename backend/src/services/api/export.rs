@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
 use futures::{Stream, stream};
@@ -9,7 +8,7 @@ use tonic::Status;
 
 use super::{
     conn,
-    convert::{filters_from, page_limit},
+    convert::{filters_from, page_limit, timestamp},
     db_err,
 };
 use crate::{
@@ -23,7 +22,7 @@ const HEADER: &str = "id,ip,port,version,protocol,motd,licensed,online,players_o
 
 #[derive(Queryable, Selectable)]
 #[diesel(table_name = servers)]
-#[diesel(check_for_backend(diesel::pg::Pg))]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 struct ExportRow {
     id: i32,
     ip: String,
@@ -33,11 +32,11 @@ struct ExportRow {
     motd: String,
     is_online_mode: bool,
     is_online: bool,
-    players_online: i16,
-    players_max: i16,
+    players_online: i32,
+    players_max: i32,
     ping: Option<i64>,
     join_status: JoinStatus,
-    updated_at: DateTime<Utc>,
+    updated_at: i64,
 }
 
 // See docs/adr/0009-store-and-render-untrusted-report-data.md
@@ -80,7 +79,7 @@ fn csv_row(row: &ExportRow) -> String {
         row.players_max,
         row.ping.map(|p| p.to_string()).unwrap_or_default(),
         join_status_label(row.join_status),
-        row.updated_at.to_rfc3339(),
+        timestamp(row.updated_at),
     )
 }
 

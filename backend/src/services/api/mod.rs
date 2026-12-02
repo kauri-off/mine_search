@@ -113,9 +113,9 @@ impl Api for ApiService {
 
     async fn get_server_info(&self, request: Request<ServerInfoRequest>) -> Reply<ServerInfo> {
         auth::require_session(&request)?;
-        let ip = request.into_inner().ip;
+        let server_id = request.into_inner().server_id;
         Ok(Response::new(
-            servers::load_info(&self.state.db, &ip).await?,
+            servers::load_info(&self.state.db, server_id).await?,
         ))
     }
 
@@ -124,8 +124,8 @@ impl Api for ApiService {
         request: Request<ServerInfoRequest>,
     ) -> Reply<Self::StreamServerInfoStream> {
         let claims = auth::require_session(&request)?;
-        let ip = request.into_inner().ip;
-        let stream = servers::stream_info(self.state.clone(), ip).await?;
+        let server_id = request.into_inner().server_id;
+        let stream = servers::stream_info(self.state.clone(), server_id).await?;
         Ok(Response::new(until_session_expires(stream, &claims)))
     }
 

@@ -33,9 +33,7 @@ async fn connect(
     ApiClient<tonic::transport::Channel>,
     tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
 ) {
-    let db = Arc::new(DatabaseWrapper::establish(
-        "postgresql://synthetic@127.0.0.1/synthetic",
-    ));
+    let db = Arc::new(DatabaseWrapper::establish(":memory:"));
     let api = ApiServer::new(ApiService {
         state: Arc::new(AppState {
             registry: Arc::new(WorkerRegistry::new(db.clone())),

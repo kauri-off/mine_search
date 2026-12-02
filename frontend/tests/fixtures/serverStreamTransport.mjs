@@ -7,7 +7,8 @@ export const logout = () => assert.fail("unexpected logout");
 
 export const first = {
   id: 1,
-  ip: "192.0.2.1:25565",
+  ip: "192.0.2.1",
+  port: 25565,
   online: 2,
   max: 10,
   version_name: "1.21",
@@ -24,7 +25,7 @@ export const first = {
   favicon: null,
   ping: 20n,
 };
-export const second = { ...first, ip: "192.0.2.2:25565", id: 2 };
+export const second = { ...first, port: 25566, id: 2 };
 export const firstSummary = {
   $typeName: "api.ServerSummary",
   serverId: first.id,
@@ -56,7 +57,7 @@ async function unexpectedMutation() {
 }
 
 export const serverApi = {
-  fetchServerInfo: async (ip) => [first, second].find((server) => server.ip === ip),
+  fetchServerInfo: async (serverId) => [first, second].find((server) => server.id === serverId),
   fetchServerSnapshots: async () => [],
   fetchServerSummary: async (id) => id === first.id ? firstSummary : emptySummary,
   fetchPlayerList: async () => [],
@@ -64,7 +65,7 @@ export const serverApi = {
   deletePlayer: unexpectedMutation,
   deleteServer: unexpectedMutation,
   pingServer: unexpectedMutation,
-  streamServerInfo(ip, signal) {
+  streamServerInfo(serverId, signal) {
     let read;
 
     function finish() {
@@ -74,7 +75,7 @@ export const serverApi = {
 
     signal.addEventListener("abort", finish, { once: true });
     streams.push({
-      ip,
+      serverId,
       signal,
       push(value) {
         assert.ok(read, "stream must be waiting for a response");

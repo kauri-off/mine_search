@@ -8,6 +8,7 @@ certs/
 /docker-compose-local.yml
 /.local-dev/
 /worker-data/
+/backend-data/
 /.worker-data-migrate.*/
 outbox.log.*
 

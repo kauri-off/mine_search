@@ -2,21 +2,21 @@ import type { JoinStatus, UpdateServerRequest } from "@/types";
 import type { ServerFlagField } from "@/constants/serverDetail";
 
 export function buildFlagUpdate(
-  serverIp: string,
+  serverId: number,
   field: ServerFlagField,
   currentValue: boolean,
 ): UpdateServerRequest {
   return {
-    server_ip: serverIp,
+    server_id: serverId,
     is_checked: field === "is_checked" ? !currentValue : null,
     join_status: null,
     is_crashed: field === "is_crashed" ? !currentValue : null,
   };
 }
 
-export function buildJoinStatusUpdate(serverIp: string, status: JoinStatus): UpdateServerRequest {
+export function buildJoinStatusUpdate(serverId: number, status: JoinStatus): UpdateServerRequest {
   return {
-    server_ip: serverIp,
+    server_id: serverId,
     is_checked: null,
     join_status: status,
     is_crashed: null,

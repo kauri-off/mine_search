@@ -7,7 +7,7 @@ import { CopyButton } from "@/components";
 import { ChatHtml } from "@/components/ChatHtml";
 import { ServerFavicon } from "@/components/ServerFavicon";
 import type { Density } from "@/hooks/useDensity";
-import { serverPath } from "@/utils/address";
+import { formatAddress, serverPath } from "@/utils/address";
 import { absoluteTime, relativeTime } from "@/utils/time";
 
 function getPingBadgeClass(ping: bigint | null): string {
@@ -65,14 +65,14 @@ export const ServerCard = memo(({ server, density }: ServerCardProps) => {
           <ServerFavicon src={server.favicon} size="sm" />
           <h3 className="font-mono text-sm font-semibold truncate text-slate-200">
             <Link
-              to={serverPath(server.ip)}
+              to={serverPath(server.id)}
               className="after:absolute after:inset-0 after:rounded-xl focus:outline-none focus-visible:after:outline-2 focus-visible:after:outline-indigo-400"
             >
-              {server.ip}
+              {formatAddress(server.ip, server.port)}
             </Link>
           </h3>
           <CopyButton
-            text={server.ip}
+            text={formatAddress(server.ip, server.port)}
             label={t.card.copyAddress}
             className="z-10 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:focus-visible:opacity-100"
           />

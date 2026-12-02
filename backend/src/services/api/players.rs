@@ -1,4 +1,9 @@
-use diesel::{PgTextExpressionMethods, dsl::sql, pg::Pg, prelude::*, sql_types::Bool};
+use diesel::{
+    dsl::sql,
+    prelude::*,
+    sql_types::{Bool, Text},
+    sqlite::Sqlite,
+};
 use diesel_async::RunQueryDsl;
 use proto::api::{
     Player, PlayerListResponse, PlayerSearchRequest, PlayerSearchResponse, PlayerSearchResult,
@@ -8,7 +13,7 @@ use tonic::Status;
 
 use super::{
     conn,
-    convert::{db_status, page_limit, proto_status},
+    convert::{db_status, page_limit, proto_status, timestamp},
     db_err, require_affected,
 };
 use crate::{
@@ -18,7 +23,7 @@ use crate::{
         servers::ServerModelMini,
     },
     schema::{players, servers},
-    server_filters::escape_like,
+    server_filters::trigram_query,
 };
 
 const DEFAULT_SEARCH_PAGE: i64 = 50;
@@ -44,17 +49,10 @@ pub async fn list(db: &DatabaseWrapper, server_id: i32) -> Result<PlayerListResp
                 server_id: p.server_id,
                 name: p.name,
                 status: proto_status(p.status),
-                last_seen_at: p.last_seen_at.to_rfc3339(),
+                last_seen_at: timestamp(p.last_seen_at),
             })
             .collect(),
     })
-}
-
-fn name_pattern(needle: Option<&str>) -> Option<String> {
-    needle
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| format!("%{}%", escape_like(s)))
 }
 
 pub async fn search(
@@ -65,20 +63,39 @@ pub async fn search(
     let limit = page_limit(body.limit, DEFAULT_SEARCH_PAGE, MAX_SEARCH_PAGE);
     let mut conn = conn(db).await?;
 
-    let pagination: Box<dyn BoxableExpression<_, Pg, SqlType = Bool>> = match body.offset_id {
+    let pagination: Box<dyn BoxableExpression<_, Sqlite, SqlType = Bool>> = match body.offset_id {
         Some(id) => Box::new(players::id.lt(id)),
         None => Box::new(sql::<Bool>("TRUE")),
     };
-    let name_filter: Box<dyn BoxableExpression<_, Pg, SqlType = Bool>> =
-        match name_pattern(body.name_contains.as_deref()) {
-            Some(pattern) => Box::new(players::name.ilike(pattern)),
-            None => Box::new(sql::<Bool>("TRUE")),
-        };
-    let status_filter: Box<dyn BoxableExpression<_, Pg, SqlType = Bool>> = match status {
+    let needle = body
+        .name_contains
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let name_filter: Box<dyn BoxableExpression<_, Sqlite, SqlType = Bool>> = match needle {
+        Some(n) if n.contains('\0') => Box::new(sql::<Bool>("FALSE")),
+        Some(n) => match trigram_query(n) {
+            Some(pattern) => Box::new(
+                sql::<Bool>(
+                    "players.id IN (SELECT rowid FROM player_search WHERE player_search MATCH ",
+                )
+                .bind::<Text, _>(pattern)
+                .sql(")"),
+            ),
+            None => Box::new(
+                sql::<Bool>("instr(unicode_lower(players.name), unicode_lower(")
+                    .bind::<Text, _>(n.to_string())
+                    .sql(")) > 0"),
+            ),
+        },
+        None => Box::new(sql::<Bool>("TRUE")),
+    };
+    let status_filter: Box<dyn BoxableExpression<_, Sqlite, SqlType = Bool>> = match status {
         Some(s) => Box::new(players::status.eq(s)),
         None => Box::new(sql::<Bool>("TRUE")),
     };
-    let licensed_filter: Box<dyn BoxableExpression<_, Pg, SqlType = Bool>> = match body.licensed {
+    let licensed_filter: Box<dyn BoxableExpression<_, Sqlite, SqlType = Bool>> = match body.licensed
+    {
         Some(v) => Box::new(servers::is_online_mode.eq(v)),
         None => Box::new(sql::<Bool>("TRUE")),
     };
@@ -103,9 +120,10 @@ pub async fn search(
                 id: player.id,
                 server_id: player.server_id,
                 server_ip: server.ip,
+                server_port: server.port,
                 name: player.name,
                 status: proto_status(player.status),
-                last_seen_at: player.last_seen_at.to_rfc3339(),
+                last_seen_at: timestamp(player.last_seen_at),
                 licensed: server.is_online_mode,
             })
             .collect(),
@@ -131,16 +149,4 @@ pub async fn delete(db: &DatabaseWrapper, id: i32) -> Result<(), Status> {
         .await
         .map_err(|e| db_err("delete player", e))?;
     require_affected(affected, "player")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn name_search_escapes_wildcards_and_ignores_blank() {
-        assert_eq!(name_pattern(Some(" a_b% ")).unwrap(), r"%a\_b\%%");
-        assert_eq!(name_pattern(Some("   ")), None);
-        assert_eq!(name_pattern(None), None);
-    }
 }

@@ -1,0 +1,14 @@
+DROP TRIGGER player_search_update;
+DROP TRIGGER player_search_delete;
+DROP TRIGGER player_search_insert;
+DROP TABLE player_search;
+DROP TRIGGER server_search_update;
+DROP TRIGGER server_search_delete;
+DROP TRIGGER server_search_insert;
+DROP TABLE server_search;
+DROP TABLE worker_desired_settings;
+DROP TABLE processed_results;
+DROP TABLE player_count_snapshots;
+DROP TABLE players;
+DROP TABLE servers;
+DROP TABLE icons;

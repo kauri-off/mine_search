@@ -33,11 +33,8 @@ impl From<&proto::worker::ServerFilter> for ServerFilters {
     }
 }
 
-pub fn escape_like(input: &str) -> String {
-    input
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_")
+pub fn trigram_query(needle: &str) -> Option<String> {
+    (needle.chars().count() >= 3).then(|| format!("\"{}\"", needle.replace('"', "\"\"")))
 }
 
 pub fn validate_join_status(raw: Option<&str>) -> Result<(), tonic::Status> {
@@ -65,39 +62,38 @@ pub fn parse_join_status(s: &str) -> Option<JoinStatus> {
 #[macro_export]
 macro_rules! apply_server_filters {
     ($query:expr, $filters:expr) => {{
-        use ::diesel::PgTextExpressionMethods;
         use ::diesel::dsl::{exists, not, sql};
-        use ::diesel::pg::Pg;
+        use ::diesel::sqlite::Sqlite;
         use ::diesel::prelude::*;
-        use ::diesel::sql_types::Bool;
+        use ::diesel::sql_types::{Bool, Text};
         use $crate::models::players::PlayerStatus;
         use $crate::schema::{players, servers};
 
         let f = $filters;
 
-        let online: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> = match f.online {
+        let online: Box<dyn ::diesel::BoxableExpression<_, Sqlite, SqlType = Bool>> = match f.online {
             Some(v) => Box::new(servers::is_online.eq(v)),
             None => Box::new(sql::<Bool>("TRUE")),
         };
-        let licensed: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> = match f.licensed
+        let licensed: Box<dyn ::diesel::BoxableExpression<_, Sqlite, SqlType = Bool>> = match f.licensed
         {
             Some(v) => Box::new(servers::is_online_mode.eq(v)),
             None => Box::new(sql::<Bool>("TRUE")),
         };
-        let checked: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> = match f.checked {
+        let checked: Box<dyn ::diesel::BoxableExpression<_, Sqlite, SqlType = Bool>> = match f.checked {
             Some(v) => Box::new(servers::is_checked.assume_not_null().eq(v)),
             None => Box::new(sql::<Bool>("TRUE")),
         };
-        let crashed: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> = match f.crashed {
+        let crashed: Box<dyn ::diesel::BoxableExpression<_, Sqlite, SqlType = Bool>> = match f.crashed {
             Some(v) => Box::new(servers::is_crashed.assume_not_null().eq(v)),
             None => Box::new(sql::<Bool>("TRUE")),
         };
-        let requires_mods: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> =
+        let requires_mods: Box<dyn ::diesel::BoxableExpression<_, Sqlite, SqlType = Bool>> =
             match f.requires_mods {
                 Some(v) => Box::new(servers::requires_mods.eq(v)),
                 None => Box::new(sql::<Bool>("TRUE")),
             };
-        let has_players: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> =
+        let has_players: Box<dyn ::diesel::BoxableExpression<_, Sqlite, SqlType = Bool>> =
             match f.has_players {
                 Some(true) => Box::new(exists(
                     players::table.filter(players::server_id.eq(servers::id)),
@@ -107,7 +103,7 @@ macro_rules! apply_server_filters {
                 ))),
                 None => Box::new(sql::<Bool>("TRUE")),
             };
-        let has_none_players: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> =
+        let has_none_players: Box<dyn ::diesel::BoxableExpression<_, Sqlite, SqlType = Bool>> =
             match f.has_none_players {
                 Some(true) => Box::new(exists(
                     players::table
@@ -121,47 +117,67 @@ macro_rules! apply_server_filters {
                 ))),
                 None => Box::new(sql::<Bool>("TRUE")),
             };
-        let join_status: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> =
+        let join_status: Box<dyn ::diesel::BoxableExpression<_, Sqlite, SqlType = Bool>> =
             match f.join_status {
                 Some(v) => Box::new(servers::join_status.eq(v)),
                 None => Box::new(sql::<Bool>("TRUE")),
             };
-        let search: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> =
+        let search: Box<dyn ::diesel::BoxableExpression<_, Sqlite, SqlType = Bool>> =
             match f.query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                Some(n) => {
-                    let pattern = format!("%{}%", $crate::server_filters::escape_like(n));
-                    Box::new(
-                        servers::ip
-                            .ilike(pattern.clone())
-                            .or(servers::version_name.ilike(pattern.clone()))
-                            .or(servers::motd.ilike(pattern)),
-                    )
-                }
+                Some(n) if n.contains('\0') => Box::new(sql::<Bool>("FALSE")),
+                Some(n) => match $crate::server_filters::trigram_query(n) {
+                    Some(pattern) => Box::new(
+                        sql::<Bool>("servers.id IN (SELECT rowid FROM server_search WHERE server_search MATCH ")
+                            .bind::<Text, _>(pattern)
+                            .sql(")"),
+                    ),
+                    None => {
+                        let n = n.to_string();
+                        Box::new(
+                            sql::<Bool>("(instr(unicode_lower(servers.ip), unicode_lower(")
+                                .bind::<Text, _>(n.clone())
+                                .sql(")) > 0 OR instr(unicode_lower(servers.version_name), unicode_lower(")
+                                .bind::<Text, _>(n.clone())
+                                .sql(")) > 0 OR instr(unicode_lower(servers.motd), unicode_lower(")
+                                .bind::<Text, _>(n)
+                                .sql(")) > 0)"),
+                        )
+                    }
+                },
                 None => Box::new(sql::<Bool>("TRUE")),
             };
-        let min_players: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> =
+        let min_players: Box<dyn ::diesel::BoxableExpression<_, Sqlite, SqlType = Bool>> =
             match f.min_players {
                 Some(v) if v > i32::from(i16::MAX) => Box::new(sql::<Bool>("FALSE")),
                 Some(v) => {
-                    Box::new(servers::players_online.ge($crate::sanitize::clamp_player_count(v)))
+                    Box::new(servers::players_online.ge(i32::from($crate::sanitize::clamp_player_count(v))))
                 }
                 None => Box::new(sql::<Bool>("TRUE")),
             };
-        let max_ping: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> = match f.max_ping
+        let max_ping: Box<dyn ::diesel::BoxableExpression<_, Sqlite, SqlType = Bool>> = match f.max_ping
         {
             Some(v) => Box::new(servers::ping.assume_not_null().le(v)),
             None => Box::new(sql::<Bool>("TRUE")),
         };
-        let version: Box<dyn ::diesel::BoxableExpression<_, Pg, SqlType = Bool>> = match f
+        let version: Box<dyn ::diesel::BoxableExpression<_, Sqlite, SqlType = Bool>> = match f
             .version
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            Some(v) => Box::new(
-                servers::version_name
-                    .ilike(format!("%{}%", $crate::server_filters::escape_like(v))),
-            ),
+            Some(v) if v.contains('\0') => Box::new(sql::<Bool>("FALSE")),
+            Some(v) => match $crate::server_filters::trigram_query(v) {
+                Some(pattern) => Box::new(
+                    sql::<Bool>("servers.id IN (SELECT rowid FROM server_search WHERE version_name MATCH ")
+                        .bind::<Text, _>(pattern)
+                        .sql(")"),
+                ),
+                None => Box::new(
+                    sql::<Bool>("instr(unicode_lower(servers.version_name), unicode_lower(")
+                        .bind::<Text, _>(v.to_string())
+                        .sql(")) > 0"),
+                ),
+            },
             None => Box::new(sql::<Bool>("TRUE")),
         };
 
@@ -186,8 +202,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn escape_like_neutralises_wildcards() {
-        assert_eq!(escape_like(r"100%_a\b"), r"100\%\_a\\b");
+    fn trigram_query_quotes_literal() {
+        assert_eq!(trigram_query(r#"a"%_"#).as_deref(), Some(r#""a""%_""#));
+        assert_eq!(trigram_query("ёж"), None);
     }
 
     #[test]

@@ -19,7 +19,7 @@ const loaderHooks = registerHooks({
 const { useServerStream, serverUpdateKey } = await import("../src/hooks/useServerStream.ts");
 loaderHooks.deregister();
 
-const serverKey = (server) => ["server", server.ip];
+const serverKey = (server) => ["server", server.id];
 const historyKey = (server) => ["serverData", server.id];
 const playersKey = (server) => ["playerList", server.id];
 
@@ -34,14 +34,14 @@ async function mount(t) {
   const root = createRoot(document.getElementById("root"));
   let state;
 
-  function Detail({ ip }) {
-    state = useServerStream(ip);
+  function Detail({ serverId }) {
+    state = useServerStream(serverId);
     return null;
   }
 
-  function render(ip) {
+  function render(serverId) {
     root.render(createElement(QueryClientProvider, { client: queryClient },
-      createElement(Detail, { key: ip, ip })));
+      createElement(Detail, { key: serverId, serverId })));
   }
 
   t.after(async () => {
@@ -54,7 +54,7 @@ async function mount(t) {
   });
   queryClient.setQueryData(historyKey(first), []);
   queryClient.setQueryData(playersKey(first), []);
-  await act(async () => render(first.ip));
+  await act(async () => render(first.id));
   assert.equal(streams.length, 1);
   await act(async () => streams[0].push(first));
   return { queryClient, render, state: () => state };
@@ -66,7 +66,7 @@ async function reconnect(t) {
   assert.equal(streams.length, 1);
   await act(async () => t.mock.timers.tick(1));
   assert.equal(streams.length, 2);
-  assert.equal(streams[1].ip, first.ip);
+  assert.equal(streams[1].serverId, first.id);
   return streams[1];
 }
 
@@ -87,11 +87,11 @@ test("a buffered frame cannot update caches after navigation cleans up the strea
     flushSync(() => {
       oldStream.push({ ...first, online: 3 });
       queryClient.removeQueries({ queryKey: serverKey(first) });
-      render(second.ip);
+      render(second.id);
     });
     assert.equal(oldStream.signal.aborted, true);
     assert.equal(streams.length, 2);
-    assert.equal(streams[1].ip, second.ip);
+    assert.equal(streams[1].serverId, second.id);
     streams[1].push(second);
   });
 
@@ -171,7 +171,7 @@ test("a reconnect snapshot respects a pending server edit", { timeout: 2000 }, a
   const stream = await reconnect(t);
   const pendingWrite = Promise.withResolvers();
   const mutation = queryClient.getMutationCache().build(queryClient, {
-    mutationKey: serverUpdateKey(first.ip),
+    mutationKey: serverUpdateKey(first.id),
     mutationFn: () => pendingWrite.promise,
   });
   const optimistic = { ...first, is_checked: true };

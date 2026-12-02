@@ -50,7 +50,7 @@ const ShellRoutes = () => {
         <Suspense fallback={<PageFallback />}>
           <Routes>
             <Route path="/" element={<Dashboard />} />
-            <Route path="/server/:ip" element={<ServerDetail />} />
+            <Route path="/server/:serverId" element={<ServerDetail />} />
             <Route path="/stats" element={<Stats />} />
             <Route path="/players" element={<Players />} />
             <Route path="/workers" element={<Workers />} />

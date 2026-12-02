@@ -246,7 +246,7 @@ async fn writer_task(
                 persistence::persist_updated(&state.db, s, &result_id).await
             }
             Some(scan_result::Outcome::Offline(o)) => {
-                persistence::persist_offline(&state.db, &o.ip, &result_id).await
+                persistence::persist_offline(&state.db, &o.ip, o.port, &result_id).await
             }
             None => Ok(None),
         };

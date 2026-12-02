@@ -8,7 +8,7 @@ Build the backend and worker from one Dockerfile with separate runtime targets. 
 
 Build both runtime targets sequentially in one Buildx job so the second target can reuse the first target’s local layers. Both builds import the same registry cache. Export that cache from the backend target because it reaches the common build graph. The additional worker runtime stage is cheap to rebuild.
 
-Install libpq development files in the builder and the shared libpq runtime library in the backend image for Diesel’s PostgreSQL linkage. Use the same Debian release for the builder and runtime bases to satisfy the binaries’ glibc requirements. Windows builds bundle libpq without OpenSSL to avoid an OpenSSL source build and its tooling. Those builds require a PostgreSQL connection that works without libpq TLS.
+Compile the SQLite library with the backend to keep FTS5 available across build targets. Use the same Debian release for the builder and runtime bases to satisfy the binaries’ glibc requirements.
 
 Pin GitHub Actions to immutable commit SHAs. At the time of this record, the pins corresponded to checkout v4.4.0, cache v4.3.0, setup-node v4.4.0, setup-buildx-action v3.12.0, login-action v3.7.0, and build-push-action v6.19.2.
 

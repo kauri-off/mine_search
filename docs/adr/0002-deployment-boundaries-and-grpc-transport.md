@@ -4,9 +4,9 @@ Status: Accepted
 
 ## Database and stack updates
 
-Pin PostgreSQL to a digest and exclude it from application updates. A database major upgrade needs a planned migration because the new server cannot open the prior major version’s data directory. PostgreSQL 18 keeps its versioned data directory under `/var/lib/postgresql`, so Compose mounts the volume at that parent directory. The image applies the `POSTGRES_*` settings upon initialization. Change the role with `ALTER ROLE` on an existing volume and update the application credentials to match.
+Run one backend against a SQLite database on a local filesystem. Bind-mount the database directory so SQLite can create its journal files beside the database. Keep the directory writable by the backend UID and GID. Use the worker Compose profile when the deployment needs a worker.
 
-The backend runs embedded database migrations before listening. Production callers acquire pooled connections through the five-second timeout in `DatabaseWrapper::conn()`. Bounding acquisition keeps an unreachable database from tying up request and result-processing tasks for the operating system’s full connection timeout. Worker results can be retried or replayed after a failed write.
+The backend runs embedded database migrations before listening. Production callers acquire pooled connections through the five-second timeout in `DatabaseWrapper::conn()`. SQLite WAL allows readers and a writer to make progress concurrently. SQLite serializes writers, and worker results can be retried or replayed after a failed write.
 
 Stack updates require an operator to run [the Compose update procedure](../../README.md#updates-and-maintenance). The stack has no container with Docker socket access. The panel links to the operator procedure. The deprecated `api.Api/TriggerUpdate` RPC retains its name and request and response types for old clients and returns `UNIMPLEMENTED` to authenticated callers.
 
