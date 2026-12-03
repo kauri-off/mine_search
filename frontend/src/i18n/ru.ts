@@ -174,7 +174,6 @@ export const ru: Translations = {
     sortOptions: { newest: "Недавно добавленные", players: "Больше игроков", ping: "Низкий пинг", updated: "Недавно обновлённые" },
     exportCsv: "Экспорт CSV",
     exporting: "Экспорт CSV…",
-    exportHint: "В CSV попадут до 100 000 серверов по выбранным фильтрам в порядке убывания ID.",
     exportError: "Не удалось экспортировать серверы в CSV",
   },
   filters: {

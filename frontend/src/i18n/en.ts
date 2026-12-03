@@ -167,7 +167,6 @@ export const en: Translations = {
     sortOptions: { newest: "Recently added", players: "Most players", ping: "Lowest ping", updated: "Recently updated" },
     exportCsv: "Export CSV",
     exporting: "Exporting CSV…",
-    exportHint: "CSV includes up to 100,000 matching servers in descending ID order.",
     exportError: "Could not export servers to CSV",
   },
   filters: {
