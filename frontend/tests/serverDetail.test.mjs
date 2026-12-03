@@ -150,6 +150,24 @@ test("the normal server card can promote the current catalog entry", { timeout: 
   assert.doesNotMatch(document.body.textContent, /Whitelist evidence|Observed permission|Fresh profile/);
 });
 
+test("server detail cannot overwrite a role while Advanced is saving it", { timeout: 5000 }, async (t) => {
+  t.mock.method(serverApi, "fetchPlayerList", async () => ([{
+    id: 8, server_id: first.id, name: "PlayerEight", status: "Regular", last_seen_at: first.updated,
+  }]));
+  const { playerWriteKey } = await import("../src/hooks/useServerStream.ts");
+  const { button, queryClient, flushQueries } = await mount(t);
+  const saving = Promise.withResolvers();
+  const pendingWrite = queryClient.getMutationCache().build(queryClient, {
+    mutationKey: playerWriteKey(first.id), mutationFn: () => saving.promise,
+  });
+  await act(async () => { void pendingWrite.execute(); });
+  await flushQueries();
+  assert.equal(button("Admin").matches(":disabled"), true);
+  await act(async () => saving.resolve());
+  await flushQueries();
+  assert.equal(button("Admin").matches(":disabled"), false);
+});
+
 test("the server summary supports loading, retry, live updates and a route with no samples", { timeout: 5000 }, async (t) => {
   const pending = Promise.withResolvers();
   const fetchSummary = t.mock.method(serverApi, "fetchServerSummary", () => pending.promise);

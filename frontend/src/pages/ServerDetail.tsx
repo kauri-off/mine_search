@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { InfiniteData } from "@tanstack/react-query";
 import { Code } from "@connectrpc/connect";
 import { ArrowLeft } from "lucide-react";
@@ -21,7 +21,7 @@ import { ServerSummaryCard } from "@/components/serverDetail/ServerSummaryCard";
 import { HtmlCard } from "@/components/serverDetail/HtmlCard";
 import { PlayersTable } from "@/components/serverDetail/PlayersTable";
 import { ErrorState, Spinner } from "@/components";
-import { invalidateServerSummary, serverSummaryKey, serverUpdateKey, useServerStream } from "@/hooks/useServerStream";
+import { invalidateServerSummary, playerWriteKey, serverSummaryKey, serverUpdateKey, useServerStream } from "@/hooks/useServerStream";
 
 const OnlineGraph = lazy(() =>
   import("@/components/serverDetail/OnlineGraph").then((m) => ({ default: m.OnlineGraph })),
@@ -125,10 +125,13 @@ const ServerDetailView = ({ id }: { id: number }) => {
 
   const invalidatePlayerQueries = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: ["players"] }),
+    queryClient.invalidateQueries({ queryKey: ["advancedPlayers", id] }),
     invalidateServerSummary(queryClient, serverId!),
   ]);
 
+  const isUpdatingPlayer = useIsMutating({ mutationKey: playerWriteKey(id) }) > 0;
   const updatePlayerMutation = useMutation({
+    mutationKey: playerWriteKey(id),
     mutationFn: (body: UpdatePlayerRequest) => serverApi.updatePlayer(body),
     onMutate: async (body) => {
       await queryClient.cancelQueries({ queryKey: playersKey });
@@ -246,6 +249,7 @@ const ServerDetailView = ({ id }: { id: number }) => {
             players={players.data}
             isLoading={players.isPending}
             isError={players.isError}
+            isUpdatingStatus={isUpdatingPlayer}
             onRetry={() => players.refetch()}
             onUpdateStatus={(id, status) => updatePlayerMutation.mutate({ id, status })}
             onDeletePlayer={(id) => deletePlayerMutation.mutate(id)}

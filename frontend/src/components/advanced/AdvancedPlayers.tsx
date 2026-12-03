@@ -3,7 +3,7 @@ import { Code } from "@connectrpc/connect";
 import { advancedApi, errorCode, serverApi } from "@/api/client";
 import { CopyButton, ErrorState, Spinner, StatusBlock } from "@/components";
 import { PLAYER_STATUSES, PLAYER_STATUS_COLOR } from "@/constants/serverDetail";
-import { invalidateServerSummary } from "@/hooks/useServerStream";
+import { invalidateServerSummary, playerWriteKey } from "@/hooks/useServerStream";
 import { useTranslation } from "@/i18n";
 import type { UpdatePlayerRequest } from "@/types";
 import { absoluteTime, relativeTime } from "@/utils/time";
@@ -17,7 +17,7 @@ export const AdvancedPlayers = ({ serverId }: { serverId: number }) => {
   const a = t.advanced;
   const queryClient = useQueryClient();
   const queryKey = ["advancedPlayers", serverId];
-  const mutationKey = ["advancedPlayerChange", serverId];
+  const mutationKey = playerWriteKey(serverId);
   const isChanging = useIsMutating({ mutationKey }) > 0;
   const players = useQuery({
     queryKey,

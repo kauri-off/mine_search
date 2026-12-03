@@ -9,6 +9,7 @@ const RECONNECT_MS = 2000;
 
 export const serverUpdateKey = (serverId: number) => ["server-update", serverId];
 export const serverSummaryKey = (serverId: number | undefined) => ["serverSummary", serverId];
+export const playerWriteKey = (serverId: number) => ["serverPlayerWrite", serverId];
 
 export async function invalidateServerSummary(queryClient: QueryClient, serverId: number) {
   const queryKey = serverSummaryKey(serverId);
