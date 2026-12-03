@@ -248,7 +248,7 @@ impl CheckResult {
     fn whitelist(&self) -> Whitelist {
         match (self.known.outcome, self.fresh.outcome) {
             (_, Outcome::EnteredPlay) => Whitelist::FreshProfileEntered,
-            (Outcome::EnteredPlay, Outcome::Refused) => Whitelist::ProfileDependent,
+            (Outcome::EnteredPlay, Outcome::Refused) => Whitelist::KnownEnteredFreshRefused,
             _ => Whitelist::Unknown,
         }
     }

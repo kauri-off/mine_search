@@ -575,7 +575,7 @@ async fn advanced_permissions_and_history_stay_independent_of_catalog_updates() 
     let entries = list(state).await.unwrap().entries;
     assert_eq!(
         entries[0].checks[0].whitelist_evidence(),
-        Whitelist::ProfileDependent
+        Whitelist::KnownEnteredFreshRefused
     );
     assert_eq!(entries[0].checks[0].protocol, Some(765));
     assert_eq!(entries[0].version_name, "Synthetic checked version");
