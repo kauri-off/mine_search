@@ -477,7 +477,12 @@ pub async fn list_players(
                     players::observed_permission_level,
                     players::observed_at,
                 ))
-                .order((players::last_seen_at.desc(), players::id.desc()))
+                .order((
+                    players::observed_at.desc(),
+                    players::manual_permission_level.is_not_null().desc(),
+                    players::last_seen_at.desc(),
+                    players::id.desc(),
+                ))
                 .limit(MAX_SERVER_PLAYERS)
                 .load::<(PlayerModel, Option<i32>, Option<i32>, Option<i64>)>(conn)
                 .await
@@ -498,6 +503,7 @@ pub async fn list_players(
                 manual_permission_level: manual.map(|level| level as u32),
                 observed_permission_level: observed.map(|level| level as u32),
                 observed_at: observed_at.map(timestamp),
+                effective_permission_level: manual.or(observed).map(|level| level as u32),
             })
             .collect(),
     })

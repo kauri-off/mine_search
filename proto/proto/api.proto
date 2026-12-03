@@ -304,6 +304,7 @@ message AdvancedPlayer {
   optional uint32 manual_permission_level = 2;
   optional uint32 observed_permission_level = 3;
   optional string observed_at = 4;
+  optional uint32 effective_permission_level = 5;
 }
 
 message AdvancedPermissionRequest {
