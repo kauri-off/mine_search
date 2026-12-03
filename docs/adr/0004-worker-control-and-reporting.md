@@ -10,7 +10,7 @@ The backend owns the catalog database. Each worker opens a bidirectional `Sessio
 
 Persist operator overrides before publishing them in the registry or sending live commands. Serialize registration and edits per worker, and let an edit that has started finish even if the request is cancelled. Only the current session’s sender can update its heartbeat or mark it offline, so an old connection cannot change its replacement’s state. The worker saves a name override locally. An empty or omitted name clears it and the dashboard falls back to the worker ID for display. In the backend’s desired settings, SQL NULL means no override. A present, empty `SetName` means an explicit clear that continues to apply on reconnect.
 
-When editing the worker TOML, abort on a failed read to protect its credentials. Write and sync a temporary file in the same directory, preserve the existing mode, and rename it over the original. If replacement fails, report the error and keep the original file intact. Deployments need a writable directory mount for this replacement. [Migration from a single-file mount](../../README.md#updates-and-maintenance)
+When editing the worker TOML, abort on a failed read to protect its credentials. Write and sync a temporary file in the same directory, preserve the existing mode, and rename it over the original. If replacement fails, report the error and keep the original file intact. Deployments need a writable directory mount for this replacement. [Migration from a single-file mount](../deployment.md#migrate-the-worker-directory)
 
 ## Update targets and discovery filters
 
