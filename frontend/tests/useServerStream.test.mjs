@@ -79,6 +79,7 @@ function relatedQueriesInvalidated(queryClient) {
 test("a buffered frame cannot update caches after navigation cleans up the stream", { timeout: 2000 }, async (t) => {
   const { queryClient, render, state } = await mount(t);
   const oldStream = streams[0];
+  queryClient.setQueryData(playersKey(first), []);
   assert.deepEqual(queryClient.getQueryData(serverKey(first)), first);
   await act(async () => state().startPing());
   assert.equal(state().isPinging, true);
@@ -106,7 +107,7 @@ test("a buffered frame cannot update caches after navigation cleans up the strea
   });
 });
 
-test("an unchanged reconnect snapshot restores the cache and waits for a live update", { timeout: 2000 }, async (t) => {
+test("an unchanged reconnect snapshot reloads the roster and waits for a live update", { timeout: 2000 }, async (t) => {
   const { queryClient, state } = await mount(t);
   await act(async () => state().startPing());
   const stream = await reconnect(t);
@@ -116,7 +117,7 @@ test("an unchanged reconnect snapshot restores the cache and waits for a live up
   await act(async () => stream.push({ ...first }));
   assert.deepEqual(queryClient.getQueryData(serverKey(first)), first);
   assert.equal(state().isPinging, true);
-  assert.deepEqual(relatedQueriesInvalidated(queryClient), [false, false]);
+  assert.deepEqual(relatedQueriesInvalidated(queryClient), [false, true]);
 
   await act(async () => stream.push({ ...first }));
   assert.equal(state().isPinging, false);
@@ -155,7 +156,7 @@ test("a terminal not-found reconnect cancels the active ping fallback", { timeou
 
 test("a changed reconnect snapshot invalidates related queries and completes the ping", { timeout: 2000 }, async (t) => {
   const { queryClient, state } = await mount(t);
-  assert.deepEqual(relatedQueriesInvalidated(queryClient), [false, false]);
+  assert.deepEqual(relatedQueriesInvalidated(queryClient), [false, true]);
   await act(async () => state().startPing());
   const stream = await reconnect(t);
   const changed = { ...first, is_checked: true };
@@ -182,7 +183,7 @@ test("a reconnect snapshot respects a pending server edit", { timeout: 2000 }, a
     await act(async () => stream.push({ ...first }));
     assert.deepEqual(queryClient.getQueryData(serverKey(first)), optimistic);
     assert.equal(state().isPinging, true);
-    assert.deepEqual(relatedQueriesInvalidated(queryClient), [false, false]);
+    assert.deepEqual(relatedQueriesInvalidated(queryClient), [false, true]);
   } finally {
     pendingWrite.resolve();
     await write;

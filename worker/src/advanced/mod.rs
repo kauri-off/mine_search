@@ -5,11 +5,19 @@ use std::{
 
 use anyhow::{Context, bail, ensure};
 use mc_protocol::{packet::UncompressedPacket, ser::deserialize_string_with_max, varint::VarInt};
+use proto::worker::{
+    AdvancedProbeAttempt, AdvancedProbeCompleted, AdvancedProbeFailure,
+    AdvancedProbeOutcome as ProbeOutcome, FRESH_PROBE_PROFILE, KNOWN_PROBE_PROFILE,
+};
 use serde::Deserialize;
 use tokio::{io::AsyncReadExt, net::TcpStream, time::timeout};
 use uuid::Uuid;
 
-use crate::packets::{c2s, decode_frame, read_frame, read_frame_body, s2c};
+use crate::{
+    engine::Engine,
+    packets::{c2s, decode_frame, read_frame, read_frame_body, s2c},
+    report::is_local_error,
+};
 
 mod play_login;
 #[cfg(test)]
@@ -28,52 +36,59 @@ const MAX_LEGACY_PLAY_INFLATED_LEN: usize = 1 << 21;
 const MAX_ADVANCED_INFLATED_LEN: usize = 1 << 23;
 const MAX_ADVANCED_FRAMES_PER_PHASE: usize = 128;
 
+#[derive(Clone, Copy)]
 struct SyntheticProfile {
     name: &'static str,
     uuid: Uuid,
 }
 
 const KNOWN_PROFILE: SyntheticProfile = SyntheticProfile {
-    name: "MineSearchKnown",
+    name: KNOWN_PROBE_PROFILE,
     uuid: Uuid::from_u128(0x1553e2f8_8d66_3c59_9297_b9c9b45c8d06),
 };
 
 const FRESH_PROFILE: SyntheticProfile = SyntheticProfile {
-    name: "MineSearchFresh",
+    name: FRESH_PROBE_PROFILE,
     uuid: Uuid::from_u128(0x31ac7755_b384_3286_84f4_524147335052),
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalProbeResult {
-    pub version: String,
-    pub protocol: i32,
-    /// Uses the reserved synthetic profile MineSearchKnown.
-    pub known_profile: LocalProbeAttempt,
-    /// Uses the reserved synthetic profile MineSearchFresh.
-    pub fresh_profile: LocalProbeAttempt,
+#[derive(Clone, Copy)]
+pub(crate) struct ProbeProfiles {
+    known: bool,
+    fresh: bool,
+}
+
+impl ProbeProfiles {
+    pub(crate) const ALL: Self = Self {
+        known: true,
+        fresh: true,
+    };
+
+    pub(crate) fn from_names(names: &[String]) -> Self {
+        Self {
+            known: names.iter().any(|name| name == KNOWN_PROFILE.name),
+            fresh: names.iter().any(|name| name == FRESH_PROFILE.name),
+        }
+    }
+
+    pub(crate) fn is_empty(self) -> bool {
+        !self.known && !self.fresh
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LocalProbeAttempt {
-    pub outcome: LocalProbeOutcome,
-    /// The observed permission level of this synthetic player, when available.
-    pub permission_level: Option<u8>,
+struct ProbeAttempt {
+    outcome: ProbeOutcome,
+    permission_level: Option<u8>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LocalProbeOutcome {
-    /// The server sent the Play login packet for the synthetic player.
-    EnteredPlay,
-    /// The server sent a disconnect before Play admission.
-    Refused,
-    /// The server requested login encryption.
-    AuthenticationRequired,
-    /// The strongest admission evidence was a matching Login Success profile.
-    ProfileOnly,
-    /// The attempt ended without a usable login or Play response.
-    Unavailable,
-    /// The advertised protocol or a required exchange is unsupported.
-    Unsupported,
+impl From<ProbeAttempt> for AdvancedProbeAttempt {
+    fn from(attempt: ProbeAttempt) -> Self {
+        Self {
+            outcome: attempt.outcome as i32,
+            permission_level: attempt.permission_level.map(u32::from),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -87,34 +102,72 @@ struct StatusVersion {
     protocol: i32,
 }
 
-/// Runs the Advanced probe on the loopback interface for local development.
-pub async fn probe_local(port: u16) -> anyhow::Result<LocalProbeResult> {
-    probe_configured_target(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)).await
+pub(crate) async fn check(
+    engine: &Engine,
+    ip: &str,
+    port: i32,
+    profiles: ProbeProfiles,
+) -> Result<AdvancedProbeCompleted, AdvancedProbeFailure> {
+    let addr: Ipv4Addr = ip
+        .parse()
+        .map_err(|_| AdvancedProbeFailure::TargetRejected)?;
+    let port = engine
+        .admit_target(ip, port)
+        .ok_or(AdvancedProbeFailure::TargetRejected)?;
+    probe_target(
+        SocketAddrV4::new(addr, port),
+        || !engine.excludes(addr),
+        profiles,
+    )
+    .await
 }
 
-/// Runs the Advanced probe on an IPv4 target explicitly provisioned by the deployer.
-pub async fn probe_configured_target(target: SocketAddrV4) -> anyhow::Result<LocalProbeResult> {
-    ensure!(target.port() != 0, "probe target port must be nonzero");
-    let status = timeout(STATUS_TIMEOUT, read_status(target))
-        .await
-        .context("Advanced status request timed out")??;
-    let (known_profile, fresh_profile) = match Protocol::for_number(status.protocol) {
-        Some(protocol) => {
-            let known = probe_profile(target, &protocol, KNOWN_PROFILE).await;
-            let fresh = probe_profile(target, &protocol, FRESH_PROFILE).await;
-            (known, fresh)
-        }
-        None => {
-            let unsupported = LocalProbeAttempt {
-                outcome: LocalProbeOutcome::Unsupported,
+async fn probe_target(
+    target: SocketAddrV4,
+    allowed: impl Fn() -> bool,
+    profiles: ProbeProfiles,
+) -> Result<AdvancedProbeCompleted, AdvancedProbeFailure> {
+    if profiles.is_empty() {
+        return Ok(AdvancedProbeCompleted::default());
+    }
+    let status = match timeout(STATUS_TIMEOUT, read_status(target)).await {
+        Ok(Ok(status)) => status,
+        Ok(Err(error)) if is_local_error(&error) => return Err(AdvancedProbeFailure::WorkerError),
+        _ => {
+            let unavailable = AdvancedProbeAttempt {
+                outcome: ProbeOutcome::Unavailable as i32,
                 permission_level: None,
             };
-            (unsupported, unsupported)
+            return Ok(AdvancedProbeCompleted {
+                known_profile: profiles.known.then_some(unavailable),
+                fresh_profile: profiles.fresh.then_some(unavailable),
+                ..Default::default()
+            });
         }
     };
-    Ok(LocalProbeResult {
-        version: status.name,
-        protocol: status.protocol,
+    let protocol = Protocol::for_number(status.protocol);
+    let attempt = async |profile| match &protocol {
+        Some(protocol) if allowed() => Ok(probe_profile(target, protocol, profile).await.into()),
+        Some(_) => Err(AdvancedProbeFailure::TargetRejected),
+        None => Ok(ProbeAttempt {
+            outcome: ProbeOutcome::Unsupported,
+            permission_level: None,
+        }
+        .into()),
+    };
+    let known_profile = if profiles.known {
+        Some(attempt(KNOWN_PROFILE).await?)
+    } else {
+        None
+    };
+    let fresh_profile = if profiles.fresh {
+        Some(attempt(FRESH_PROFILE).await?)
+    } else {
+        None
+    };
+    Ok(AdvancedProbeCompleted {
+        version_name: Some(status.name),
+        protocol: Some(status.protocol),
         known_profile,
         fresh_profile,
     })
@@ -173,9 +226,9 @@ async fn probe_profile(
     target: SocketAddrV4,
     protocol: &Protocol,
     profile: SyntheticProfile,
-) -> LocalProbeAttempt {
-    let mut attempt = LocalProbeAttempt {
-        outcome: LocalProbeOutcome::Unavailable,
+) -> ProbeAttempt {
+    let mut attempt = ProbeAttempt {
+        outcome: ProbeOutcome::Unavailable,
         permission_level: None,
     };
     let _ = timeout(
@@ -190,7 +243,7 @@ async fn run_attempt(
     target: SocketAddrV4,
     protocol: &Protocol,
     profile: SyntheticProfile,
-    attempt: &mut LocalProbeAttempt,
+    attempt: &mut ProbeAttempt,
 ) -> anyhow::Result<()> {
     let mut stream = TcpStream::connect(target).await?;
     send_handshake(&mut stream, target, protocol.number, 2).await?;
@@ -204,7 +257,7 @@ async fn run_attempt(
 
     let mut threshold = None;
     attempt.outcome = read_login(&mut stream, protocol, profile, &mut threshold).await?;
-    if attempt.outcome != LocalProbeOutcome::ProfileOnly {
+    if attempt.outcome != ProbeOutcome::ProfileOnly {
         return Ok(());
     }
 
@@ -234,11 +287,11 @@ async fn run_attempt(
                 }
                 ConfigurationAction::Disconnect => {
                     validate_disconnect(protocol.number >= 765, &packet.payload)?;
-                    attempt.outcome = LocalProbeOutcome::Refused;
+                    attempt.outcome = ProbeOutcome::Refused;
                     return Ok(());
                 }
                 ConfigurationAction::Unsupported => {
-                    attempt.outcome = LocalProbeOutcome::Unsupported;
+                    attempt.outcome = ProbeOutcome::Unsupported;
                     return Ok(());
                 }
             }
@@ -254,7 +307,7 @@ async fn read_login(
     protocol: &Protocol,
     profile: SyntheticProfile,
     threshold: &mut Option<i32>,
-) -> anyhow::Result<LocalProbeOutcome> {
+) -> anyhow::Result<ProbeOutcome> {
     let mut packet = decode_frame(&read_frame(stream).await?, None)?;
     if protocol.compression && packet.packet_id == s2c::SetCompression::PACKET_ID {
         let compression: s2c::SetCompression = packet.deserialize_payload()?;
@@ -265,17 +318,17 @@ async fn read_login(
     match packet.packet_id {
         s2c::LoginDisconnect::PACKET_ID => {
             validate_disconnect(false, &packet.payload)?;
-            Ok(LocalProbeOutcome::Refused)
+            Ok(ProbeOutcome::Refused)
         }
         s2c::EncryptionRequest::PACKET_ID => encryption_outcome(protocol.number, &packet.payload),
         s2c::LoginFinished::PACKET_ID => {
             Ok(if protocol.profile.matches(&packet.payload, profile)? {
-                LocalProbeOutcome::ProfileOnly
+                ProbeOutcome::ProfileOnly
             } else {
-                LocalProbeOutcome::Unsupported
+                ProbeOutcome::Unsupported
             })
         }
-        _ => Ok(LocalProbeOutcome::Unsupported),
+        _ => Ok(ProbeOutcome::Unsupported),
     }
 }
 
@@ -290,10 +343,10 @@ fn validate_disconnect(nbt: bool, mut payload: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn encryption_outcome(protocol: i32, mut payload: &[u8]) -> anyhow::Result<LocalProbeOutcome> {
+fn encryption_outcome(protocol: i32, mut payload: &[u8]) -> anyhow::Result<ProbeOutcome> {
     ensure!(!payload.is_empty(), "empty encryption request");
     if protocol < 766 {
-        return Ok(LocalProbeOutcome::AuthenticationRequired);
+        return Ok(ProbeOutcome::AuthenticationRequired);
     }
 
     deserialize_string_with_max(&mut payload, 20)?;
@@ -305,8 +358,8 @@ fn encryption_outcome(protocol: i32, mut payload: &[u8]) -> anyhow::Result<Local
             .context("truncated encryption request")?;
     }
     match payload {
-        [0] => Ok(LocalProbeOutcome::Unsupported),
-        [1] => Ok(LocalProbeOutcome::AuthenticationRequired),
+        [0] => Ok(ProbeOutcome::Unsupported),
+        [1] => Ok(ProbeOutcome::AuthenticationRequired),
         _ => anyhow::bail!("invalid authentication flag"),
     }
 }
@@ -315,7 +368,7 @@ async fn observe_play(
     stream: &mut TcpStream,
     threshold: Option<i32>,
     protocol: &Protocol,
-    attempt: &mut LocalProbeAttempt,
+    attempt: &mut ProbeAttempt,
 ) -> anyhow::Result<()> {
     let packets = protocol.play;
     let max_inflated_len = if protocol.number <= 754 {
@@ -329,19 +382,19 @@ async fn observe_play(
         if packet.packet_id == packets.disconnect {
             if own_entity_id.is_none() {
                 validate_disconnect(protocol.number >= 765, &packet.payload)?;
-                attempt.outcome = LocalProbeOutcome::Refused;
+                attempt.outcome = ProbeOutcome::Refused;
             }
             return Ok(());
         }
         if Some(packet.packet_id) == packets.reconfigure {
             if own_entity_id.is_none() {
-                attempt.outcome = LocalProbeOutcome::Unsupported;
+                attempt.outcome = ProbeOutcome::Unsupported;
             }
             return Ok(());
         }
         if packet.packet_id == packets.join && own_entity_id.is_none() {
             own_entity_id = Some(packets.login.entity_id(&packet.payload)?);
-            attempt.outcome = LocalProbeOutcome::EnteredPlay;
+            attempt.outcome = ProbeOutcome::EnteredPlay;
             if packets.entity_event.is_none() {
                 return Ok(());
             }

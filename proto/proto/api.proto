@@ -22,18 +22,12 @@ service Api {
   rpc OverwriteServer(OverwriteServerRequest) returns (Empty);
   rpc DeleteServer(ServerDeleteRequest) returns (Empty);
   rpc PingServer(PingServerRequest) returns (Empty);
+  rpc PingServerAdvanced(AdvancedPingRequest) returns (Empty);
+  rpc RefreshProbePermissions(RefreshProbePermissionsRequest) returns (RefreshProbePermissionsResponse);
   rpc AddTarget(AddAddrRequest) returns (Empty);
   rpc AddTargetList(AddTargetListRequest) returns (Empty);
   rpc GetServerSummary(ServerSummaryRequest) returns (ServerSummary);
   rpc ExportServers(ExportServersRequest) returns (stream ExportChunk);
-
-  rpc ListAdvanced(Empty) returns (AdvancedQueue);
-  rpc PromoteToAdvanced(AdvancedServerRequest) returns (Empty);
-  rpc RemoveFromAdvanced(AdvancedServerRequest) returns (Empty);
-  rpc RegisterAdvancedStand(AdvancedStandRequest) returns (Empty);
-  rpc RunAdvancedChecks(AdvancedRunRequest) returns (AdvancedRunResponse);
-  rpc ListAdvancedPlayers(AdvancedServerRequest) returns (AdvancedPlayerList);
-  rpc SetAdvancedPlayerPermission(AdvancedPermissionRequest) returns (Empty);
 
   rpc ListPlayers(PlayerListRequest) returns (PlayerListResponse);
   rpc SearchPlayers(PlayerSearchRequest) returns (PlayerSearchResponse);
@@ -138,6 +132,9 @@ message ServerInfo {
   string created = 18;
   int32 port = 19;
   optional worker.LoaderEvidence loader_evidence = 20;
+  int64 address_revision = 21;
+  bool advanced_ping_update = 22;
+  bool probe_permissions_update = 23;
 }
 
 message ServerListResponse {
@@ -179,6 +176,7 @@ message ServerSummary {
   optional string last_sample_at = 7;
   int64 known_players = 8;
   int64 admin_players = 9;
+  AdvancedPingEvidence advanced_ping = 10;
 }
 
 message ExportServersRequest {
@@ -250,67 +248,26 @@ enum AdvancedWhitelistEvidence {
   ADVANCED_WHITELIST_EVIDENCE_FRESH_PROFILE_ENTERED = 2;
 }
 
-message AdvancedQueue {
-  repeated AdvancedEntry entries = 1;
-  repeated uint32 development_ports = 2;
-}
-
-message AdvancedEntry {
+message AdvancedPingRequest {
   int32 server_id = 1;
-  string ip = 2;
-  int32 port = 3;
-  string version_name = 4;
-  bool can_run = 5;
-  repeated AdvancedCheck checks = 6;
-  bool development_only = 7;
+  string worker_id = 2;
 }
 
-message AdvancedCheck {
-  string checked_at = 1;
-  optional int32 protocol = 2;
-  AdvancedLoginOutcome known_profile = 3;
-  AdvancedLoginOutcome fresh_profile = 4;
-  AdvancedWhitelistEvidence whitelist_evidence = 5;
-}
-
-message AdvancedServerRequest {
+message RefreshProbePermissionsRequest {
   int32 server_id = 1;
+  string worker_id = 2;
+  repeated string names = 3;
+  int64 address_revision = 4;
 }
 
-message AdvancedStandRequest {
-  uint32 port = 1;
+message RefreshProbePermissionsResponse {
+  uint32 observed_profiles = 1;
+  uint32 attempted_profiles = 2;
 }
 
-message AdvancedRunRequest {
-  repeated int32 server_ids = 1;
-}
-
-message AdvancedRunResponse {
-  AdvancedQueue queue = 1;
-  repeated AdvancedRunFailure failures = 2;
-}
-
-message AdvancedRunFailure {
-  int32 server_id = 1;
-  string message = 2;
-}
-
-message AdvancedPlayerList {
-  repeated AdvancedPlayer players = 1;
-}
-
-message AdvancedPlayer {
-  Player player = 1;
-  optional uint32 manual_permission_level = 2;
-  optional uint32 observed_permission_level = 3;
-  optional string observed_at = 4;
-  optional uint32 effective_permission_level = 5;
-}
-
-message AdvancedPermissionRequest {
-  int32 server_id = 1;
-  int32 player_id = 2;
-  optional uint32 manual_permission_level = 3;
+message AdvancedPingEvidence {
+  AdvancedLoginOutcome vanilla_entry = 1;
+  AdvancedWhitelistEvidence whitelist_evidence = 2;
 }
 
 message PlayerListRequest {
@@ -324,8 +281,15 @@ message Player {
   PlayerStatus status = 4;
   string last_seen_at = 5;
 }
+message ProbeProfile {
+  string name = 1;
+  optional uint32 permission_level = 2;
+  string observed_at = 3;
+}
+
 message PlayerListResponse {
   repeated Player players = 1;
+  repeated ProbeProfile probe_profiles = 2;
 }
 
 message PlayerSearchRequest {
@@ -365,6 +329,8 @@ message WorkerInfo {
   int64 last_seen_unix = 4;
   worker.WorkerConfig config = 5;
   worker.WorkerMetrics metrics = 6;
+  bool supports_advanced_checks = 7;
+  bool supports_permission_refresh = 8;
 }
 
 message WorkerList {

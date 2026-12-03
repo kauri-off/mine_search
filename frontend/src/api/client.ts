@@ -2,7 +2,7 @@ import { createClient, type Interceptor, ConnectError, Code } from "@connectrpc/
 import { createGrpcWebTransport } from "@connectrpc/connect-web";
 import { Api, ServerSort } from "@/gen/api_pb";
 import { PlayerStatus as PbPlayerStatus, JoinStatus as PbJoinStatus } from "@/gen/api_pb";
-import type { Player, WorkerInfo } from "@/gen/api_pb";
+import type { Player, RefreshProbePermissionsRequest, WorkerInfo } from "@/gen/api_pb";
 import { Control } from "@/gen/worker_pb";
 import type { ServerFilter, DiscoveryFilter } from "@/gen/worker_pb";
 import { EMPTY_FILTER, type ServerFilterValue, type ServerSortOption } from "@/constants/dashboardFilters";
@@ -148,6 +148,7 @@ const toServerInfo = (s: PbServerInfo): ServerInfoResponse => ({
   is_crashed: s.isCrashed,
   requires_mods: s.requiresMods,
   loader_evidence: s.loaderEvidence,
+  address_revision: s.addressRevision,
   favicon: u(s.favicon),
   ping: s.ping === undefined ? null : s.ping,
 });
@@ -202,16 +203,16 @@ export const serverApi = {
   streamServerExport: (filters: ServerFilterValue, signal: AbortSignal) =>
     client.exportServers({ filters: toCatalogFilters(filters) }, { signal }),
 
-  fetchServerInfo: async (serverId: number): Promise<ServerInfoResponse> => {
-    return toServerInfo(await client.getServerInfo({ serverId }));
+  fetchServerInfo: async (serverId: number, signal?: AbortSignal): Promise<ServerInfoResponse> => {
+    return toServerInfo(await client.getServerInfo({ serverId }, { signal }));
   },
 
   streamServerInfo: async function* (
     serverId: number,
     signal: AbortSignal,
-  ): AsyncGenerator<ServerInfoResponse> {
+  ): AsyncGenerator<ServerInfoResponse & { advancedPingUpdate: boolean; probePermissionsUpdate: boolean }> {
     for await (const s of client.streamServerInfo({ serverId }, { signal })) {
-      yield toServerInfo(s);
+      yield { ...toServerInfo(s), advancedPingUpdate: s.advancedPingUpdate, probePermissionsUpdate: s.probePermissionsUpdate };
     }
   },
 
@@ -246,9 +247,9 @@ export const serverApi = {
 
   deleteServer: (body: ServerDeleteRequest) => client.deleteServer({ id: body.id }),
 
-  fetchPlayerList: async (body: PlayerListRequest, signal?: AbortSignal): Promise<PlayerResponse[]> => {
+  fetchPlayerList: async (body: PlayerListRequest, signal?: AbortSignal) => {
     const res = await client.listPlayers({ serverId: body.server_id }, { signal });
-    return res.players.map(toPlayerInfo);
+    return { players: res.players.map(toPlayerInfo), probeProfiles: res.probeProfiles };
   },
 
   updatePlayer: (body: UpdatePlayerRequest) =>
@@ -285,6 +286,12 @@ export const serverApi = {
       workerId: body.worker_id,
     }),
 
+  pingServerAdvanced: (serverId: number, workerId: string) =>
+    client.pingServerAdvanced({ serverId, workerId }),
+
+  refreshProbePermissions: (request: Omit<RefreshProbePermissionsRequest, "$typeName">) =>
+    client.refreshProbePermissions(request),
+
   searchPlayers: async (body: PlayerSearchRequest): Promise<PlayerSearchResponse[]> => {
     const res = await client.searchPlayers({
       limit: BigInt(body.limit),
@@ -304,21 +311,6 @@ export const serverApi = {
       licensed: p.licensed,
     }));
   },
-};
-
-export const advancedApi = {
-  list: (signal: AbortSignal) => client.listAdvanced({}, { signal }),
-  promote: (serverId: number) => client.promoteToAdvanced({ serverId }),
-  remove: (serverId: number) => client.removeFromAdvanced({ serverId }),
-  registerStand: (port: number) => client.registerAdvancedStand({ port }),
-  run: (serverIds: number[]) => client.runAdvancedChecks({ serverIds }),
-  listPlayers: async (serverId: number, signal: AbortSignal) => {
-    const { players } = await client.listAdvancedPlayers({ serverId }, { signal });
-    return players.flatMap(({ player, manualPermissionLevel, observedPermissionLevel, observedAt }) =>
-      player ? [{ player: toPlayerInfo(player), manualPermissionLevel, observedPermissionLevel, observedAt }] : []);
-  },
-  setPermission: (serverId: number, playerId: number, manualPermissionLevel?: number) =>
-    client.setAdvancedPlayerPermission({ serverId, playerId, manualPermissionLevel }),
 };
 
 export interface WorkerConfigInput {

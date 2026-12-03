@@ -1,239 +1,80 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    net::{Ipv4Addr, SocketAddrV4},
-    time::Duration,
+    net::SocketAddrV4,
+    sync::atomic::{AtomicI64, Ordering},
 };
 
 use diesel::{
-    dsl::exists,
     prelude::*,
-    result::DatabaseErrorKind,
-    sql_types::{BigInt, Integer, Nullable},
+    sql_types::{BigInt, Integer, Nullable, Text},
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
-use proto::api::{
-    AdvancedCheck, AdvancedEntry, AdvancedLoginOutcome as Outcome, AdvancedPermissionRequest,
-    AdvancedPlayer, AdvancedPlayerList, AdvancedQueue, AdvancedRunFailure, AdvancedRunResponse,
-    AdvancedWhitelistEvidence as Whitelist,
+use proto::{
+    api::{
+        AdvancedLoginOutcome as Outcome, AdvancedPingEvidence,
+        AdvancedWhitelistEvidence as Whitelist, RefreshProbePermissionsRequest,
+        RefreshProbePermissionsResponse,
+    },
+    worker::{
+        AdvancedProbeAttempt, AdvancedProbeFailure, AdvancedProbeOutcome, AdvancedProbeResult,
+        FRESH_PROBE_PROFILE, KNOWN_PROBE_PROFILE, advanced_probe_result::Result as ProbeResult,
+    },
 };
 use tonic::Status;
-use worker::advanced::{LocalProbeAttempt, LocalProbeOutcome, probe_configured_target};
+use worker::{is_probeable_ip, valid_port};
 
-use super::{
-    conn,
-    convert::{player_info, timestamp},
-    db_err,
-    players::MAX_SERVER_PLAYERS,
-    require_affected,
-};
+use super::{conn, db_err, players::MAX_SERVER_PLAYERS};
 use crate::{
     database::{DatabaseWrapper, SqliteDb},
-    models::players::PlayerModel,
     persistence::now_micros,
-    sanitize::{MAX_VERSION_CHARS, clean_text},
-    schema::{advanced_checks, advanced_queue, players, servers},
+    sanitize::{MAX_PLAYER_NAME_CHARS, MAX_VERSION_CHARS, clean_text},
+    schema::servers,
     state::AppState,
 };
 
-const MAX_BATCH: usize = 4;
-const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
-const KNOWN_PROFILE: &str = "MineSearchKnown";
-const FRESH_PROFILE: &str = "MineSearchFresh";
-
-fn configured_target(state: &AppState, ip: &str, port: i32) -> Option<SocketAddrV4> {
-    let candidate = SocketAddrV4::new(ip.parse().ok()?, u16::try_from(port).ok()?);
-    state
-        .advanced
-        .config
-        .allowed_targets
-        .get(&candidate)
-        .copied()
-}
-
-#[derive(Queryable)]
-struct CheckRow {
-    checked_at: i64,
-    protocol: Option<i32>,
-    known_profile: i32,
-    fresh_profile: i32,
-    whitelist_evidence: i32,
-}
-
-impl From<CheckRow> for AdvancedCheck {
-    fn from(row: CheckRow) -> Self {
-        Self {
-            checked_at: timestamp(row.checked_at),
-            protocol: row.protocol,
-            known_profile: row.known_profile,
-            fresh_profile: row.fresh_profile,
-            whitelist_evidence: row.whitelist_evidence,
-        }
-    }
-}
-
-pub async fn list(state: &AppState) -> Result<AdvancedQueue, Status> {
-    let mut conn = conn(&state.db).await?;
-    let rows = advanced_queue::table
-        .inner_join(servers::table)
-        .left_join(advanced_checks::table)
-        .select((
-            servers::id,
-            servers::ip,
-            servers::port,
-            servers::version_name,
-            servers::development_only,
-            advanced_queue::version_name,
-            (
-                advanced_checks::checked_at,
-                advanced_checks::protocol,
-                advanced_checks::known_profile,
-                advanced_checks::fresh_profile,
-                advanced_checks::whitelist_evidence,
-            )
-                .nullable(),
-        ))
-        .order((servers::id.asc(), advanced_checks::id.desc()))
-        .load::<(
-            i32,
-            String,
-            i32,
-            String,
-            bool,
-            Option<String>,
-            Option<CheckRow>,
-        )>(&mut conn)
-        .await
-        .map_err(|error| db_err("list Advanced entries", error))?;
-
-    let mut entries: Vec<AdvancedEntry> = Vec::new();
-    for (server_id, ip, port, catalog_version, development_only, checked_version, check) in rows {
-        if entries
-            .last()
-            .is_none_or(|entry| entry.server_id != server_id)
-        {
-            entries.push(AdvancedEntry {
-                server_id,
-                can_run: configured_target(state, &ip, port).is_some(),
-                ip,
-                port,
-                version_name: checked_version.unwrap_or(catalog_version),
-                checks: Vec::new(),
-                development_only,
-            });
-        }
-        if let Some(check) = check {
-            entries.last_mut().unwrap().checks.push(check.into());
-        }
-    }
-
-    Ok(AdvancedQueue {
-        entries,
-        development_ports: state
-            .advanced
-            .config
-            .allowed_targets
-            .iter()
-            .filter(|target| *target.ip() == Ipv4Addr::LOCALHOST)
-            .map(|target| u32::from(target.port()))
-            .collect(),
-    })
-}
-
-async fn enroll(conn: &mut SqliteDb, server_id: i32) -> QueryResult<()> {
-    diesel::insert_into(advanced_queue::table)
-        .values(advanced_queue::server_id.eq(server_id))
-        .on_conflict(advanced_queue::server_id)
-        .do_nothing()
-        .execute(conn)
-        .await?;
-    Ok(())
-}
-
-pub async fn promote(db: &DatabaseWrapper, server_id: i32) -> Result<(), Status> {
-    let mut conn = conn(db).await?;
-    enroll(&mut conn, server_id)
-        .await
-        .map_err(|error| match error {
-            diesel::result::Error::DatabaseError(DatabaseErrorKind::ForeignKeyViolation, _) => {
-                Status::not_found("server not found")
-            }
-            _ => db_err("promote to Advanced", error),
-        })
-}
-
-pub async fn remove(db: &DatabaseWrapper, server_id: i32) -> Result<(), Status> {
-    diesel::delete(advanced_queue::table.filter(advanced_queue::server_id.eq(server_id)))
-        .execute(&mut conn(db).await?)
-        .await
-        .map_err(|error| db_err("remove from Advanced", error))?;
-    Ok(())
-}
-
-pub async fn register_stand(state: &AppState, port: u32) -> Result<(), Status> {
-    let port = u16::try_from(port)
-        .ok()
-        .filter(|&port| port != 0)
-        .ok_or_else(|| Status::invalid_argument("port out of range"))?;
-    let target = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
-    if !state.advanced.config.allowed_targets.contains(&target) {
-        return Err(Status::failed_precondition(
-            "development port is not configured for Advanced",
-        ));
-    }
-
-    let mut conn = conn(&state.db).await?;
-    conn.transaction::<_, diesel::result::Error, _>(async |conn| {
-        let ip = "127.0.0.1";
-        let port = i32::from(port);
-        let now = now_micros();
-        diesel::insert_into(servers::table)
-            .values((
-                servers::ip.eq(ip),
-                servers::port.eq(port),
-                servers::version_name.eq(""),
-                servers::protocol.eq(0),
-                servers::description.eq("null"),
-                servers::is_online_mode.eq(false),
-                servers::is_online.eq(false),
-                servers::created_at.eq(now),
-                servers::updated_at.eq(now),
-                servers::requires_mods.eq(false),
-                servers::development_only.eq(true),
-            ))
-            .on_conflict((servers::ip, servers::port))
-            .do_nothing()
-            .execute(conn)
-            .await?;
-        let server_id = servers::table
-            .filter(servers::ip.eq(ip).and(servers::port.eq(port)))
-            .select(servers::id)
-            .first(conn)
-            .await?;
-        enroll(conn, server_id).await
-    })
-    .await
-    .map_err(|error| db_err("register Advanced development stand", error))
-}
-
 struct Observation {
     outcome: Outcome,
-    permission: Option<u8>,
+    permission: Option<i32>,
 }
 
-impl From<LocalProbeAttempt> for Observation {
-    fn from(attempt: LocalProbeAttempt) -> Self {
-        let outcome = match attempt.outcome {
-            LocalProbeOutcome::EnteredPlay => Outcome::EnteredPlay,
-            LocalProbeOutcome::Refused => Outcome::Refused,
-            LocalProbeOutcome::AuthenticationRequired => Outcome::AuthenticationRequired,
-            LocalProbeOutcome::ProfileOnly => Outcome::ProfileOnly,
-            LocalProbeOutcome::Unavailable => Outcome::Unavailable,
-            LocalProbeOutcome::Unsupported => Outcome::Unsupported,
-        };
-        Self {
-            outcome,
-            permission: attempt.permission_level,
+fn invalid_worker_result() -> Status {
+    Status::data_loss("worker returned an invalid Advanced result")
+}
+
+fn worker_failure(failure: i32) -> Status {
+    match AdvancedProbeFailure::try_from(failure) {
+        Ok(AdvancedProbeFailure::TargetRejected) => {
+            Status::failed_precondition("selected worker does not allow this target")
         }
+        Ok(AdvancedProbeFailure::Busy) => Status::unavailable("selected worker is busy"),
+        Ok(AdvancedProbeFailure::WorkerError) => {
+            Status::unavailable("worker could not perform the Advanced probe")
+        }
+        _ => invalid_worker_result(),
+    }
+}
+
+impl TryFrom<AdvancedProbeAttempt> for Observation {
+    type Error = Status;
+
+    fn try_from(attempt: AdvancedProbeAttempt) -> Result<Self, Status> {
+        let outcome = match attempt.outcome() {
+            AdvancedProbeOutcome::EnteredPlay => Outcome::EnteredPlay,
+            AdvancedProbeOutcome::Refused => Outcome::Refused,
+            AdvancedProbeOutcome::AuthenticationRequired => Outcome::AuthenticationRequired,
+            AdvancedProbeOutcome::ProfileOnly => Outcome::ProfileOnly,
+            AdvancedProbeOutcome::Unavailable => Outcome::Unavailable,
+            AdvancedProbeOutcome::Unsupported => Outcome::Unsupported,
+            AdvancedProbeOutcome::Unspecified => return Err(invalid_worker_result()),
+        };
+        let permission = match attempt.permission_level {
+            Some(level @ 0..=4) if outcome == Outcome::EnteredPlay => Some(level as i32),
+            None => None,
+            _ => return Err(invalid_worker_result()),
+        };
+        Ok(Self {
+            outcome,
+            permission,
+        })
     }
 }
 
@@ -254,118 +95,119 @@ impl CheckResult {
     }
 }
 
-async fn probe(target: SocketAddrV4) -> CheckResult {
-    match tokio::time::timeout(PROBE_TIMEOUT, probe_configured_target(target)).await {
-        Ok(Ok(result)) => CheckResult {
-            version_name: Some(clean_text(&result.version, MAX_VERSION_CHARS))
-                .filter(|version| !version.is_empty()),
-            protocol: Some(result.protocol),
-            known: result.known_profile.into(),
-            fresh: result.fresh_profile.into(),
-        },
-        _ => CheckResult {
-            version_name: None,
-            protocol: None,
-            known: Observation {
-                outcome: Outcome::Unavailable,
-                permission: None,
-            },
-            fresh: Observation {
-                outcome: Outcome::Unavailable,
-                permission: None,
-            },
-        },
+impl TryFrom<AdvancedProbeResult> for CheckResult {
+    type Error = Status;
+
+    fn try_from(reply: AdvancedProbeResult) -> Result<Self, Status> {
+        match reply.result {
+            Some(ProbeResult::Completed(result)) => Ok(Self {
+                version_name: result
+                    .version_name
+                    .map(|name| clean_text(&name, MAX_VERSION_CHARS))
+                    .filter(|name| !name.is_empty()),
+                protocol: result.protocol,
+                known: result
+                    .known_profile
+                    .ok_or_else(invalid_worker_result)?
+                    .try_into()?,
+                fresh: result
+                    .fresh_profile
+                    .ok_or_else(invalid_worker_result)?
+                    .try_into()?,
+            }),
+            Some(ProbeResult::Failure(failure)) => Err(worker_failure(failure)),
+            _ => Err(invalid_worker_result()),
+        }
     }
 }
 
 struct RunTarget {
     server_id: i32,
-    enrollment_id: i64,
-    addr: SocketAddrV4,
+    address_revision: i64,
+    ip: String,
+    port: i32,
 }
 
-async fn run_targets(
-    state: &AppState,
-    server_ids: Vec<i32>,
-) -> Result<(Vec<RunTarget>, Vec<AdvancedRunFailure>), Status> {
-    if server_ids.is_empty() || server_ids.len() > MAX_BATCH {
-        return Err(Status::invalid_argument(format!(
-            "select between 1 and {MAX_BATCH} Advanced servers"
-        )));
+impl RunTarget {
+    fn probe_addr(&self) -> Result<SocketAddrV4, Status> {
+        let ineligible =
+            || Status::failed_precondition("server address is ineligible for Advanced probes");
+        if !is_probeable_ip(&self.ip) {
+            return Err(ineligible());
+        }
+        Ok(SocketAddrV4::new(
+            self.ip.parse().map_err(|_| ineligible())?,
+            valid_port(self.port).ok_or_else(ineligible)?,
+        ))
     }
-    let ids: BTreeSet<_> = server_ids.into_iter().collect();
-    let mut conn = conn(&state.db).await?;
-    let rows = advanced_queue::table
-        .inner_join(servers::table)
-        .filter(servers::id.eq_any(&ids))
-        .select((servers::id, advanced_queue::id, servers::ip, servers::port))
-        .load::<(i32, i64, String, i32)>(&mut conn)
+}
+
+fn address_changed() -> Status {
+    Status::aborted("server was deleted or its address changed")
+}
+
+fn probe_started_at() -> i64 {
+    static LAST_START: AtomicI64 = AtomicI64::new(0);
+    let now = now_micros();
+    let next = |previous| now.max(previous + 1);
+    let previous = LAST_START
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |previous| {
+            Some(next(previous))
+        })
+        .expect("probe start always advances");
+    next(previous)
+}
+
+async fn load_target(db: &DatabaseWrapper, server_id: i32) -> Result<RunTarget, Status> {
+    let (ip, port, address_revision) = servers::table
+        .find(server_id)
+        .select((servers::ip, servers::port, servers::address_revision))
+        .first::<(String, i32, i64)>(&mut conn(db).await?)
         .await
-        .map_err(|error| db_err("load Advanced check targets", error))?;
-
-    let rows: BTreeMap<_, _> = rows
-        .into_iter()
-        .map(|(id, enrollment, ip, port)| (id, (enrollment, ip, port)))
-        .collect();
-    let mut targets = Vec::new();
-    let mut failures = Vec::new();
-    for server_id in ids {
-        let message = match rows.get(&server_id) {
-            Some((enrollment_id, ip, port)) => {
-                if let Some(addr) = configured_target(state, ip, *port) {
-                    targets.push(RunTarget {
-                        server_id,
-                        enrollment_id: *enrollment_id,
-                        addr,
-                    });
-                    continue;
-                }
-                "server has no configured Advanced endpoint"
-            }
-            None => "server is not in the Advanced queue",
-        };
-        failures.push(AdvancedRunFailure {
-            server_id,
-            message: message.into(),
-        });
-    }
-    Ok((targets, failures))
+        .optional()
+        .map_err(|error| db_err("load probe target", error))?
+        .ok_or_else(|| Status::not_found("server not found"))?;
+    Ok(RunTarget {
+        server_id,
+        address_revision,
+        ip,
+        port,
+    })
 }
 
-fn enrollment_changed() -> Status {
-    Status::aborted("server was removed from Advanced or its address changed")
-}
-
-async fn store_player_observation(
+async fn store_profile(
     conn: &mut SqliteDb,
-    server_id: i32,
+    target: &RunTarget,
     name: &str,
-    level: i32,
-    checked_at: i64,
-) -> QueryResult<()> {
-    diesel::insert_into(players::table)
-        .values((
-            players::server_id.eq(server_id),
-            players::name.eq(name),
-            players::last_seen_at.eq(checked_at),
-            players::permission_only.eq(true),
-            players::observed_permission_level.eq(level),
-            players::observed_at.eq(checked_at),
-        ))
-        .on_conflict((players::server_id, players::name))
-        .do_update()
-        .set((
-            players::observed_permission_level.eq(level),
-            players::observed_at.eq(checked_at),
-        ))
-        .execute(conn)
-        .await?;
-    Ok(())
+    started_at: i64,
+    observed_at: i64,
+    permission: Option<i32>,
+) -> QueryResult<usize> {
+    diesel::sql_query(
+        "INSERT INTO server_probe_profiles (server_id, name, started_at, observed_at, permission_level)
+         SELECT id, ?3, ?4, ?5, ?6 FROM servers WHERE id = ?1 AND address_revision = ?2
+         ON CONFLICT(server_id, name) DO UPDATE SET
+             started_at = excluded.started_at,
+             observed_at = excluded.observed_at,
+             permission_level = excluded.permission_level
+         WHERE (permission_level IS NULL AND excluded.permission_level IS NOT NULL)
+            OR (excluded.started_at >= started_at
+                AND (excluded.permission_level IS NOT NULL OR permission_level IS NULL))",
+    )
+    .bind::<Integer, _>(target.server_id)
+    .bind::<BigInt, _>(target.address_revision)
+    .bind::<Text, _>(name)
+    .bind::<BigInt, _>(started_at)
+    .bind::<BigInt, _>(observed_at)
+    .bind::<Nullable<Integer>, _>(permission)
+    .execute(conn)
+    .await
 }
 
 async fn store_check(
     db: &DatabaseWrapper,
-    target: &RunTarget,
+    target: RunTarget,
+    started_at: i64,
     result: CheckResult,
 ) -> Result<(), Status> {
     let mut conn = conn(db).await?;
@@ -373,12 +215,16 @@ async fn store_check(
     let stored = conn
         .transaction::<_, diesel::result::Error, _>(async |conn| {
             let inserted = diesel::sql_query(
-                "INSERT INTO advanced_checks
-                    (enrollment_id, checked_at, protocol, known_profile, fresh_profile, whitelist_evidence)
-                 SELECT id, ?2, ?3, ?4, ?5, ?6 FROM advanced_queue WHERE id = ?1",
+                "INSERT INTO server_probe_checks
+                    (server_id, started_at, checked_at, version_name, protocol, known_profile, fresh_profile, whitelist_evidence)
+                 SELECT id, ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM servers
+                 WHERE id = ?1 AND address_revision = ?2",
             )
-            .bind::<BigInt, _>(target.enrollment_id)
+            .bind::<Integer, _>(target.server_id)
+            .bind::<BigInt, _>(target.address_revision)
+            .bind::<BigInt, _>(started_at)
             .bind::<BigInt, _>(checked_at)
+            .bind::<Nullable<Text>, _>(&result.version_name)
             .bind::<Nullable<Integer>, _>(result.protocol)
             .bind::<Integer, _>(result.known.outcome as i32)
             .bind::<Integer, _>(result.fresh.outcome as i32)
@@ -388,150 +234,167 @@ async fn store_check(
             if inserted == 0 {
                 return Ok(false);
             }
-            if let Some(version) = result.version_name {
-                diesel::update(advanced_queue::table.find(target.enrollment_id))
-                    .set(advanced_queue::version_name.eq(version))
-                    .execute(conn)
-                    .await?;
-            }
-            for (name, observation) in [(KNOWN_PROFILE, result.known), (FRESH_PROFILE, result.fresh)] {
-                if observation.outcome == Outcome::EnteredPlay
-                    && let Some(level @ 0..=4) = observation.permission
-                {
-                    store_player_observation(conn, target.server_id, name, i32::from(level), checked_at)
-                        .await?;
+            for (name, observation) in [(KNOWN_PROBE_PROFILE, result.known), (FRESH_PROBE_PROFILE, result.fresh)] {
+                if observation.outcome == Outcome::EnteredPlay {
+                    store_profile(conn, &target, name, started_at, checked_at, observation.permission).await?;
                 }
             }
             Ok(true)
         })
         .await
-        .map_err(|error| db_err("store Advanced check", error))?;
+        .map_err(|error| db_err("store Advanced ping", error))?;
     if !stored {
-        return Err(enrollment_changed());
+        return Err(address_changed());
     }
     Ok(())
 }
 
-pub async fn run(state: &AppState, server_ids: Vec<i32>) -> Result<AdvancedRunResponse, Status> {
-    run_with(state, server_ids, probe).await
+pub async fn ping(state: &AppState, server_id: i32, worker_id: &str) -> Result<(), Status> {
+    if server_id <= 0 {
+        return Err(Status::invalid_argument("server_id must be positive"));
+    }
+    if worker_id.trim().is_empty() {
+        return Err(Status::invalid_argument(
+            "select an online worker for Advanced ping",
+        ));
+    }
+    let target = load_target(&state.db, server_id).await?;
+    let addr = target.probe_addr()?;
+    let worker = state.registry.advanced_session(worker_id).await?;
+    let started_at = probe_started_at();
+    let result = worker.check(addr).await?.try_into()?;
+    store_check(&state.db, target, started_at, result).await?;
+    state.events.notify_advanced_ping(server_id);
+    Ok(())
 }
 
-async fn run_with(
+pub async fn refresh_permissions(
     state: &AppState,
-    server_ids: Vec<i32>,
-    probe: impl AsyncFn(SocketAddrV4) -> CheckResult,
-) -> Result<AdvancedRunResponse, Status> {
-    let _run = state
-        .advanced
-        .run_lock
-        .try_lock()
-        .map_err(|_| Status::resource_exhausted("Advanced checks are already running"))?;
-    let (targets, mut failures) = run_targets(state, server_ids).await?;
-    for target in targets {
-        if let Err(error) = run_target(&state.db, &target, &probe).await {
-            failures.push(AdvancedRunFailure {
-                server_id: target.server_id,
-                message: error.message().into(),
-            });
+    request: RefreshProbePermissionsRequest,
+) -> Result<RefreshProbePermissionsResponse, Status> {
+    if request.server_id <= 0 {
+        return Err(Status::invalid_argument("server_id must be positive"));
+    }
+    if request.worker_id.trim().is_empty() {
+        return Err(Status::invalid_argument(
+            "select an online worker for permission refresh",
+        ));
+    }
+    if request.names.len() > MAX_SERVER_PLAYERS as usize + 2
+        || request
+            .names
+            .iter()
+            .any(|name| name.chars().count() > MAX_PLAYER_NAME_CHARS)
+    {
+        return Err(Status::invalid_argument(
+            "permission refresh roster exceeds its limits",
+        ));
+    }
+    let target = load_target(&state.db, request.server_id).await?;
+    if target.address_revision != request.address_revision {
+        return Err(address_changed());
+    }
+    let worker = state.registry.advanced_session(&request.worker_id).await?;
+    let started_at = probe_started_at();
+    let reply = worker
+        .refresh_permissions(&target.ip, target.port, &request.names)
+        .await?;
+    let result = match reply.result {
+        Some(ProbeResult::Permissions(result)) => result,
+        Some(ProbeResult::Failure(failure)) => return Err(worker_failure(failure)),
+        _ => return Err(invalid_worker_result()),
+    };
+
+    let mut response = RefreshProbePermissionsResponse::default();
+    let mut observations = Vec::new();
+    for (name, attempt) in [
+        (KNOWN_PROBE_PROFILE, result.known_profile),
+        (FRESH_PROBE_PROFILE, result.fresh_profile),
+    ] {
+        if attempt.is_some() != request.names.iter().any(|requested| requested == name) {
+            return Err(invalid_worker_result());
+        }
+        if let Some(attempt) = attempt {
+            response.attempted_profiles += 1;
+            if let Some(permission) = Observation::try_from(attempt)?.permission {
+                observations.push((name, permission));
+                response.observed_profiles += 1;
+            }
         }
     }
-    failures.sort_unstable_by_key(|failure| failure.server_id);
-    Ok(AdvancedRunResponse {
-        queue: Some(list(state).await?),
-        failures,
-    })
+    if response.attempted_profiles == 0 {
+        return Ok(response);
+    }
+    target.probe_addr()?;
+
+    if store_permissions(&state.db, &target, started_at, &observations).await? {
+        state.events.notify_probe_permissions(target.server_id);
+    }
+    Ok(response)
 }
 
-async fn run_target(
+async fn store_permissions(
     db: &DatabaseWrapper,
     target: &RunTarget,
-    probe: &impl AsyncFn(SocketAddrV4) -> CheckResult,
-) -> Result<(), Status> {
-    let still_enrolled = diesel::select(exists(advanced_queue::table.find(target.enrollment_id)))
-        .get_result::<bool>(&mut conn(db).await?)
-        .await
-        .map_err(|error| db_err("confirm Advanced enrollment", error))?;
-    if !still_enrolled {
-        return Err(enrollment_changed());
-    }
-    store_check(db, target, probe(target.addr).await).await
-}
-
-pub async fn list_players(
-    db: &DatabaseWrapper,
-    server_id: i32,
-) -> Result<AdvancedPlayerList, Status> {
-    let mut conn = conn(db).await?;
-    let rows = conn
+    started_at: i64,
+    observations: &[(&str, i32)],
+) -> Result<bool, Status> {
+    let observed_at = now_micros();
+    let (current, changed) = conn(db)
+        .await?
         .transaction::<_, diesel::result::Error, _>(async |conn| {
-            advanced_queue::table
-                .filter(advanced_queue::server_id.eq(server_id))
-                .select(advanced_queue::id)
-                .first::<i64>(conn)
+            let mut changed = 0;
+            for &(name, permission) in observations {
+                changed += store_profile(
+                    conn,
+                    target,
+                    name,
+                    started_at,
+                    observed_at,
+                    Some(permission),
+                )
                 .await?;
-            players::table
-                .filter(players::server_id.eq(server_id))
-                .select((
-                    PlayerModel::as_select(),
-                    players::manual_permission_level,
-                    players::observed_permission_level,
-                    players::observed_at,
-                ))
-                .order((
-                    players::observed_at.desc(),
-                    players::manual_permission_level.is_not_null().desc(),
-                    players::last_seen_at.desc(),
-                    players::id.desc(),
-                ))
-                .limit(MAX_SERVER_PLAYERS)
-                .load::<(PlayerModel, Option<i32>, Option<i32>, Option<i64>)>(conn)
+            }
+            let current = servers::table
+                .find(target.server_id)
+                .filter(servers::address_revision.eq(target.address_revision))
+                .select(servers::id)
+                .first::<i32>(conn)
                 .await
+                .optional()?
+                .is_some();
+            Ok((current, changed))
         })
         .await
-        .map_err(|error| match error {
-            diesel::result::Error::NotFound => {
-                Status::not_found("server is not in the Advanced queue")
-            }
-            _ => db_err("list Advanced players", error),
-        })?;
-
-    Ok(AdvancedPlayerList {
-        players: rows
-            .into_iter()
-            .map(|(player, manual, observed, observed_at)| AdvancedPlayer {
-                player: Some(player_info(player)),
-                manual_permission_level: manual.map(|level| level as u32),
-                observed_permission_level: observed.map(|level| level as u32),
-                observed_at: observed_at.map(timestamp),
-                effective_permission_level: manual.or(observed).map(|level| level as u32),
-            })
-            .collect(),
-    })
+        .map_err(|error| db_err("store probe permissions", error))?;
+    if !current {
+        return Err(address_changed());
+    }
+    Ok(changed > 0)
 }
 
-pub async fn set_permission(
-    db: &DatabaseWrapper,
-    body: AdvancedPermissionRequest,
-) -> Result<(), Status> {
-    let manual = match body.manual_permission_level {
-        Some(level @ 0..=4) => Some(level as i32),
-        None => None,
-        _ => {
-            return Err(Status::invalid_argument(
-                "permission level must be between 0 and 4",
-            ));
-        }
-    };
-    let enrollment = advanced_queue::table.filter(advanced_queue::server_id.eq(body.server_id));
-    let affected = diesel::update(players::table.find(body.player_id))
-        .filter(players::server_id.eq(body.server_id))
-        .filter(exists(enrollment))
-        .set(players::manual_permission_level.eq(manual))
-        .execute(&mut conn(db).await?)
-        .await
-        .map_err(|error| db_err("set Advanced player permission", error))?;
-    require_affected(affected, "player in the Advanced queue for this server")
+#[derive(QueryableByName)]
+struct EvidenceRow {
+    #[diesel(sql_type = Integer)]
+    vanilla_entry: i32,
+    #[diesel(sql_type = Integer)]
+    whitelist_evidence: i32,
 }
 
-#[cfg(test)]
-mod tests;
+pub async fn evidence(
+    conn: &mut SqliteDb,
+    server_id: i32,
+) -> QueryResult<Option<AdvancedPingEvidence>> {
+    let row = diesel::sql_query(
+        "SELECT vanilla_entry, whitelist_evidence FROM server_probe_checks
+         WHERE server_id = ?1 ORDER BY entry_strength DESC, started_at DESC, id DESC LIMIT 1",
+    )
+    .bind::<Integer, _>(server_id)
+    .get_result::<EvidenceRow>(conn)
+    .await
+    .optional()?;
+    Ok(row.map(|row| AdvancedPingEvidence {
+        vanilla_entry: row.vanilla_entry,
+        whitelist_evidence: row.whitelist_evidence,
+    }))
+}

@@ -164,6 +164,7 @@ dependencies = [
  "tonic-web",
  "tracing",
  "tracing-subscriber",
+ "uuid",
  "worker",
 ]
 

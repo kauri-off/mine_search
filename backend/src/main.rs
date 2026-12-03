@@ -9,7 +9,7 @@ use crate::{
     database::DatabaseWrapper,
     registry::WorkerRegistry,
     services::{api::ApiService, worker::WorkerService},
-    state::{AdvancedState, AppState},
+    state::AppState,
 };
 
 mod auth;
@@ -107,10 +107,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         registry: Arc::new(WorkerRegistry::new(db.clone())),
         db,
         events: Arc::new(crate::events::ServerEvents::default()),
-        advanced: AdvancedState {
-            config: config.advanced,
-            ..Default::default()
-        },
     });
 
     {

@@ -69,6 +69,7 @@ export type ServerInfoResponse = {
   is_crashed: boolean;
   requires_mods: boolean;
   loader_evidence?: LoaderEvidence;
+  address_revision: bigint;
   favicon: string | null;
   ping: bigint | null;
 };

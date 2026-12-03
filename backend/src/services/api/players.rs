@@ -4,10 +4,10 @@ use diesel::{
     sql_types::{Bool, Text},
     sqlite::Sqlite,
 };
-use diesel_async::RunQueryDsl;
+use diesel_async::{AsyncConnection, RunQueryDsl};
 use proto::api::{
     PlayerListResponse, PlayerSearchRequest, PlayerSearchResponse, PlayerSearchResult,
-    UpdatePlayerRequest,
+    ProbeProfile, UpdatePlayerRequest,
 };
 use tonic::Status;
 
@@ -22,7 +22,7 @@ use crate::{
         players::{PlayerModel, PlayerUpdate},
         servers::ServerModelMini,
     },
-    schema::{players, servers},
+    schema::{players, server_probe_profiles, servers},
     server_filters::trigram_query,
 };
 
@@ -32,21 +32,39 @@ pub(super) const MAX_SERVER_PLAYERS: i64 = 5000;
 
 pub async fn list(db: &DatabaseWrapper, server_id: i32) -> Result<PlayerListResponse, Status> {
     let mut conn = conn(db).await?;
-    let result = players::table
-        .inner_join(servers::table)
-        .filter(players::server_id.eq(server_id))
-        .filter(players::permission_only.eq(false))
-        .filter(servers::development_only.eq(false))
-        .select(PlayerModel::as_select())
-        .order(players::last_seen_at.desc())
-        .limit(MAX_SERVER_PLAYERS)
-        .load::<PlayerModel>(&mut conn)
-        .await
-        .map_err(|e| db_err("list players", e))?;
+    conn.transaction::<_, diesel::result::Error, _>(async |conn| {
+        let players = players::table
+            .filter(players::server_id.eq(server_id))
+            .select(PlayerModel::as_select())
+            .order(players::last_seen_at.desc())
+            .limit(MAX_SERVER_PLAYERS)
+            .load::<PlayerModel>(conn)
+            .await?;
+        let profiles = server_probe_profiles::table
+            .filter(server_probe_profiles::server_id.eq(server_id))
+            .select((
+                server_probe_profiles::name,
+                server_probe_profiles::permission_level,
+                server_probe_profiles::observed_at,
+            ))
+            .order(server_probe_profiles::name.asc())
+            .load::<(String, Option<i32>, i64)>(conn)
+            .await?;
 
-    Ok(PlayerListResponse {
-        players: result.into_iter().map(player_info).collect(),
+        Ok(PlayerListResponse {
+            players: players.into_iter().map(player_info).collect(),
+            probe_profiles: profiles
+                .into_iter()
+                .map(|(name, level, observed_at)| ProbeProfile {
+                    name,
+                    permission_level: level.map(|level| level as u32),
+                    observed_at: timestamp(observed_at),
+                })
+                .collect(),
+        })
     })
+    .await
+    .map_err(|e| db_err("list players", e))
 }
 
 pub async fn search(
@@ -96,8 +114,6 @@ pub async fn search(
 
     let results = players::table
         .inner_join(servers::table)
-        .filter(players::permission_only.eq(false))
-        .filter(servers::development_only.eq(false))
         .filter(pagination)
         .filter(name_filter)
         .filter(status_filter)

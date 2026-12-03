@@ -6,6 +6,7 @@ use std::{
 
 use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
+mod advanced;
 mod config;
 mod config_store;
 mod engine;

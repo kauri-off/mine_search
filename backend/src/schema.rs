@@ -1,24 +1,4 @@
 diesel::table! {
-    advanced_checks (id) {
-        id -> BigInt,
-        enrollment_id -> BigInt,
-        checked_at -> BigInt,
-        protocol -> Nullable<Integer>,
-        known_profile -> Integer,
-        fresh_profile -> Integer,
-        whitelist_evidence -> Integer,
-    }
-}
-
-diesel::table! {
-    advanced_queue (id) {
-        id -> BigInt,
-        server_id -> Integer,
-        version_name -> Nullable<Text>,
-    }
-}
-
-diesel::table! {
     icons (id) {
         id -> BigInt,
         digest -> Binary,
@@ -42,10 +22,6 @@ diesel::table! {
         name -> Text,
         status -> Text,
         last_seen_at -> BigInt,
-        permission_only -> Bool,
-        manual_permission_level -> Nullable<Integer>,
-        observed_permission_level -> Nullable<Integer>,
-        observed_at -> Nullable<BigInt>,
     }
 }
 
@@ -53,6 +29,32 @@ diesel::table! {
     processed_results (result_id) {
         result_id -> Text,
         processed_at -> BigInt,
+    }
+}
+
+diesel::table! {
+    server_probe_checks (id) {
+        id -> BigInt,
+        server_id -> Integer,
+        started_at -> BigInt,
+        checked_at -> BigInt,
+        version_name -> Nullable<Text>,
+        protocol -> Nullable<Integer>,
+        known_profile -> Integer,
+        fresh_profile -> Integer,
+        whitelist_evidence -> Integer,
+        vanilla_entry -> Integer,
+        entry_strength -> Integer,
+    }
+}
+
+diesel::table! {
+    server_probe_profiles (server_id, name) {
+        server_id -> Integer,
+        name -> Text,
+        started_at -> BigInt,
+        observed_at -> BigInt,
+        permission_level -> Nullable<Integer>,
     }
 }
 
@@ -79,7 +81,7 @@ diesel::table! {
         players_online -> Integer,
         players_max -> Integer,
         loader_evidence -> Nullable<Integer>,
-        development_only -> Bool,
+        address_revision -> BigInt,
     }
 }
 
@@ -91,19 +93,19 @@ diesel::table! {
     }
 }
 
-diesel::joinable!(advanced_checks -> advanced_queue (enrollment_id));
-diesel::joinable!(advanced_queue -> servers (server_id));
 diesel::joinable!(player_count_snapshots -> servers (server_id));
 diesel::joinable!(players -> servers (server_id));
+diesel::joinable!(server_probe_checks -> servers (server_id));
+diesel::joinable!(server_probe_profiles -> servers (server_id));
 diesel::joinable!(servers -> icons (icon_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
-    advanced_checks,
-    advanced_queue,
     icons,
     player_count_snapshots,
     players,
     processed_results,
+    server_probe_checks,
+    server_probe_profiles,
     servers,
     worker_desired_settings,
 );

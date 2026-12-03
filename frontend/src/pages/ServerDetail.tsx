@@ -1,12 +1,11 @@
 import { lazy, Suspense, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { useIsMutating, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQuery, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import type { InfiniteData } from "@tanstack/react-query";
 import { Code } from "@connectrpc/connect";
 import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import type {
-  PlayerResponse,
   ServerInfoResponse,
   ServerListPage,
   UpdatePlayerRequest,
@@ -21,11 +20,14 @@ import { ServerSummaryCard } from "@/components/serverDetail/ServerSummaryCard";
 import { HtmlCard } from "@/components/serverDetail/HtmlCard";
 import { PlayersTable } from "@/components/serverDetail/PlayersTable";
 import { ErrorState, Spinner } from "@/components";
-import { playerWriteKey, refreshPlayerQueries, serverSummaryKey, serverUpdateKey, useServerStream } from "@/hooks/useServerStream";
+import { playerWriteKey, refreshPlayerQueries, refreshProbeEvidence, refreshServerQuery, serverSummaryKey, serverUpdateKey, useServerStream } from "@/hooks/useServerStream";
 
 const OnlineGraph = lazy(() =>
   import("@/components/serverDetail/OnlineGraph").then((m) => ({ default: m.OnlineGraph })),
 );
+
+type Roster = Awaited<ReturnType<typeof serverApi.fetchPlayerList>>;
+type PermissionRefresh = Parameters<typeof serverApi.refreshProbePermissions>[0];
 
 const STALE_MS = 10 * 60 * 1000;
 
@@ -47,7 +49,7 @@ const ServerDetailView = ({ id }: { id: number }) => {
 
   const info = useQuery({
     queryKey: ["server", id],
-    queryFn: () => serverApi.fetchServerInfo(id),
+    queryFn: ({ signal }) => serverApi.fetchServerInfo(id, signal),
     enabled: !isMissing,
     staleTime: STALE_MS,
     initialData: () => findCachedServer()?.server,
@@ -64,6 +66,7 @@ const ServerDetailView = ({ id }: { id: number }) => {
     queryFn: ({ signal }) => serverApi.fetchServerSummary(serverId!, signal),
     enabled: serverId !== undefined,
     staleTime: STALE_MS,
+    refetchOnMount: "always",
   });
 
   const history = useQuery({
@@ -78,9 +81,42 @@ const ServerDetailView = ({ id }: { id: number }) => {
     queryFn: ({ signal }) => serverApi.fetchPlayerList({ server_id: serverId! }, signal),
     enabled: serverId !== undefined,
     staleTime: STALE_MS,
+    refetchOnMount: "always",
   });
 
   const pingMutation = useMutation({ mutationFn: serverApi.pingServer });
+
+  const advancedPingKey = ["advancedPing", id];
+  const isAdvancedPinging = useIsMutating({ mutationKey: advancedPingKey }) > 0;
+  const advancedPingMutation = useMutation({
+    mutationKey: advancedPingKey,
+    mutationFn: (workerId: string) => serverApi.pingServerAdvanced(id, workerId),
+    onSuccess: () => refreshProbeEvidence(queryClient, id),
+    onError: () => toast.error(t.advancedPing.error),
+  });
+
+  const permissionsKey = ["probePermissions", id];
+  const pendingPermissionRequests = useMutationState({
+    filters: { mutationKey: permissionsKey, status: "pending", exact: true },
+    select: (mutation) => mutation.state.variables as PermissionRefresh,
+  });
+  const refreshingNames = new Set(pendingPermissionRequests
+    .filter((request) => request.addressRevision === server?.address_revision)
+    .flatMap((request) => request.names));
+  const isCurrentPermissionAddress = (request: PermissionRefresh) =>
+    queryClient.getQueryData<ServerInfoResponse>(["server", request.serverId])?.address_revision === request.addressRevision;
+  const refreshPermissions = useMutation({
+    mutationKey: permissionsKey,
+    mutationFn: serverApi.refreshProbePermissions,
+    onSuccess: ({ observedProfiles, attemptedProfiles }, request) => {
+      if (!isCurrentPermissionAddress(request)) return;
+      if (observedProfiles < attemptedProfiles) toast.error(t.permissionRefresh.incomplete);
+      if (observedProfiles > 0) return refreshServerQuery(queryClient, ["playerList", request.serverId]);
+    },
+    onError: (_error, request) => {
+      if (isCurrentPermissionAddress(request)) toast.error(t.permissionRefresh.error);
+    },
+  });
 
   const updateMutation = useMutation({
     mutationKey: serverUpdateKey(id),
@@ -119,6 +155,7 @@ const ServerDetailView = ({ id }: { id: number }) => {
       queryClient.invalidateQueries({ queryKey: ["stats"] });
       queryClient.removeQueries({ queryKey: ["server", id] });
       queryClient.removeQueries({ queryKey: serverSummaryKey(id) });
+      queryClient.removeQueries({ queryKey: ["playerList", id] });
     },
     onError: () => toast.error(t.feedback.deleteError),
   });
@@ -131,15 +168,25 @@ const ServerDetailView = ({ id }: { id: number }) => {
     mutationFn: (body: UpdatePlayerRequest) => serverApi.updatePlayer(body),
     onMutate: async (body) => {
       await queryClient.cancelQueries({ queryKey: playersKey });
-      const previous = queryClient.getQueryData<PlayerResponse[]>(playersKey);
-      queryClient.setQueryData<PlayerResponse[]>(playersKey, (old) =>
-        old?.map((p) => (p.id === body.id ? { ...p, status: body.status } : p)),
+      const previousStatus = queryClient.getQueryData<Roster>(playersKey)?.players
+        .find((player) => player.id === body.id)?.status;
+      queryClient.setQueryData<Roster>(playersKey, (old) =>
+        old && { ...old, players: old.players.map((p) => (p.id === body.id ? { ...p, status: body.status } : p)) },
       );
-      return { previous };
+      return { previousStatus };
     },
-    onError: (_err, _body, context) => {
-      if (context?.previous) queryClient.setQueryData(playersKey, context.previous);
+    onError: (_err, body, context) => {
+      const previousStatus = context?.previousStatus;
+      if (previousStatus !== undefined) {
+        queryClient.setQueryData<Roster>(playersKey, (roster) => roster && {
+          ...roster,
+          players: roster.players.map((player) => player.id === body.id && player.status === body.status
+            ? { ...player, status: previousStatus }
+            : player),
+        });
+      }
       toast.error(t.feedback.playerUpdateError);
+      return invalidatePlayerQueries();
     },
     onSuccess: (_response, body) => refreshPlayerQueries(queryClient, id, body),
   });
@@ -148,15 +195,12 @@ const ServerDetailView = ({ id }: { id: number }) => {
     mutationFn: (id: number) => serverApi.deletePlayer({ id }),
     onMutate: async (id) => {
       await queryClient.cancelQueries({ queryKey: playersKey });
-      const previous = queryClient.getQueryData<PlayerResponse[]>(playersKey);
-      queryClient.setQueryData<PlayerResponse[]>(playersKey, (old) => old?.filter((p) => p.id !== id));
-      return { previous };
+      queryClient.setQueryData<Roster>(playersKey, (old) =>
+        old && { ...old, players: old.players.filter((p) => p.id !== id) },
+      );
     },
-    onError: (_err, _id, context) => {
-      if (context?.previous) queryClient.setQueryData(playersKey, context.previous);
-      toast.error(t.feedback.playerDeleteError);
-    },
-    onSuccess: invalidatePlayerQueries,
+    onError: () => toast.error(t.feedback.playerDeleteError),
+    onSettled: invalidatePlayerQueries,
   });
 
   const overwriteMutation = useMutation({
@@ -194,6 +238,7 @@ const ServerDetailView = ({ id }: { id: number }) => {
           <ServerInfoCard
             server={server}
             isPinging={isPinging}
+            isAdvancedPinging={isAdvancedPinging}
             isDeletePending={deleteMutation.isPending}
             isEditing={isEditing}
             isEditPending={overwriteMutation.isPending}
@@ -212,6 +257,7 @@ const ServerDetailView = ({ id }: { id: number }) => {
                 },
               );
             }}
+            onAdvancedPing={(workerId) => advancedPingMutation.mutate(workerId)}
             onDeleteConfirm={() => deleteMutation.mutate(server.id, { onSuccess: () => navigate("/") })}
             onEditStart={() => {
               overwriteMutation.reset();
@@ -242,13 +288,22 @@ const ServerDetailView = ({ id }: { id: number }) => {
             />
           </Suspense>
           <PlayersTable
-            players={players.data}
+            key={`${server.ip}:${server.port}/${server.address_revision}`}
+            players={players.data?.players}
+            probeProfiles={players.data?.probeProfiles}
             isLoading={players.isPending}
             isError={players.isError}
             isUpdatingStatus={isUpdatingPlayer}
+            refreshingNames={refreshingNames}
             onRetry={() => players.refetch()}
             onUpdateStatus={(id, status) => updatePlayerMutation.mutate({ id, status })}
             onDeletePlayer={(id) => deletePlayerMutation.mutate(id)}
+            onRefreshPermissions={(workerId, names) => refreshPermissions.mutate({
+              serverId: server.id,
+              addressRevision: server.address_revision,
+              workerId,
+              names,
+            })}
           />
         </div>
       </div>

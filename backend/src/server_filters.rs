@@ -93,16 +93,14 @@ macro_rules! apply_server_filters {
                 Some(v) => Box::new(servers::requires_mods.eq(v)),
                 None => Box::new(sql::<Bool>("TRUE")),
             };
-        let ordinary_players = players::table
-            .filter(players::server_id.eq(servers::id))
-            .filter(players::permission_only.eq(false));
+        let server_players = players::table.filter(players::server_id.eq(servers::id));
         let has_players: Box<dyn ::diesel::BoxableExpression<_, Sqlite, SqlType = Bool>> =
             match f.has_players {
-                Some(true) => Box::new(exists(ordinary_players)),
-                Some(false) => Box::new(not(exists(ordinary_players))),
+                Some(true) => Box::new(exists(server_players)),
+                Some(false) => Box::new(not(exists(server_players))),
                 None => Box::new(sql::<Bool>("TRUE")),
             };
-        let unrated_players = ordinary_players.filter(players::status.eq(PlayerStatus::None));
+        let unrated_players = server_players.filter(players::status.eq(PlayerStatus::None));
         let has_none_players: Box<dyn ::diesel::BoxableExpression<_, Sqlite, SqlType = Bool>> =
             match f.has_none_players {
                 Some(true) => Box::new(exists(unrated_players)),
@@ -174,7 +172,6 @@ macro_rules! apply_server_filters {
         };
 
         $query
-            .filter(servers::development_only.eq(false))
             .filter(online)
             .filter(licensed)
             .filter(checked)

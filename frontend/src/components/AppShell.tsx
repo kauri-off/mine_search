@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
-import { LayoutDashboard, BarChart3, Users, Cpu, FlaskConical, Menu, X, ExternalLink, LogOut, Search, Keyboard } from "lucide-react";
+import { LayoutDashboard, BarChart3, Users, Cpu, Menu, X, ExternalLink, LogOut, Search, Keyboard } from "lucide-react";
 import { cn } from "@/cn";
 import { logout } from "@/api/client";
 import { LanguageSwitcher } from "./LanguageSwitcher";
@@ -34,7 +34,6 @@ const Sidebar = ({ onClose, onSearch, onHelp }: SidebarProps) => {
     { to: "/stats", label: t.stats.title, icon: BarChart3 },
     { to: "/players", label: t.players.title, icon: Users },
     { to: "/workers", label: t.workers.title, icon: Cpu },
-    { to: "/advanced", label: t.advanced.title, icon: FlaskConical },
   ];
 
   return (

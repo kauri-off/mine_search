@@ -29,6 +29,7 @@ use super::{
 };
 use crate::{
     database::DatabaseWrapper,
+    events::ServerEventKind,
     models::{
         player_count_snapshots::SnapshotModel,
         servers::{JoinStatus, ServerModel},
@@ -138,7 +139,6 @@ pub async fn load_info(db: &DatabaseWrapper, server_id: i32) -> Result<ServerInf
     let mut conn = conn(db).await?;
     let row = servers::table
         .find(server_id)
-        .filter(servers::development_only.eq(false))
         .select((ServerModel::as_select(), sql::<Nullable<Text>>(FAVICON)))
         .first::<(ServerModel, Option<String>)>(&mut conn)
         .await
@@ -155,14 +155,17 @@ pub async fn stream_info(
     let rx = state.events.subscribe();
     let initial = load_info(&state.db, server_id).await?;
     let updates = stream::try_unfold((rx, state.db.clone()), move |(mut rx, db)| async move {
-        loop {
+        let kind = loop {
             match rx.recv().await {
-                Ok(id) if id != server_id => continue,
-                Ok(_) | Err(RecvError::Lagged(_)) => break,
+                Ok(event) if event.server_id != server_id => continue,
+                Ok(event) => break event.kind,
+                Err(RecvError::Lagged(_)) => break ServerEventKind::Catalog,
                 Err(RecvError::Closed) => return Ok(None),
             }
-        }
-        let info = load_info(&db, server_id).await?;
+        };
+        let mut info = load_info(&db, server_id).await?;
+        info.advanced_ping_update = kind == ServerEventKind::AdvancedPing;
+        info.probe_permissions_update = kind == ServerEventKind::ProbePermissions;
         Ok(Some((info, (rx, db))))
     });
 
@@ -177,7 +180,6 @@ pub async fn snapshots(
     let mut conn = conn(db).await?;
     let results: Vec<SnapshotModel> = schema::player_count_snapshots::table
         .inner_join(servers::table)
-        .filter(servers::development_only.eq(false))
         .filter(schema::player_count_snapshots::server_id.eq(body.server_id))
         .select(SnapshotModel::as_select())
         .order(schema::player_count_snapshots::recorded_at.desc())
@@ -225,7 +227,6 @@ pub async fn summary(db: &DatabaseWrapper, server_id: i32) -> Result<ServerSumma
     let mut conn = conn(db).await?;
     let created_at = servers::table
         .filter(servers::id.eq(server_id))
-        .filter(servers::development_only.eq(false))
         .select(servers::created_at)
         .first::<i64>(&mut conn)
         .await
@@ -248,7 +249,7 @@ pub async fn summary(db: &DatabaseWrapper, server_id: i32) -> Result<ServerSumma
 
     let players: PlayerAgg = diesel::sql_query(
         "SELECT count(*) AS known, count(*) FILTER (WHERE status = 'admin') AS admin \
-         FROM players WHERE server_id = ? AND NOT permission_only",
+         FROM players WHERE server_id = ?",
     )
     .bind::<Integer, _>(server_id)
     .get_result(&mut conn)
@@ -265,6 +266,9 @@ pub async fn summary(db: &DatabaseWrapper, server_id: i32) -> Result<ServerSumma
         last_sample_at: snaps.last_at.map(timestamp),
         known_players: players.known,
         admin_players: players.admin,
+        advanced_ping: super::advanced::evidence(&mut conn, server_id)
+            .await
+            .map_err(|e| db_err("load Advanced ping evidence", e))?,
     })
 }
 
@@ -291,7 +295,6 @@ pub async fn update(state: &AppState, body: UpdateServerRequest) -> Result<(), S
     let mut conn = conn(&state.db).await?;
     let id = diesel::update(servers::table)
         .filter(servers::id.eq(body.server_id))
-        .filter(servers::development_only.eq(false))
         .set(flags)
         .returning(servers::id)
         .get_result::<i32>(&mut conn)
@@ -365,22 +368,17 @@ pub async fn overwrite(state: &AppState, body: OverwriteServerRequest) -> Result
                 changes.icon_id = Some(store_icon(conn, &favicon.replace('\0', "")).await?);
                 servers::table
                     .find(id)
-                    .filter(servers::development_only.eq(false))
                     .select(servers::icon_id)
                     .first(conn)
                     .await?
             } else {
                 None
             };
-            diesel::update(
-                servers::table
-                    .find(id)
-                    .filter(servers::development_only.eq(false)),
-            )
-            .set(changes)
-            .returning(servers::id)
-            .get_result::<i32>(conn)
-            .await?;
+            diesel::update(servers::table.find(id))
+                .set(changes)
+                .returning(servers::id)
+                .get_result::<i32>(conn)
+                .await?;
             prune_icon(conn, old_icon).await
         })
         .await;
@@ -398,14 +396,10 @@ pub async fn overwrite(state: &AppState, body: OverwriteServerRequest) -> Result
 pub async fn delete(state: &AppState, id: i32) -> Result<(), Status> {
     let mut conn = conn(&state.db).await?;
     conn.transaction::<(), Error, _>(async |conn| {
-        let icon = diesel::delete(
-            servers::table
-                .find(id)
-                .filter(servers::development_only.eq(false)),
-        )
-        .returning(servers::icon_id)
-        .get_result::<Option<i64>>(conn)
-        .await?;
+        let icon = diesel::delete(servers::table.find(id))
+            .returning(servers::icon_id)
+            .get_result::<Option<i64>>(conn)
+            .await?;
         prune_icon(conn, icon).await
     })
     .await

@@ -8,7 +8,7 @@ use crate::chat::ChatObject;
 const MAX_IP_CHARS: usize = 255;
 pub(crate) const MAX_VERSION_CHARS: usize = 256;
 const MAX_MOTD_CHARS: usize = 4096;
-const MAX_PLAYER_NAME_CHARS: usize = 64;
+pub(crate) const MAX_PLAYER_NAME_CHARS: usize = 64;
 const MAX_PLAYER_NAMES: usize = 1024;
 const MAX_FAVICON_BYTES: usize = 64 * 1024;
 const MAX_CHAT_JSON_BYTES: usize = 128 * 1024;

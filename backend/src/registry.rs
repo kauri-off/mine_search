@@ -4,7 +4,8 @@ use chrono::Utc;
 use proto::{
     api::{WorkerInfo, WorkerList},
     worker::{
-        PingTask, ScanTask, ServerCommand, SetName, WorkerConfig, WorkerMetrics, server_command,
+        ADVANCED_PROBE_VERSION, AdvancedProbeResult, PingTask, Register, ScanTask, ServerCommand,
+        SetName, WorkerConfig, WorkerMetrics, server_command,
     },
 };
 use tokio::{
@@ -14,8 +15,10 @@ use tokio::{
 use tonic::Status;
 
 use crate::database::DatabaseWrapper;
+use advanced::AdvancedSession;
 use desired::DesiredSettings;
 
+mod advanced;
 mod desired;
 
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -29,6 +32,7 @@ pub struct WorkerHandle {
     pub config: WorkerConfig,
     pub metrics: Option<WorkerMetrics>,
     pub cmd_tx: Option<CommandSender>,
+    advanced: Option<Arc<AdvancedSession>>,
 }
 
 pub struct WorkerRegistry {
@@ -72,11 +76,10 @@ impl WorkerRegistry {
 
     pub async fn register(
         &self,
-        id: String,
-        name: Option<String>,
-        reported: WorkerConfig,
+        registration: Register,
         cmd_tx: CommandSender,
     ) -> Result<(), Status> {
+        let id = &registration.worker_id;
         let operation = self
             .operations
             .write()
@@ -85,23 +88,21 @@ impl WorkerRegistry {
             .or_default()
             .clone();
         let _guard = operation.lock().await;
-        let desired = desired::load(&self.db, &id).await?;
-        self.activate(id, name, reported, desired, cmd_tx).await
+        let desired = desired::load(&self.db, id).await?;
+        self.activate(registration, desired, cmd_tx).await
     }
 
     async fn activate(
         &self,
-        id: String,
-        name: Option<String>,
-        reported: WorkerConfig,
+        registration: Register,
         desired: DesiredSettings,
         cmd_tx: CommandSender,
     ) -> Result<(), Status> {
-        let config = desired.config.unwrap_or(reported);
+        let config = desired.config.or(registration.config).unwrap_or_default();
         let name = desired
             .name
             .as_ref()
-            .map_or(name, |pinned| pinned.name.clone());
+            .map_or(registration.name, |pinned| pinned.name.clone());
         let permits = timeout(
             SEND_TIMEOUT,
             cmd_tx.reserve_many(1 + usize::from(desired.name.is_some())),
@@ -111,8 +112,8 @@ impl WorkerRegistry {
         .map_err(|_| Status::unavailable("worker disconnected"))?;
 
         let mut workers = self.workers.write().await;
-        workers.insert(
-            id,
+        let previous = workers.insert(
+            registration.worker_id,
             WorkerHandle {
                 name,
                 online: true,
@@ -120,8 +121,19 @@ impl WorkerRegistry {
                 config: config.clone(),
                 metrics: None,
                 cmd_tx: Some(cmd_tx.clone()),
+                advanced: (registration.advanced_probe_version == ADVANCED_PROBE_VERSION).then(
+                    || {
+                        Arc::new(AdvancedSession::new(
+                            cmd_tx.clone(),
+                            registration.supports_permission_refresh,
+                        ))
+                    },
+                ),
             },
         );
+        if let Some(advanced) = previous.and_then(|worker| worker.advanced) {
+            advanced.close();
+        }
         let commands = iter::once(server_command::Cmd::SetConfig(config))
             .chain(desired.name.map(server_command::Cmd::SetName));
         for (permit, cmd) in permits.zip(commands) {
@@ -138,6 +150,36 @@ impl WorkerRegistry {
             h.online = false;
             h.last_seen = now();
             h.cmd_tx = None;
+            if let Some(advanced) = h.advanced.take() {
+                advanced.close();
+            }
+        }
+    }
+
+    pub async fn advanced_session(&self, id: &str) -> Result<Arc<AdvancedSession>, Status> {
+        let workers = self.workers.read().await;
+        let handle = workers
+            .get(id)
+            .ok_or_else(|| Status::not_found("unknown worker"))?;
+        if handle.cmd_tx.as_ref().is_none_or(CommandSender::is_closed) {
+            return Err(Status::unavailable("selected worker is offline"));
+        }
+        handle.advanced.clone().ok_or_else(|| {
+            Status::failed_precondition("selected worker does not support Advanced checks")
+        })
+    }
+
+    pub async fn complete_advanced(
+        &self,
+        id: &str,
+        session: &CommandSender,
+        result: AdvancedProbeResult,
+    ) {
+        if let Some(handle) = self.workers.read().await.get(id)
+            && handle.owned_by(session)
+            && let Some(advanced) = &handle.advanced
+        {
+            advanced.complete(result);
         }
     }
 
@@ -289,6 +331,11 @@ impl WorkerHandle {
             last_seen_unix: self.last_seen,
             config: Some(self.config.clone()),
             metrics: self.metrics,
+            supports_advanced_checks: self.advanced.is_some(),
+            supports_permission_refresh: self
+                .advanced
+                .as_ref()
+                .is_some_and(|session| session.supports_permission_refresh),
         }
     }
 }
@@ -310,9 +357,10 @@ mod tests {
 
     async fn activate(reg: &WorkerRegistry, tx: CommandSender) {
         reg.activate(
-            "w".into(),
-            None,
-            WorkerConfig::default(),
+            Register {
+                worker_id: "w".into(),
+                ..Default::default()
+            },
             DesiredSettings::default(),
             tx,
         )
