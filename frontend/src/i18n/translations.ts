@@ -58,6 +58,8 @@ export interface Translations {
     runUnavailable: string;
     runBusy: string;
     runError: string;
+    runUncertain: string;
+    runUnsent: string;
     remove: string;
     removing: string;
     removeError: string;

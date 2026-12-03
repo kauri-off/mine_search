@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Code } from "@connectrpc/connect";
 import { advancedApi, errorCode } from "@/api/client";
 import { ErrorState, Spinner } from "@/components";
@@ -15,10 +15,16 @@ type QueueChange =
   | { kind: "remove"; serverId: number }
   | { kind: "stand"; port: number };
 
-type TargetFailure = { serverId: number; message: string };
+type RunIssue =
+  | { kind: "failed"; serverId: number; message: string }
+  | { kind: "uncertain" | "unsent"; serverId: number };
+
+type RunResult = { issues: RunIssue[]; error?: Code | null };
+type RunState = { selectedIds: number[]; result?: RunResult };
 
 const queueKey = ["advanced"];
 const mutationKey = ["advancedQueueChange"];
+const runStateKey = ["advancedRunState"];
 const MAX_BATCH = 4;
 const button = "rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-slate-300 hover:border-border-hover disabled:opacity-50";
 
@@ -26,9 +32,20 @@ export const Advanced = () => {
   const { t } = useTranslation();
   const a = t.advanced;
   const queryClient = useQueryClient();
-  const [selected, setSelected] = useState<Set<number>>(() => new Set());
   const [playersFor, setPlayersFor] = useState<number>();
   const [developmentPort, setDevelopmentPort] = useState<number>();
+  const { data: runState } = useQuery<RunState>({
+    queryKey: runStateKey,
+    queryFn: skipToken,
+    gcTime: Infinity,
+  });
+  const selected = new Set(runState?.selectedIds);
+  const setSelected = (update: (ids: number[]) => number[]) => {
+    queryClient.setQueryData<RunState>(runStateKey, (previous) => ({
+      ...previous,
+      selectedIds: update(previous?.selectedIds ?? []),
+    }));
+  };
   const queue = useQuery({
     queryKey: queueKey,
     queryFn: ({ signal }) => advancedApi.list(signal),
@@ -36,21 +53,22 @@ export const Advanced = () => {
   });
   const change = useMutation({
     mutationKey,
-    mutationFn: async (command: QueueChange) => {
+    mutationFn: async (command: QueueChange): Promise<RunResult | undefined> => {
       switch (command.kind) {
         case "run": {
-          const failures: TargetFailure[] = [];
+          const issues: RunIssue[] = [];
           for (let offset = 0; offset < command.serverIds.length; offset += MAX_BATCH) {
+            const batch = command.serverIds.slice(offset, offset + MAX_BATCH);
             try {
-              const result = await advancedApi.run(command.serverIds.slice(offset, offset + MAX_BATCH));
-              failures.push(...result.failures);
+              const { failures } = await advancedApi.run(batch);
+              issues.push(...failures.map(({ serverId, message }): RunIssue => ({ kind: "failed", serverId, message })));
             } catch (error) {
-              if (offset === 0) throw error;
-              failures.push(...command.serverIds.slice(offset).map((serverId) => ({ serverId, message: a.runError })));
-              break;
+              issues.push(...batch.map((serverId): RunIssue => ({ kind: "uncertain", serverId })));
+              issues.push(...command.serverIds.slice(offset + MAX_BATCH).map((serverId): RunIssue => ({ kind: "unsent", serverId })));
+              return { issues, error: errorCode(error) };
             }
           }
-          return failures;
+          return { issues };
         }
         case "remove":
           await advancedApi.remove(command.serverId);
@@ -60,10 +78,12 @@ export const Advanced = () => {
           break;
       }
     },
-    onSettled: async (failures, error, command) => {
-      const refresh = [queryClient.invalidateQueries({ queryKey: queueKey })];
+    onSettled: async (result, error, command) => {
+      const refresh = [queryClient.invalidateQueries({
+        queryKey: queueKey,
+        refetchType: command.kind === "run" ? "all" : "active",
+      })];
       if (command.kind === "run") {
-        if (failures?.length) setSelected(new Set(failures.map(({ serverId }) => serverId)));
         refresh.push(
           queryClient.invalidateQueries({ queryKey: ["advancedPlayers"] }),
           queryClient.invalidateQueries({ queryKey: ["players"] }),
@@ -76,17 +96,19 @@ export const Advanced = () => {
         }
       }
       if (command.kind === "remove" && !error) {
-        setSelected((previous) => {
-          const next = new Set(previous);
-          next.delete(command.serverId);
-          return next;
-        });
+        setSelected((ids) => ids.filter((id) => id !== command.serverId));
         setPlayersFor((previous) => previous === command.serverId ? undefined : previous);
       }
       if (command.kind === "stand" && !error) {
         refresh.push(queryClient.invalidateQueries({ queryKey: ["servers"] }));
       }
       await Promise.all(refresh);
+      if (result) {
+        queryClient.setQueryData<RunState>(runStateKey, {
+          result,
+          selectedIds: result.issues.filter(({ kind }) => kind !== "uncertain").map(({ serverId }) => serverId),
+        });
+      }
     },
   });
 
@@ -100,14 +122,16 @@ export const Advanced = () => {
   const disableChanges = isChanging || queue.isFetching || queue.isError;
   const operation = change.variables?.kind;
   const pendingLabels = { run: a.running, remove: a.removing, stand: a.registering };
-  const failure = errorCode(change.error);
-  const runErrors: Partial<Record<Code, string>> = { [Code.Unavailable]: a.runUnavailable, [Code.ResourceExhausted]: a.runBusy };
-  const errors = {
-    run: failure === null ? a.runError : runErrors[failure] ?? a.runError,
-    remove: a.removeError,
-    stand: a.standError,
+  const result = isChanging ? undefined : runState?.result;
+  const runErrors: Partial<Record<Code, string>> = {
+    [Code.Unavailable]: a.runUnavailable,
+    [Code.ResourceExhausted]: a.runBusy,
+    [Code.Unimplemented]: a.panelUnsupported,
   };
-  const failureText = failure === Code.Unimplemented ? a.panelUnsupported : operation && errors[operation];
+  const runMessage = result?.error === undefined ? a.runPartial
+    : (result.error === null ? undefined : runErrors[result.error]) ?? a.runError;
+  const errors = { run: a.runError, remove: a.removeError, stand: a.standError };
+  const failureText = errorCode(change.error) === Code.Unimplemented ? a.panelUnsupported : operation && errors[operation];
 
   return (
     <div className="flex-1 overflow-y-auto overscroll-contain">
@@ -122,6 +146,19 @@ export const Advanced = () => {
         {queue.isError && (
           <ErrorState compact message={errorCode(queue.error) === Code.Unimplemented ? a.panelUnsupported : a.queueError} />
         )}
+        {result && (result.issues.length ? (
+          <div role="alert" className="text-sm text-red-400">
+            <p>{runMessage}</p>
+            <ul className="list-inside list-disc">
+              {result.issues.map((issue) => {
+                const entry = entries.find((item) => item.serverId === issue.serverId);
+                const message = issue.kind === "failed" ? issue.message
+                  : issue.kind === "uncertain" ? a.runUncertain : a.runUnsent;
+                return <li key={issue.serverId}>{entry ? formatAddress(entry.ip, entry.port) : `#${issue.serverId}`} · {message}</li>;
+              })}
+            </ul>
+          </div>
+        ) : <p role="status" className="text-sm text-muted">{a.runFinished}</p>)}
         {queue.data && (
           <>
             <section aria-labelledby="advanced-queue" className="space-y-4">
@@ -132,7 +169,7 @@ export const Advanced = () => {
                     type="button"
                     className={button}
                     disabled={disableChanges || runnableIds.length === 0}
-                    onClick={() => setSelected(new Set(showClearSelection ? [] : runnableIds))}
+                    onClick={() => setSelected(() => showClearSelection ? [] : runnableIds)}
                   >
                     {showClearSelection ? a.clearSelection : a.selectRunnable}
                   </button>
@@ -152,17 +189,6 @@ export const Advanced = () => {
                 </p>
               )}
               {change.isError && <p role="alert" className="text-sm text-red-400">{failureText}</p>}
-              {change.isSuccess && operation === "run" && (change.data?.length ? (
-                <div role="alert" className="text-sm text-red-400">
-                  <p>{a.runPartial}</p>
-                  <ul className="list-inside list-disc">
-                    {change.data.map(({ serverId, message }) => {
-                      const entry = entries.find((item) => item.serverId === serverId);
-                      return <li key={serverId}>{entry ? formatAddress(entry.ip, entry.port) : `#${serverId}`} · {message}</li>;
-                    })}
-                  </ul>
-                </div>
-              ) : <p role="status" className="text-sm text-muted">{a.runFinished}</p>)}
               {entries.length === 0 && <p className="py-4 text-sm text-faint">{a.emptyQueue}</p>}
               {entries.map((entry) => {
                 const id = entry.serverId;
@@ -181,12 +207,7 @@ export const Advanced = () => {
                           disabled={disableChanges || !entry.canRun}
                           onChange={(event) => {
                             const checked = event.currentTarget.checked;
-                            setSelected((previous) => {
-                              const next = new Set(previous);
-                              if (checked) next.add(id);
-                              else next.delete(id);
-                              return next;
-                            });
+                            setSelected((ids) => checked ? [...ids, id] : ids.filter((selectedId) => selectedId !== id));
                           }}
                           className="h-4 w-4 shrink-0 accent-indigo-500"
                         />
