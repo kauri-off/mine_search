@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     net::{Ipv4Addr, SocketAddrV4},
     time::Duration,
 };
@@ -13,7 +13,8 @@ use diesel::{
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use proto::api::{
     AdvancedCheck, AdvancedEntry, AdvancedLoginOutcome as Outcome, AdvancedPermissionRequest,
-    AdvancedPlayer, AdvancedPlayerList, AdvancedQueue, AdvancedWhitelistEvidence as Whitelist,
+    AdvancedPlayer, AdvancedPlayerList, AdvancedQueue, AdvancedRunFailure, AdvancedRunResponse,
+    AdvancedWhitelistEvidence as Whitelist,
 };
 use tonic::Status;
 use worker::advanced::{LocalProbeAttempt, LocalProbeOutcome, probe_configured_target};
@@ -80,6 +81,7 @@ pub async fn list(state: &AppState) -> Result<AdvancedQueue, Status> {
             servers::ip,
             servers::port,
             servers::version_name,
+            servers::development_only,
             advanced_queue::version_name,
             (
                 advanced_checks::checked_at,
@@ -91,12 +93,20 @@ pub async fn list(state: &AppState) -> Result<AdvancedQueue, Status> {
                 .nullable(),
         ))
         .order((servers::id.asc(), advanced_checks::id.desc()))
-        .load::<(i32, String, i32, String, Option<String>, Option<CheckRow>)>(&mut conn)
+        .load::<(
+            i32,
+            String,
+            i32,
+            String,
+            bool,
+            Option<String>,
+            Option<CheckRow>,
+        )>(&mut conn)
         .await
         .map_err(|error| db_err("list Advanced entries", error))?;
 
     let mut entries: Vec<AdvancedEntry> = Vec::new();
-    for (server_id, ip, port, catalog_version, checked_version, check) in rows {
+    for (server_id, ip, port, catalog_version, development_only, checked_version, check) in rows {
         if entries
             .last()
             .is_none_or(|entry| entry.server_id != server_id)
@@ -108,6 +118,7 @@ pub async fn list(state: &AppState) -> Result<AdvancedQueue, Status> {
                 port,
                 version_name: checked_version.unwrap_or(catalog_version),
                 checks: Vec::new(),
+                development_only,
             });
         }
         if let Some(check) = check {
@@ -187,6 +198,7 @@ pub async fn register_stand(state: &AppState, port: u32) -> Result<(), Status> {
                 servers::created_at.eq(now),
                 servers::updated_at.eq(now),
                 servers::requires_mods.eq(false),
+                servers::development_only.eq(true),
             ))
             .on_conflict((servers::ip, servers::port))
             .do_nothing()
@@ -272,7 +284,10 @@ struct RunTarget {
     addr: SocketAddrV4,
 }
 
-async fn run_targets(state: &AppState, server_ids: Vec<i32>) -> Result<Vec<RunTarget>, Status> {
+async fn run_targets(
+    state: &AppState,
+    server_ids: Vec<i32>,
+) -> Result<(Vec<RunTarget>, Vec<AdvancedRunFailure>), Status> {
     if server_ids.is_empty() || server_ids.len() > MAX_BATCH {
         return Err(Status::invalid_argument(format!(
             "select between 1 and {MAX_BATCH} Advanced servers"
@@ -283,35 +298,42 @@ async fn run_targets(state: &AppState, server_ids: Vec<i32>) -> Result<Vec<RunTa
     let rows = advanced_queue::table
         .inner_join(servers::table)
         .filter(servers::id.eq_any(&ids))
-        .order(servers::id.asc())
         .select((servers::id, advanced_queue::id, servers::ip, servers::port))
         .load::<(i32, i64, String, i32)>(&mut conn)
         .await
         .map_err(|error| db_err("load Advanced check targets", error))?;
 
-    if rows.len() != ids.len() {
-        return Err(Status::not_found(
-            "one or more servers are not in the Advanced queue",
-        ));
+    let rows: BTreeMap<_, _> = rows
+        .into_iter()
+        .map(|(id, enrollment, ip, port)| (id, (enrollment, ip, port)))
+        .collect();
+    let mut targets = Vec::new();
+    let mut failures = Vec::new();
+    for server_id in ids {
+        let message = match rows.get(&server_id) {
+            Some((enrollment_id, ip, port)) => {
+                if let Some(addr) = configured_target(state, ip, *port) {
+                    targets.push(RunTarget {
+                        server_id,
+                        enrollment_id: *enrollment_id,
+                        addr,
+                    });
+                    continue;
+                }
+                "server has no configured Advanced endpoint"
+            }
+            None => "server is not in the Advanced queue",
+        };
+        failures.push(AdvancedRunFailure {
+            server_id,
+            message: message.into(),
+        });
     }
-    rows.into_iter()
-        .map(|(server_id, enrollment_id, ip, port)| {
-            let addr = configured_target(state, &ip, port).ok_or_else(|| {
-                Status::failed_precondition(format!(
-                    "server #{server_id} has no configured Advanced endpoint"
-                ))
-            })?;
-            Ok(RunTarget {
-                server_id,
-                enrollment_id,
-                addr,
-            })
-        })
-        .collect()
+    Ok((targets, failures))
 }
 
 fn enrollment_changed() -> Status {
-    Status::aborted("an Advanced server was removed or its address changed during the check")
+    Status::aborted("server was removed from Advanced or its address changed")
 }
 
 async fn store_player_observation(
@@ -326,6 +348,7 @@ async fn store_player_observation(
             players::server_id.eq(server_id),
             players::name.eq(name),
             players::last_seen_at.eq(checked_at),
+            players::permission_only.eq(true),
             players::observed_permission_level.eq(level),
             players::observed_at.eq(checked_at),
         ))
@@ -389,7 +412,7 @@ async fn store_check(
     Ok(())
 }
 
-pub async fn run(state: &AppState, server_ids: Vec<i32>) -> Result<AdvancedQueue, Status> {
+pub async fn run(state: &AppState, server_ids: Vec<i32>) -> Result<AdvancedRunResponse, Status> {
     run_with(state, server_ids, probe).await
 }
 
@@ -397,26 +420,41 @@ async fn run_with(
     state: &AppState,
     server_ids: Vec<i32>,
     probe: impl AsyncFn(SocketAddrV4) -> CheckResult,
-) -> Result<AdvancedQueue, Status> {
+) -> Result<AdvancedRunResponse, Status> {
     let _run = state
         .advanced
         .run_lock
         .try_lock()
         .map_err(|_| Status::resource_exhausted("Advanced checks are already running"))?;
-    let targets = run_targets(state, server_ids).await?;
+    let (targets, mut failures) = run_targets(state, server_ids).await?;
     for target in targets {
-        let still_enrolled =
-            diesel::select(exists(advanced_queue::table.find(target.enrollment_id)))
-                .get_result::<bool>(&mut conn(&state.db).await?)
-                .await
-                .map_err(|error| db_err("confirm Advanced enrollment", error))?;
-        if !still_enrolled {
-            return Err(enrollment_changed());
+        if let Err(error) = run_target(&state.db, &target, &probe).await {
+            failures.push(AdvancedRunFailure {
+                server_id: target.server_id,
+                message: error.message().into(),
+            });
         }
-        let result = probe(target.addr).await;
-        store_check(&state.db, &target, result).await?;
     }
-    list(state).await
+    failures.sort_unstable_by_key(|failure| failure.server_id);
+    Ok(AdvancedRunResponse {
+        queue: Some(list(state).await?),
+        failures,
+    })
+}
+
+async fn run_target(
+    db: &DatabaseWrapper,
+    target: &RunTarget,
+    probe: &impl AsyncFn(SocketAddrV4) -> CheckResult,
+) -> Result<(), Status> {
+    let still_enrolled = diesel::select(exists(advanced_queue::table.find(target.enrollment_id)))
+        .get_result::<bool>(&mut conn(db).await?)
+        .await
+        .map_err(|error| db_err("confirm Advanced enrollment", error))?;
+    if !still_enrolled {
+        return Err(enrollment_changed());
+    }
+    store_check(db, target, probe(target.addr).await).await
 }
 
 pub async fn list_players(

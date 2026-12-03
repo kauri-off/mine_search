@@ -1,5 +1,7 @@
 ALTER TABLE servers ADD COLUMN loader_evidence INTEGER CHECK(loader_evidence BETWEEN 0 AND 2);
+ALTER TABLE servers ADD COLUMN development_only INTEGER NOT NULL DEFAULT 0 CHECK(development_only IN (0, 1));
 
+ALTER TABLE players ADD COLUMN permission_only INTEGER NOT NULL DEFAULT 0 CHECK(permission_only IN (0, 1));
 ALTER TABLE players ADD COLUMN manual_permission_level INTEGER CHECK(manual_permission_level BETWEEN 0 AND 4);
 ALTER TABLE players ADD COLUMN observed_permission_level INTEGER CHECK(observed_permission_level BETWEEN 0 AND 4);
 ALTER TABLE players ADD COLUMN observed_at INTEGER CHECK((observed_permission_level IS NULL) = (observed_at IS NULL));

@@ -42,6 +42,7 @@ diesel::table! {
         name -> Text,
         status -> Text,
         last_seen_at -> BigInt,
+        permission_only -> Bool,
         manual_permission_level -> Nullable<Integer>,
         observed_permission_level -> Nullable<Integer>,
         observed_at -> Nullable<BigInt>,
@@ -78,6 +79,7 @@ diesel::table! {
         players_online -> Integer,
         players_max -> Integer,
         loader_evidence -> Nullable<Integer>,
+        development_only -> Bool,
     }
 }
 

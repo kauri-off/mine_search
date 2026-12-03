@@ -21,14 +21,14 @@ use std::{pin::Pin, sync::Arc, time::Duration};
 use futures::Stream;
 use proto::api::{
     AddAddrRequest, AddTargetListRequest, AdvancedPermissionRequest, AdvancedPlayerList,
-    AdvancedQueue, AdvancedRunRequest, AdvancedServerRequest, AdvancedStandRequest,
-    ControlWorkerRequest, DeletePlayerRequest, Empty, ExportChunk, ExportServersRequest,
-    GetWorkerRequest, LoginRequest, LoginResponse, OverwriteServerRequest, PingServerRequest,
-    PlayerListRequest, PlayerListResponse, PlayerSearchRequest, PlayerSearchResponse,
-    ServerDeleteRequest, ServerInfo, ServerInfoRequest, ServerListRequest, ServerListResponse,
-    ServerSnapshotsRequest, ServerSnapshotsResponse, ServerSummary, ServerSummaryRequest,
-    SetWorkerNameRequest, StatsResponse, UpdatePlayerRequest, UpdateServerRequest,
-    UpdateWorkerConfigRequest, WorkerInfo, WorkerList, api_server::Api,
+    AdvancedQueue, AdvancedRunRequest, AdvancedRunResponse, AdvancedServerRequest,
+    AdvancedStandRequest, ControlWorkerRequest, DeletePlayerRequest, Empty, ExportChunk,
+    ExportServersRequest, GetWorkerRequest, LoginRequest, LoginResponse, OverwriteServerRequest,
+    PingServerRequest, PlayerListRequest, PlayerListResponse, PlayerSearchRequest,
+    PlayerSearchResponse, ServerDeleteRequest, ServerInfo, ServerInfoRequest, ServerListRequest,
+    ServerListResponse, ServerSnapshotsRequest, ServerSnapshotsResponse, ServerSummary,
+    ServerSummaryRequest, SetWorkerNameRequest, StatsResponse, UpdatePlayerRequest,
+    UpdateServerRequest, UpdateWorkerConfigRequest, WorkerInfo, WorkerList, api_server::Api,
 };
 use tonic::{Request, Response, Status};
 
@@ -224,7 +224,7 @@ impl Api for ApiService {
     async fn run_advanced_checks(
         &self,
         request: Request<AdvancedRunRequest>,
-    ) -> Reply<AdvancedQueue> {
+    ) -> Reply<AdvancedRunResponse> {
         auth::require_session(&request)?;
         advanced::run(&self.state, request.into_inner().server_ids)
             .await

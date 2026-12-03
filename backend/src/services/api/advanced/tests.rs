@@ -1,10 +1,13 @@
 use std::sync::Arc;
 
 use diesel::connection::SimpleConnection;
+use futures::TryStreamExt;
 use proto::{
     api::{
-        AdvancedRunRequest, AdvancedServerRequest, AdvancedStandRequest, Empty, JoinStatus,
-        OverwriteServerRequest, PlayerStatus, ServerInfoRequest, UpdatePlayerRequest,
+        AdvancedRunRequest, AdvancedServerRequest, AdvancedStandRequest, Empty,
+        ExportServersRequest, JoinStatus, OverwriteServerRequest, PlayerListRequest,
+        PlayerSearchRequest, PlayerStatus, ServerInfoRequest, ServerListRequest,
+        ServerSnapshotsRequest, ServerSummaryRequest, UpdatePlayerRequest,
         api_client::ApiClient,
         api_server::{Api, ApiServer},
     },
@@ -18,8 +21,12 @@ use super::*;
 use crate::{
     auth::{Claims, jwt_encode},
     config::AdvancedConfig,
-    persistence::persist_discovered,
+    persistence::{
+        count_update_targets, fetch_update_targets_batch, persist_discovered, persist_offline,
+        persist_updated,
+    },
     registry::WorkerRegistry,
+    server_filters::ServerFilters,
     services::api::ApiService,
     state::AdvancedState,
     test_database::TestDatabase,
@@ -157,14 +164,19 @@ async fn advanced_catalog_enrollment_and_allowlist_are_independent() {
         .code(),
         Code::NotFound
     );
-    assert_eq!(
-        api.run_advanced_checks(signed(AdvancedRunRequest {
-            server_ids: vec![provisioned]
+    let response = api
+        .run_advanced_checks(signed(AdvancedRunRequest {
+            server_ids: vec![provisioned],
         }))
         .await
-        .unwrap_err()
-        .code(),
-        Code::NotFound
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        response.failures,
+        [AdvancedRunFailure {
+            server_id: provisioned,
+            message: "server is not in the Advanced queue".into(),
+        }]
     );
     assert_eq!(
         api.register_advanced_stand(signed(AdvancedStandRequest { port: 25565 }))
@@ -195,30 +207,49 @@ async fn advanced_catalog_enrollment_and_allowlist_are_independent() {
         queue
             .entries
             .iter()
-            .map(|e| (e.server_id, e.can_run))
+            .map(|e| (e.server_id, e.can_run, e.development_only))
             .collect::<Vec<_>>(),
         [
-            (catalog_only, false),
-            (provisioned, true),
-            (provisioned + 1, true)
+            (catalog_only, false, false),
+            (provisioned, true, false),
+            (provisioned + 1, true, true)
         ]
     );
     assert!(queue.entries.iter().all(|e| e.checks.is_empty()));
     assert_eq!(queue.entries[2].ip, "127.0.0.1");
 
-    for (ids, expected) in [
-        (vec![provisioned, catalog_only], Code::FailedPrecondition),
-        (vec![provisioned, i32::MAX], Code::NotFound),
-        (vec![provisioned; MAX_BATCH + 1], Code::InvalidArgument),
-        (vec![], Code::InvalidArgument),
-    ] {
+    for ids in [vec![provisioned; MAX_BATCH + 1], vec![]] {
         let error = run_with(state, ids, async |_| {
-            panic!("ineligible batch started a check")
+            panic!("invalid batch started a check")
         })
         .await
         .unwrap_err();
-        assert_eq!(error.code(), expected);
+        assert_eq!(error.code(), Code::InvalidArgument);
     }
+    let mixed = run_with(
+        state,
+        vec![i32::MAX, provisioned, catalog_only],
+        async |addr| {
+            assert_eq!(addr, configured);
+            result(Outcome::Unavailable, None, Outcome::Unavailable, None)
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(mixed.queue.unwrap().entries[1].checks.len(), 1);
+    assert_eq!(
+        mixed.failures,
+        [
+            AdvancedRunFailure {
+                server_id: catalog_only,
+                message: "server has no configured Advanced endpoint".into(),
+            },
+            AdvancedRunFailure {
+                server_id: i32::MAX,
+                message: "server is not in the Advanced queue".into(),
+            }
+        ]
+    );
     for _ in 0..2 {
         api.remove_from_advanced(signed(AdvancedServerRequest {
             server_id: catalog_only,
@@ -264,15 +295,18 @@ async fn advanced_run_rpc_records_unavailable_from_configured_loopback() {
         assert!(peer.ip().is_loopback());
         drop(connection);
     });
-    let queue = client
+    let response = client
         .run_advanced_checks(signed(AdvancedRunRequest {
-            server_ids: vec![server_id, server_id],
+            server_ids: vec![server_id, server_id, i32::MAX],
         }))
         .await
         .unwrap()
         .into_inner();
     fixture.await.unwrap();
     backend.abort();
+    assert_eq!(response.failures.len(), 1);
+    assert_eq!(response.failures[0].server_id, i32::MAX);
+    let queue = response.queue.unwrap();
     let [check] = &queue.entries[0].checks[..] else {
         panic!("expected exactly one check")
     };
@@ -280,6 +314,240 @@ async fn advanced_run_rpc_records_unavailable_from_configured_loopback() {
     assert_eq!(check.known_profile(), Outcome::Unavailable);
     assert_eq!(check.fresh_profile(), Outcome::Unavailable);
     assert_eq!(check.whitelist_evidence(), Whitelist::Unknown);
+}
+
+#[tokio::test]
+async fn advanced_fixture_records_stay_out_of_ordinary_catalog_views() {
+    let [ordinary, fixture] = [25574, 25575].map(localhost);
+    let (_database, api) = setup([ordinary, fixture]);
+    let state = &api.state;
+    let ordinary_id = discover(state, ordinary).await;
+    for addr in [ordinary, fixture] {
+        api.register_advanced_stand(signed(AdvancedStandRequest {
+            port: u32::from(addr.port()),
+        }))
+        .await
+        .unwrap();
+    }
+
+    let entries = list(state).await.unwrap().entries;
+    let [catalog, stand] = entries.as_slice() else {
+        panic!("expected an ordinary entry and a development stand")
+    };
+    assert_eq!(catalog.server_id, ordinary_id);
+    assert!(!catalog.development_only);
+    assert!(stand.development_only);
+    let fixture_id = stand.server_id;
+    let response = run_with(state, vec![fixture_id, ordinary_id], async |_| {
+        result(Outcome::EnteredPlay, Some(0), Outcome::EnteredPlay, Some(2))
+    })
+    .await
+    .unwrap();
+    assert!(response.failures.is_empty());
+    let stand_players = api
+        .list_advanced_players(signed(AdvancedServerRequest {
+            server_id: fixture_id,
+        }))
+        .await
+        .unwrap()
+        .into_inner()
+        .players;
+    assert_eq!(stand_players.len(), 2);
+    let stand_player = stand_players[0].player.as_ref().unwrap();
+    api.set_advanced_player_permission(signed(AdvancedPermissionRequest {
+        server_id: fixture_id,
+        player_id: stand_player.id,
+        manual_permission_level: Some(3),
+    }))
+    .await
+    .unwrap();
+    api.update_player(signed(UpdatePlayerRequest {
+        id: stand_player.id,
+        status: PlayerStatus::Admin as i32,
+    }))
+    .await
+    .unwrap();
+    let updated = list_players(&state.db, fixture_id).await.unwrap();
+    assert_eq!(updated.players[0].manual_permission_level, Some(3));
+    assert_eq!(
+        updated.players[0].player.as_ref().unwrap().status(),
+        PlayerStatus::Admin
+    );
+
+    let request = ServerListRequest {
+        query: Some("127.0.0.1".into()),
+        has_players: Some(false),
+        has_none_players: Some(false),
+        ..Default::default()
+    };
+    let listed = api
+        .list_servers(signed(request.clone()))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        listed
+            .servers
+            .iter()
+            .map(|server| server.id)
+            .collect::<Vec<_>>(),
+        [ordinary_id]
+    );
+    for filters in [
+        ServerListRequest {
+            has_players: Some(true),
+            ..Default::default()
+        },
+        ServerListRequest {
+            has_none_players: Some(true),
+            ..Default::default()
+        },
+    ] {
+        let listed = api
+            .list_servers(signed(filters))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(listed.servers.is_empty());
+    }
+    let chunks: Vec<_> = api
+        .export_servers(signed(ExportServersRequest {
+            filters: Some(request),
+            max_rows: None,
+        }))
+        .await
+        .unwrap()
+        .into_inner()
+        .try_collect()
+        .await
+        .unwrap();
+    let csv = chunks
+        .into_iter()
+        .map(|chunk| chunk.csv)
+        .collect::<String>();
+    assert_eq!(csv.lines().count(), 2);
+    assert!(csv.contains(&format!(",127.0.0.1,{},", ordinary.port())));
+
+    let filters = ServerFilters::default();
+    assert_eq!(count_update_targets(&state.db, &filters).await.unwrap(), 1);
+    let targets = fetch_update_targets_batch(&state.db, &filters, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].port, i32::from(ordinary.port()));
+    assert_eq!(
+        api.get_server_info(signed(ServerInfoRequest {
+            server_id: fixture_id
+        }))
+        .await
+        .unwrap_err()
+        .code(),
+        Code::NotFound
+    );
+    let summary = api
+        .get_server_summary(signed(ServerSummaryRequest {
+            server_id: ordinary_id,
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(summary.known_players, 0);
+    assert_eq!(summary.admin_players, 0);
+    for server_id in [ordinary_id, fixture_id] {
+        assert!(
+            api.list_players(signed(PlayerListRequest { server_id }))
+                .await
+                .unwrap()
+                .into_inner()
+                .players
+                .is_empty()
+        );
+    }
+    for name in [Some("MineSearch".into()), Some("Mi".into()), None] {
+        let search = api
+            .search_players(signed(PlayerSearchRequest {
+                name_contains: name,
+                ..Default::default()
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(search.players.is_empty());
+    }
+    let stats = api.get_stats(signed(Empty {})).await.unwrap().into_inner();
+    assert_eq!(stats.total_servers, 1);
+    assert_eq!(stats.total_players, 0);
+    assert_eq!(stats.admin_players, 0);
+    assert_eq!(stats.version_distribution.len(), 1);
+    assert_eq!(stats.version_distribution[0].version, "Synthetic status");
+
+    let mut report = ServerReport {
+        ip: fixture.ip().to_string(),
+        port: i32::from(fixture.port()),
+        description_json: "{}".into(),
+        player_names: vec![KNOWN_PROFILE.into()],
+        ..Default::default()
+    };
+    assert_eq!(
+        persist_discovered(&state.db, report.clone(), "fixture-discovery")
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        persist_updated(&state.db, report.clone(), "fixture-update")
+            .await
+            .unwrap(),
+        None
+    );
+    let snapshots = api
+        .get_server_snapshots(signed(ServerSnapshotsRequest {
+            server_id: fixture_id,
+            ..Default::default()
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(snapshots.snapshots.is_empty());
+    assert_eq!(
+        persist_offline(&state.db, &report.ip, None, "ordinary-offline")
+            .await
+            .unwrap(),
+        Some(ordinary_id)
+    );
+
+    report.port = i32::from(ordinary.port());
+    assert_eq!(
+        persist_discovered(&state.db, report, "ordinary-player")
+            .await
+            .unwrap(),
+        Some(ordinary_id)
+    );
+    let ordinary_players = api
+        .list_players(signed(PlayerListRequest {
+            server_id: ordinary_id,
+        }))
+        .await
+        .unwrap()
+        .into_inner()
+        .players;
+    assert_eq!(ordinary_players.len(), 1);
+    assert_eq!(ordinary_players[0].name, KNOWN_PROFILE);
+    let advanced = list_players(&state.db, ordinary_id).await.unwrap();
+    let known = advanced
+        .players
+        .iter()
+        .find(|row| row.player.as_ref() == ordinary_players.first())
+        .unwrap();
+    assert_eq!(known.observed_permission_level, Some(0));
+    assert_eq!(
+        api.get_stats(signed(Empty {}))
+            .await
+            .unwrap()
+            .into_inner()
+            .total_players,
+        1
+    );
 }
 
 #[tokio::test]
@@ -294,6 +562,7 @@ async fn advanced_permissions_and_history_stay_independent_of_catalog_updates() 
     let target = run_targets(state, vec![server_id])
         .await
         .unwrap()
+        .0
         .pop()
         .unwrap();
 
@@ -467,14 +736,21 @@ async fn advanced_permissions_and_history_stay_independent_of_catalog_updates() 
 
 #[tokio::test]
 async fn advanced_concurrent_runs_and_address_changes_cannot_store_stale_results() {
-    let addr = localhost(25569);
-    let (_database, api) = setup([addr]);
+    let [first, addr, removed, last] = [25569, 25570, 25571, 25572].map(localhost);
+    let (_database, api) = setup([first, addr, removed, last]);
     let state = &api.state;
+    let first_id = discover(state, first).await;
     let server_id = discover(state, addr).await;
-    promote(&state.db, server_id).await.unwrap();
+    let removed_id = discover(state, removed).await;
+    let last_id = discover(state, last).await;
+    let selected = vec![first_id, server_id, removed_id, last_id];
+    for id in &selected {
+        promote(&state.db, *id).await.unwrap();
+    }
     let target = run_targets(state, vec![server_id])
         .await
         .unwrap()
+        .0
         .pop()
         .unwrap();
     store_check(
@@ -500,10 +776,12 @@ async fn advanced_concurrent_runs_and_address_changes_cannot_store_stale_results
     let started_tx = tokio::sync::Mutex::new(Some(started_tx));
     let release_rx = tokio::sync::Mutex::new(Some(release_rx));
 
-    let run = run_with(state, vec![server_id], async |target| {
-        assert_eq!(target, addr);
-        started_tx.lock().await.take().unwrap().send(()).unwrap();
-        release_rx.lock().await.take().unwrap().await.unwrap();
+    let run = run_with(state, selected, async |target| {
+        assert_ne!(target, removed);
+        if target == addr {
+            started_tx.lock().await.take().unwrap().send(()).unwrap();
+            release_rx.lock().await.take().unwrap().await.unwrap();
+        }
         result(Outcome::EnteredPlay, Some(1), Outcome::Refused, None)
     });
     let edit = async {
@@ -512,7 +790,8 @@ async fn advanced_concurrent_runs_and_address_changes_cannot_store_stale_results
             .await
             .unwrap_err();
         assert_eq!(overlapping.code(), Code::ResourceExhausted);
-        for port in [25570, i32::from(addr.port())] {
+        remove(&state.db, removed_id).await.unwrap();
+        for port in [25573, i32::from(addr.port())] {
             api.overwrite_server(signed(OverwriteServerRequest {
                 server_id,
                 port: Some(port),
@@ -524,10 +803,24 @@ async fn advanced_concurrent_runs_and_address_changes_cannot_store_stale_results
         release_tx.send(()).unwrap();
     };
     let (run, ()) = tokio::join!(run, edit);
-    assert_eq!(run.unwrap_err().code(), Code::Aborted);
-    let queue = list(state).await.unwrap();
-    assert!(queue.entries[0].can_run);
-    assert!(queue.entries[0].checks.is_empty());
+    let response = run.unwrap();
+    assert_eq!(
+        response.failures,
+        [server_id, removed_id].map(|server_id| AdvancedRunFailure {
+            server_id,
+            message: "server was removed from Advanced or its address changed".into(),
+        })
+    );
+    let queue = response.queue.unwrap();
+    assert_eq!(
+        queue
+            .entries
+            .iter()
+            .map(|entry| (entry.server_id, entry.checks.len()))
+            .collect::<Vec<_>>(),
+        [(first_id, 1), (server_id, 0), (last_id, 1)]
+    );
+    assert!(queue.entries[1].can_run);
     let after_edit = list_players(&state.db, server_id)
         .await
         .unwrap()
@@ -544,19 +837,31 @@ async fn advanced_concurrent_runs_and_address_changes_cannot_store_stale_results
         result(Outcome::EnteredPlay, Some(1), Outcome::Refused, None)
     })
     .await
-    .unwrap_err();
-    assert_eq!(stale.code(), Code::Aborted);
+    .unwrap();
+    assert_eq!(stale.failures.len(), 1);
+    assert_eq!(stale.failures[0].server_id, server_id);
+    assert!(stale.queue.unwrap().entries[1].checks.is_empty());
 
     let listed = run_with(state, vec![server_id], async |_| {
         result(Outcome::EnteredPlay, Some(1), Outcome::Refused, None)
     })
     .await
     .unwrap();
-    assert_eq!(listed.entries[0].checks.len(), 1);
+    assert!(listed.failures.is_empty());
+    assert_eq!(listed.queue.unwrap().entries[1].checks.len(), 1);
     api.delete_server(signed(proto::api::ServerDeleteRequest { id: server_id }))
         .await
         .unwrap();
-    assert!(list(state).await.unwrap().entries.is_empty());
+    assert_eq!(
+        list(state)
+            .await
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|entry| entry.server_id)
+            .collect::<Vec<_>>(),
+        [first_id, last_id]
+    );
 }
 
 #[test]
@@ -580,16 +885,25 @@ fn advanced_migrations_preserve_existing_statuses_and_search() {
     DatabaseWrapper::migrate(database.path()).unwrap();
 
     let mut conn = database.connect();
-    let levels: (Option<i32>, Option<i32>, Option<i64>) = diesel::RunQueryDsl::first(
-        players::table.select((
-            players::manual_permission_level,
-            players::observed_permission_level,
-            players::observed_at,
-        )),
-        &mut conn,
-    )
-    .unwrap();
-    assert_eq!(levels, (None, None, None));
+    let player_metadata: (bool, Option<i32>, Option<i32>, Option<i64>) =
+        diesel::RunQueryDsl::first(
+            players::table.select((
+                players::permission_only,
+                players::manual_permission_level,
+                players::observed_permission_level,
+                players::observed_at,
+            )),
+            &mut conn,
+        )
+        .unwrap();
+    assert_eq!(player_metadata, (false, None, None, None));
+    assert!(
+        !diesel::RunQueryDsl::first::<bool>(
+            servers::table.select(servers::development_only),
+            &mut conn,
+        )
+        .unwrap()
+    );
     for migration_direction in [true, false] {
         if !migration_direction {
             conn.revert_last_migration(MIGRATIONS).unwrap();

@@ -5,4 +5,6 @@ DROP TABLE advanced_queue;
 ALTER TABLE players DROP COLUMN observed_at;
 ALTER TABLE players DROP COLUMN observed_permission_level;
 ALTER TABLE players DROP COLUMN manual_permission_level;
+ALTER TABLE players DROP COLUMN permission_only;
+ALTER TABLE servers DROP COLUMN development_only;
 ALTER TABLE servers DROP COLUMN loader_evidence;

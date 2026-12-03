@@ -31,7 +31,7 @@ service Api {
   rpc PromoteToAdvanced(AdvancedServerRequest) returns (Empty);
   rpc RemoveFromAdvanced(AdvancedServerRequest) returns (Empty);
   rpc RegisterAdvancedStand(AdvancedStandRequest) returns (Empty);
-  rpc RunAdvancedChecks(AdvancedRunRequest) returns (AdvancedQueue);
+  rpc RunAdvancedChecks(AdvancedRunRequest) returns (AdvancedRunResponse);
   rpc ListAdvancedPlayers(AdvancedServerRequest) returns (AdvancedPlayerList);
   rpc SetAdvancedPlayerPermission(AdvancedPermissionRequest) returns (Empty);
 
@@ -262,6 +262,7 @@ message AdvancedEntry {
   string version_name = 4;
   bool can_run = 5;
   repeated AdvancedCheck checks = 6;
+  bool development_only = 7;
 }
 
 message AdvancedCheck {
@@ -282,6 +283,16 @@ message AdvancedStandRequest {
 
 message AdvancedRunRequest {
   repeated int32 server_ids = 1;
+}
+
+message AdvancedRunResponse {
+  AdvancedQueue queue = 1;
+  repeated AdvancedRunFailure failures = 2;
+}
+
+message AdvancedRunFailure {
+  int32 server_id = 1;
+  string message = 2;
 }
 
 message AdvancedPlayerList {
