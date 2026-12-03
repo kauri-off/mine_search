@@ -22,7 +22,6 @@
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    // See docs/adr/0005-browser-deployment-and-protocol-adapter.md#adapt-generated-types-at-the-browser-api-boundary
     "erasableSyntaxOnly": false,
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true

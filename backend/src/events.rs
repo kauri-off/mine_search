@@ -1,6 +1,5 @@
 use tokio::sync::broadcast;
 
-// See docs/adr/0003-catalog-api-contract.md#live-server-detail
 const CAPACITY: usize = 256;
 
 pub struct ServerEvents {

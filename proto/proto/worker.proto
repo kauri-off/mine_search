@@ -2,17 +2,11 @@ syntax = "proto3";
 
 package worker;
 
-// See docs/adr/0004-worker-control-and-reporting.md#worker-initiated-control
-
 service WorkerControl {
   rpc Session(stream WorkerMessage) returns (stream ServerCommand);
 
-  // See docs/adr/0004-worker-control-and-reporting.md#update-targets-and-discovery-filters
-
   rpc FetchUpdateTargets(FetchUpdateTargetsRequest) returns (stream FetchUpdateTargetsResponse);
 }
-
-// See docs/adr/0004-worker-control-and-reporting.md#update-targets-and-discovery-filters
 
 message ServerFilter {
   optional bool online = 1;
@@ -61,8 +55,6 @@ message Heartbeat {
   WorkerMetrics metrics = 1;
 }
 
-// See docs/adr/0004-worker-control-and-reporting.md#metrics
-
 message WorkerMetrics {
   uint64 servers_found = 1;
   double scan_rate = 2;
@@ -74,8 +66,6 @@ message WorkerMetrics {
   double update_rate = 8;
   int64 last_update_unix = 9;
 }
-
-// See docs/adr/0004-worker-control-and-reporting.md#probe-results-and-acknowledgments
 
 message ScanResult {
   oneof outcome {
@@ -111,8 +101,6 @@ message ServerOffline {
   optional int32 port = 2;
 }
 
-// See docs/adr/0004-worker-control-and-reporting.md#worker-initiated-control
-
 message ServerCommand {
   oneof cmd {
     PingTask ping = 1;
@@ -123,8 +111,6 @@ message ServerCommand {
     Ack ack = 6;
   }
 }
-
-// See docs/adr/0004-worker-control-and-reporting.md#probe-results-and-acknowledgments
 
 message Ack {
   string result_id = 1;
@@ -144,8 +130,6 @@ message ScanTask {
   string ip = 1;
   int32 port = 2;
 }
-
-// See docs/adr/0004-worker-control-and-reporting.md#worker-initiated-control
 
 enum Control {
   CONTROL_UNSPECIFIED = 0;

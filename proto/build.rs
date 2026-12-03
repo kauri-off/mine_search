@@ -1,4 +1,3 @@
-// See docs/adr/0001-build-images-and-generate-shared-bindings.md#protocol-bindings
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let protos = ["proto/worker.proto", "proto/api.proto"];
     let includes = ["proto"];

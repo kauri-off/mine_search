@@ -9,7 +9,6 @@ pub struct Config {
     pub worker: Option<WorkerConfig>,
 }
 
-// See docs/adr/0004-worker-control-and-reporting.md#update-targets-and-discovery-filters
 #[derive(Debug, Deserialize, Clone, Default)]
 pub struct ServerFilter {
     pub online: Option<bool>,
@@ -92,7 +91,6 @@ fn default_update_concurrency() -> u32 {
     50
 }
 
-// See docs/adr/0004-worker-control-and-reporting.md#worker-initiated-control
 pub fn config_path() -> PathBuf {
     let args: Vec<String> = env::args().collect();
     if let Some(val) = args

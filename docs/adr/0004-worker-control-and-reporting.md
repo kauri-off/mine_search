@@ -24,7 +24,7 @@ Discovery applies a separate worker-side filter under `[worker.search_filter]` b
 
 ## Probe results and acknowledgments
 
-A discovery requires the status and the login probe. Its result carries login data, and a discovery conflict refreshes availability, favicon, timestamp, and player counts while preserving the existing details refreshed by the update path. An update refreshes server details by IP and can carry login data if a login probe was requested and succeeded. Existing login details survive status-only updates. An offline report updates the stored availability flag.
+A discovery requires the status and the login probe. Its result carries login data, and a discovery conflict refreshes availability, favicon, timestamp, and player counts while preserving the existing details refreshed by the update path. An update refreshes server details by IP and port and can carry login data if a login probe was requested and succeeded. Existing login details survive status-only updates. An offline report changes availability only when its address matches exactly one server. Older workers can omit the port.
 
 Results use the [durable outbox and acknowledgment protocol](0006-durable-worker-results.md).
 

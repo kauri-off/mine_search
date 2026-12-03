@@ -100,7 +100,6 @@ impl WorkerControl for WorkerService {
                             }
                         }
                         Some(worker_message::Kind::Result(result)) => {
-                            // See docs/adr/0006-durable-worker-results.md#delivery-and-acknowledgment
                             if result.result_id.trim().is_empty() {
                                 tracing::warn!("dropping scan result with a blank result ID");
                                 continue;
@@ -255,7 +254,6 @@ async fn writer_task(
                 if let Some(server_id) = maybe_id {
                     state.events.notify(server_id);
                 }
-                // See docs/adr/0006-durable-worker-results.md#delivery-and-acknowledgment
                 let _ = cmd_tx
                     .send_timeout(
                         Ok(ServerCommand {
