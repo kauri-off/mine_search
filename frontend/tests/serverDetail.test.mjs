@@ -168,6 +168,29 @@ test("server detail cannot overwrite a role while Advanced is saving it", { time
   assert.equal(button("Admin").matches(":disabled"), false);
 });
 
+test("an overlapping first player read is refreshed before a role editor unlocks", { timeout: 5000 }, async (t) => {
+  const stale = Promise.withResolvers();
+  const player = { id: 8, server_id: first.id, name: "PlayerEight", status: "Regular", last_seen_at: first.updated };
+  let reads = 0;
+  t.mock.method(serverApi, "fetchPlayerList", async () => ++reads === 1 ? stale.promise : [{ ...player, status: "Admin" }]);
+  const { playerWriteKey, refreshPlayerQueries } = await import("../src/hooks/useServerStream.ts");
+  const { button, queryClient, flushQueries } = await mount(t);
+  const saving = Promise.withResolvers();
+  const pendingWrite = queryClient.getMutationCache().build(queryClient, {
+    mutationKey: playerWriteKey(first.id),
+    mutationFn: () => saving.promise,
+    onSuccess: () => refreshPlayerQueries(queryClient, first.id),
+  });
+  await act(async () => { void pendingWrite.execute(); });
+  await act(async () => saving.resolve());
+  await flushQueries();
+  assert.equal(reads, 2);
+  await act(async () => stale.resolve([player]));
+  await flushQueries();
+  assert.equal(button("Admin").getAttribute("aria-pressed"), "true");
+  assert.equal(button("Regular").matches(":disabled"), false);
+});
+
 test("the server summary supports loading, retry, live updates and a route with no samples", { timeout: 5000 }, async (t) => {
   const pending = Promise.withResolvers();
   const fetchSummary = t.mock.method(serverApi, "fetchServerSummary", () => pending.promise);

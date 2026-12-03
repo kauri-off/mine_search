@@ -63,9 +63,14 @@ export const Advanced = () => {
               const { failures } = await advancedApi.run(batch);
               issues.push(...failures.map(({ serverId, message }): RunIssue => ({ kind: "failed", serverId, message })));
             } catch (error) {
-              issues.push(...batch.map((serverId): RunIssue => ({ kind: "uncertain", serverId })));
-              issues.push(...command.serverIds.slice(offset + MAX_BATCH).map((serverId): RunIssue => ({ kind: "unsent", serverId })));
-              return { issues, error: errorCode(error) };
+              const code = errorCode(error);
+              const stoppedBeforeRunning = code === Code.ResourceExhausted;
+              if (!stoppedBeforeRunning) {
+                issues.push(...batch.map((serverId): RunIssue => ({ kind: "uncertain", serverId })));
+              }
+              const firstUnsent = stoppedBeforeRunning ? offset : offset + batch.length;
+              issues.push(...command.serverIds.slice(firstUnsent).map((serverId): RunIssue => ({ kind: "unsent", serverId })));
+              return { issues, error: code };
             }
           }
           return { issues };

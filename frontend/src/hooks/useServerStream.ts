@@ -17,6 +17,15 @@ export async function invalidateServerSummary(queryClient: QueryClient, serverId
   await queryClient.invalidateQueries({ queryKey });
 }
 
+export async function refreshPlayerQueries(queryClient: QueryClient, serverId: number) {
+  const keys = [["playerList", serverId], ["advancedPlayers", serverId], ["players"]];
+  await Promise.all(keys.map((queryKey) => queryClient.cancelQueries({ queryKey })));
+  await Promise.all([
+    ...keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+    invalidateServerSummary(queryClient, serverId),
+  ]);
+}
+
 export function useServerStream(serverId: number) {
   const queryClient = useQueryClient();
   const [isPinging, setIsPinging] = useState(false);

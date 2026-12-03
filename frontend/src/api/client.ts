@@ -246,8 +246,8 @@ export const serverApi = {
 
   deleteServer: (body: ServerDeleteRequest) => client.deleteServer({ id: body.id }),
 
-  fetchPlayerList: async (body: PlayerListRequest): Promise<PlayerResponse[]> => {
-    const res = await client.listPlayers({ serverId: body.server_id });
+  fetchPlayerList: async (body: PlayerListRequest, signal?: AbortSignal): Promise<PlayerResponse[]> => {
+    const res = await client.listPlayers({ serverId: body.server_id }, { signal });
     return res.players.map(toPlayerInfo);
   },
 

@@ -21,7 +21,7 @@ import { ServerSummaryCard } from "@/components/serverDetail/ServerSummaryCard";
 import { HtmlCard } from "@/components/serverDetail/HtmlCard";
 import { PlayersTable } from "@/components/serverDetail/PlayersTable";
 import { ErrorState, Spinner } from "@/components";
-import { invalidateServerSummary, playerWriteKey, serverSummaryKey, serverUpdateKey, useServerStream } from "@/hooks/useServerStream";
+import { playerWriteKey, refreshPlayerQueries, serverSummaryKey, serverUpdateKey, useServerStream } from "@/hooks/useServerStream";
 
 const OnlineGraph = lazy(() =>
   import("@/components/serverDetail/OnlineGraph").then((m) => ({ default: m.OnlineGraph })),
@@ -75,7 +75,7 @@ const ServerDetailView = ({ id }: { id: number }) => {
 
   const players = useQuery({
     queryKey: playersKey,
-    queryFn: () => serverApi.fetchPlayerList({ server_id: serverId! }),
+    queryFn: ({ signal }) => serverApi.fetchPlayerList({ server_id: serverId! }, signal),
     enabled: serverId !== undefined,
     staleTime: STALE_MS,
   });
@@ -123,11 +123,7 @@ const ServerDetailView = ({ id }: { id: number }) => {
     onError: () => toast.error(t.feedback.deleteError),
   });
 
-  const invalidatePlayerQueries = () => Promise.all([
-    queryClient.invalidateQueries({ queryKey: ["players"] }),
-    queryClient.invalidateQueries({ queryKey: ["advancedPlayers", id] }),
-    invalidateServerSummary(queryClient, serverId!),
-  ]);
+  const invalidatePlayerQueries = () => refreshPlayerQueries(queryClient, id);
 
   const isUpdatingPlayer = useIsMutating({ mutationKey: playerWriteKey(id) }) > 0;
   const updatePlayerMutation = useMutation({

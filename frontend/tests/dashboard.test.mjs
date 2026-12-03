@@ -736,9 +736,9 @@ test("Advanced reports both an older Panel and an unavailable check service", { 
     if (!panelSupportsAdvanced) throw new ConnectError("synthetic older Panel", Code.Unimplemented);
     return queue;
   });
-  let checkServiceAvailable = false;
+  let checkError = Code.ResourceExhausted;
   t.mock.method(ui.client, "runAdvancedChecks", async () => {
-    if (!checkServiceAvailable) throw new ConnectError("synthetic worker failure", Code.Unavailable);
+    if (checkError !== undefined) throw new ConnectError("synthetic worker failure", checkError);
     return { queue, failures: [] };
   });
   await ui.go("/advanced");
@@ -747,10 +747,15 @@ test("Advanced reports both an older Panel and an unavailable check service", { 
   await act(async () => ui.button("Refresh queue").click());
   await act(async () => ui.button("Select runnable servers").click());
   await act(async () => ui.button("Run checks (1)").click());
+  assert.match(ui.document.querySelector('[role="alert"]').textContent, /Another Advanced check is already running/);
+  assert.match(ui.document.querySelector('[role="alert"] li').textContent, /Unsent/);
+  assert.equal(ui.button("Run checks (1)").disabled, false);
+  checkError = Code.Unavailable;
+  await act(async () => ui.button("Run checks (1)").click());
   assert.match(ui.document.querySelector('[role="alert"]').textContent, /Advanced checks are currently unavailable/);
   assert.match(ui.document.querySelector('[role="alert"] li').textContent, /Submitted, outcome unknown/);
   assert.equal(ui.button("Run checks").disabled, true);
-  checkServiceAvailable = true;
+  checkError = undefined;
   await act(async () => ui.button("Select runnable servers").click());
   await act(async () => ui.button("Run checks (1)").click());
   assert.equal(ui.document.querySelector('[role="alert"]'), null);

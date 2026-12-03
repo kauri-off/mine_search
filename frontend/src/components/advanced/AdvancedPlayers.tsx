@@ -3,7 +3,7 @@ import { Code } from "@connectrpc/connect";
 import { advancedApi, errorCode, serverApi } from "@/api/client";
 import { CopyButton, ErrorState, Spinner, StatusBlock } from "@/components";
 import { PLAYER_STATUSES, PLAYER_STATUS_COLOR } from "@/constants/serverDetail";
-import { invalidateServerSummary, playerWriteKey } from "@/hooks/useServerStream";
+import { playerWriteKey, refreshPlayerQueries } from "@/hooks/useServerStream";
 import { useTranslation } from "@/i18n";
 import type { UpdatePlayerRequest } from "@/types";
 import { absoluteTime, relativeTime } from "@/utils/time";
@@ -30,15 +30,12 @@ export const AdvancedPlayers = ({ serverId }: { serverId: number }) => {
       ? advancedApi.setPermission(serverId, command.playerId, command.level)
       : serverApi.updatePlayer(command.body),
     onSuccess: async (_response, command) => {
-      const refresh = [queryClient.invalidateQueries({ queryKey })];
       if (command.kind === "role") {
-        refresh.push(
-          queryClient.invalidateQueries({ queryKey: ["playerList", serverId] }),
-          queryClient.invalidateQueries({ queryKey: ["players"] }),
-          invalidateServerSummary(queryClient, serverId),
-        );
+        await refreshPlayerQueries(queryClient, serverId);
+      } else {
+        await queryClient.cancelQueries({ queryKey });
+        await queryClient.invalidateQueries({ queryKey });
       }
-      await Promise.all(refresh);
     },
   });
 
