@@ -1,5 +1,6 @@
 use std::{io, time::Duration};
 
+use proto::worker::LoaderEvidence;
 use serde_json::Value;
 use tokio::{net::TcpStream, time::timeout};
 
@@ -30,6 +31,7 @@ pub struct ScanReport {
     pub players_max: i32,
     pub player_names: Vec<String>,
     pub requires_mods: bool,
+    pub loader_evidence: LoaderEvidence,
     pub favicon: Option<String>,
     pub ping: Option<i64>,
     pub extra: Option<ScanExtra>,
@@ -86,6 +88,7 @@ fn build_report(
     extra: Option<ScanExtra>,
 ) -> ScanReport {
     let requires_mods = status.requires_mods();
+    let loader_evidence = status.loader_evidence();
     let mut description = status.description;
     strip_nul(&mut description);
 
@@ -106,6 +109,7 @@ fn build_report(
             .filter(|name| !name.is_empty())
             .collect(),
         requires_mods,
+        loader_evidence,
         favicon: status.favicon.as_deref().and_then(normalize_favicon),
         ping,
         extra: extra.map(|mut e| {
