@@ -1,5 +1,6 @@
 import type { Locale } from "date-fns";
 import type { ServerSortOption } from "@/constants/dashboardFilters";
+import type { AdvancedLoginOutcome } from "@/gen/api_pb";
 
 export interface Translations {
   dateFnsLocale: Locale;
@@ -26,9 +27,67 @@ export interface Translations {
     ms: string;
   };
   card: {
-    mods: string;
+    loaderNone: string;
+    loaderName: string;
+    loaderAdvertised: string;
+    loaderLegacy: string;
     cracked: string;
     copyAddress: string;
+  };
+  advanced: {
+    title: string;
+    queue: string;
+    emptyQueue: string;
+    queueError: string;
+    refresh: string;
+    updatingQueue: string;
+    promote: string;
+    promoting: string;
+    promoted: string;
+    promoteError: string;
+    panelUnsupported: string;
+    selectTarget: string;
+    selectRunnable: string;
+    clearSelection: string;
+    runnable: string;
+    viewOnly: string;
+    runSelected: (count: number) => string;
+    batchLimit: (count: number) => string;
+    running: string;
+    runFinished: string;
+    runUnavailable: string;
+    runBusy: string;
+    runError: string;
+    remove: string;
+    removing: string;
+    removeError: string;
+    developmentPort: string;
+    registerStand: string;
+    registering: string;
+    standError: string;
+    recentChecks: string;
+    noChecks: string;
+    checkedAt: string;
+    availability: string;
+    responded: string;
+    partiallyUnavailable: string;
+    unavailable: string;
+    knownProfile: string;
+    freshProfile: string;
+    vanilla: string;
+    vanillaCompatible: string;
+    whitelist: string;
+    profileDependent: string;
+    freshEntered: string;
+    unknown: string;
+    outcomes: Record<AdvancedLoginOutcome, string>;
+    serverPlayers: string;
+    manualRole: string;
+    observedPermission: string;
+    manualPermission: string;
+    noOverride: string;
+    savingPlayer: string;
+    permissionLevels: readonly [string, string, string, string, string];
   };
   toolbar: {
     copyLink: string;
@@ -198,6 +257,7 @@ export interface Translations {
     statusOffline: string;
     licensed: string;
     modsRequired: string;
+    loaderEvidence: string;
     lastSeen: string;
     yes: string;
     no: string;

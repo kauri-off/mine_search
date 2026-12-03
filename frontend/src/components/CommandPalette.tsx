@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Dialog, DialogPanel, Combobox, ComboboxInput, ComboboxOption, ComboboxOptions } from "@headlessui/react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { BarChart3, Cpu, Keyboard, LayoutDashboard, Search, Server, Users, type LucideIcon } from "lucide-react";
+import { BarChart3, Cpu, FlaskConical, Keyboard, LayoutDashboard, Search, Server, Users, type LucideIcon } from "lucide-react";
 import { serverApi } from "@/api/client";
 import { DEFAULT_FILTERS } from "@/constants/dashboardFilters";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -69,6 +69,7 @@ export const CommandPalette = ({ onClose, onShowHelp }: CommandPaletteProps) => 
       ["/stats", t.stats.title, BarChart3],
       ["/players", t.players.title, Users],
       ["/workers", t.workers.title, Cpu],
+      ["/advanced", t.advanced.title, FlaskConical],
     ];
     const needle = trimmed.toLowerCase();
     return entries

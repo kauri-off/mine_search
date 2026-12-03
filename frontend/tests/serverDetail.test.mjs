@@ -10,7 +10,7 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import ts from "typescript";
-import { emptySummary, first, firstSummary, second, serverApi, streams, workerApi } from "./fixtures/serverStreamTransport.mjs";
+import { advancedApi, emptySummary, first, firstSummary, second, serverApi, streams, workerApi } from "./fixtures/serverStreamTransport.mjs";
 
 const sourceRoot = new URL("../src/", import.meta.url);
 const transport = new URL("./fixtures/serverStreamTransport.mjs", import.meta.url).href;
@@ -31,7 +31,7 @@ registerHooks({
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
-    if (!url.startsWith(sourceRoot.href) || !url.endsWith(".tsx")) return nextLoad(url, context);
+    if (!url.startsWith(sourceRoot.href) || !/\.tsx?$/.test(url)) return nextLoad(url, context);
     const { outputText } = ts.transpileModule(readFileSync(new URL(url), "utf8"), {
       fileName: url,
       compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
@@ -87,7 +87,8 @@ async function mount(t) {
   await act(async () => streams[0].push(first));
 
   function button(label) {
-    return [...document.querySelectorAll("button")].find((item) => item.textContent.trim() === label);
+    return [...document.querySelectorAll("button")].find((item) =>
+      item.getAttribute("aria-label") === label || item.textContent.trim() === label);
   }
 
   async function click(label) {
@@ -136,6 +137,17 @@ test("a terminal stream overrides a cached server and only affects that route", 
   await act(async () => streams[1].push(second));
   assert.doesNotMatch(document.body.textContent, /Server not found/);
   assert.ok(button("Ping server"));
+});
+
+test("the normal server card can promote the current catalog entry", { timeout: 5000 }, async (t) => {
+  const promote = t.mock.method(advancedApi, "promote", async () => ({}));
+  const { click, navigate } = await mount(t);
+  await click("Add to Advanced · 192.0.2.1");
+  await navigate(second.id);
+  await act(async () => streams[1].push(second));
+  await click("Add to Advanced · 192.0.2.1:25566");
+  assert.deepEqual(promote.mock.calls.map((call) => call.arguments[0]), [first.id, second.id]);
+  assert.doesNotMatch(document.body.textContent, /Whitelist evidence|Observed permission|Fresh profile/);
 });
 
 test("the server summary supports loading, retry, live updates and a route with no samples", { timeout: 5000 }, async (t) => {
