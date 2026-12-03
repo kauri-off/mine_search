@@ -143,6 +143,42 @@ async fn encryption_request_ends_without_a_response() {
     assert_eq!(result.permission_level, None);
 }
 
+#[test]
+fn encrypted_login_without_authentication_is_unsupported() {
+    let mut request = vec![0, 3, 1, 2, 3, 4, 1, 2, 3, 4, 0];
+    assert_eq!(
+        encryption_outcome(766, &request).unwrap(),
+        LocalProbeOutcome::Unsupported
+    );
+    *request.last_mut().unwrap() = 1;
+    assert_eq!(
+        encryption_outcome(766, &request).unwrap(),
+        LocalProbeOutcome::AuthenticationRequired
+    );
+    request.pop();
+    assert!(encryption_outcome(766, &request).is_err());
+}
+
+#[test]
+fn configuration_resource_pack_offers_are_unsupported() {
+    for (number, packet) in [
+        (764, 6),
+        (765, 7),
+        (766, 9),
+        (767, 9),
+        (768, 9),
+        (774, 9),
+        (775, 9),
+        (776, 9),
+    ] {
+        let configuration = Protocol::for_number(number).unwrap().configuration.unwrap();
+        assert!(matches!(
+            configuration.action(packet),
+            ConfigurationAction::Unsupported
+        ));
+    }
+}
+
 #[tokio::test]
 async fn unsupported_version_ends_after_status_and_pong() {
     let (listener, target) = listen().await;

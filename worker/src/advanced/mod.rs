@@ -6,6 +6,7 @@ use std::{
 use anyhow::{Context, ensure};
 use mc_protocol::{
     packet::{RawPacket, UncompressedPacket},
+    ser::deserialize_string_with_max,
     varint::VarInt,
 };
 use serde::Deserialize;
@@ -261,10 +262,7 @@ async fn read_login(
             let s2c::LoginDisconnect { reason: _reason } = packet.deserialize_payload()?;
             Ok(LocalProbeOutcome::Refused)
         }
-        s2c::EncryptionRequest::PACKET_ID => {
-            ensure!(!packet.payload.is_empty(), "empty encryption request");
-            Ok(LocalProbeOutcome::AuthenticationRequired)
-        }
+        s2c::EncryptionRequest::PACKET_ID => encryption_outcome(protocol.number, &packet.payload),
         s2c::LoginFinished::PACKET_ID => {
             Ok(if protocol.profile.matches(&packet.payload, profile)? {
                 LocalProbeOutcome::ProfileOnly
@@ -273,6 +271,27 @@ async fn read_login(
             })
         }
         _ => Ok(LocalProbeOutcome::Unsupported),
+    }
+}
+
+fn encryption_outcome(protocol: i32, mut payload: &[u8]) -> anyhow::Result<LocalProbeOutcome> {
+    ensure!(!payload.is_empty(), "empty encryption request");
+    if protocol < 766 {
+        return Ok(LocalProbeOutcome::AuthenticationRequired);
+    }
+
+    deserialize_string_with_max(&mut payload, 20)?;
+    for _ in 0..2 {
+        let length = usize::try_from(VarInt::read_sync(&mut payload)?.0)?;
+        ensure!(length > 0, "empty encryption request field");
+        payload = payload
+            .get(length..)
+            .context("truncated encryption request")?;
+    }
+    match payload {
+        [0] => Ok(LocalProbeOutcome::Unsupported),
+        [1] => Ok(LocalProbeOutcome::AuthenticationRequired),
+        _ => anyhow::bail!("invalid authentication flag"),
     }
 }
 
