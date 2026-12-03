@@ -35,7 +35,7 @@ pub fn decode_frame(raw: &RawPacket, threshold: Option<i32>) -> anyhow::Result<U
                 .0,
         )?;
     }
-    Ok(raw.uncompress(threshold)?)
+    Ok(raw.uncompress(threshold.map(|_| 0))?)
 }
 
 fn checked_len(declared: i32) -> anyhow::Result<usize> {

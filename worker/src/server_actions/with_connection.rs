@@ -173,6 +173,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn compressed_disconnect_below_threshold_preserves_reason() {
+        let (mut client, mut server) = server_with(vec![(0x03, varint_payload(256))]).await;
+        UncompressedPacket::new(0x00, string_payload(r#"{"text":"whitelisted"}"#))
+            .to_raw_packet_compressed(Some(0))
+            .unwrap()
+            .write_async(&mut server)
+            .await
+            .unwrap();
+        let extra = run(&mut client).await.unwrap();
+        assert_eq!(extra.disconnect_reason.unwrap()["text"], "whitelisted");
+    }
+
+    #[tokio::test]
     async fn negative_threshold_disables_compression() {
         let (mut client, _server) =
             server_with(vec![(0x03, varint_payload(-1)), (0x01, vec![])]).await;
