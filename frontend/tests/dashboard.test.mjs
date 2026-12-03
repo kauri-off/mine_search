@@ -562,7 +562,7 @@ test("Advanced promotes catalog servers and runs only selected provisioned entri
 
   const first = queue.entries[0];
   const outcomes = [
-    [Outcome.ENTERED_PLAY, Outcome.REFUSED, Whitelist.PROFILE_DEPENDENT],
+    [Outcome.ENTERED_PLAY, Outcome.REFUSED, Whitelist.KNOWN_ENTERED_FRESH_REFUSED],
     [Outcome.PROFILE_ONLY, Outcome.AUTHENTICATION_REQUIRED, Whitelist.UNKNOWN],
     [Outcome.REFUSED, Outcome.REFUSED, Whitelist.UNKNOWN],
     [Outcome.UNAVAILABLE, Outcome.UNSUPPORTED, Whitelist.UNKNOWN],
@@ -575,12 +575,12 @@ test("Advanced promotes catalog servers and runs only selected provisioned entri
   })) }, ...queue.entries.slice(1)];
   const olderResult = { ...queue };
   queue.entries = [...queue.entries, { ...first, serverId: 4, ip: "server-4.example.test", checks: [] }];
-  await act(async () => pending.resolve(olderResult));
+  await act(async () => pending.resolve({ queue: olderResult, failures: [] }));
   assert.match(ui.document.body.textContent, /server-4\.example\.test/);
   const firstReport = ui.document.querySelector("article");
   assert.deepEqual([...firstReport.querySelectorAll("tbody tr")].map((row) =>
     [...row.cells].slice(1).map((cell) => cell.textContent)), [
-    ["767", "Responded", "Entered Play", "Refused", "Compatible", "Likely profile-based"],
+    ["767", "Responded", "Entered Play", "Refused", "Compatible", "Possible whitelist"],
     ["767", "Responded", "Login profile only", "Authentication required", "Unknown", "Unknown"],
     ["767", "Responded", "Refused", "Refused", "Refused", "Unknown"],
     ["N/A", "Unavailable", "Unavailable", "Unsupported", "Unknown", "Unknown"],
@@ -588,12 +588,36 @@ test("Advanced promotes catalog servers and runs only selected provisioned entri
   ]);
   assert.equal(firstReport.querySelector("time").dateTime, "2026-03-01T10:04:00Z");
   await ui.go("/?online=1");
-  assert.doesNotMatch(ui.document.body.textContent, /Likely profile-based|Fresh profile entered/);
+  assert.doesNotMatch(ui.document.body.textContent, /Possible whitelist|Fresh profile entered/);
   await ui.go("/advanced");
-  assert.match(ui.document.body.textContent, /Likely profile-based/);
+  assert.match(ui.document.body.textContent, /Possible whitelist/);
   await act(async () => ui.button("Remove from queue · server-5.example.test").click());
   assert.deepEqual(remove.mock.calls[0].arguments, [{ serverId: 5 }]);
   assert.doesNotMatch(ui.document.body.textContent, /server-5\.example\.test/);
+});
+
+test("Advanced splits large selections and retries only unfinished checks", { timeout: 5000 }, async (t) => {
+  const ui = await mount(t, "/?online=1");
+  const queue = {
+    entries: page(6, 6).map(({ id, ip, port, versionName }) => ({
+      serverId: id, ip, port, versionName, canRun: true, checks: [], developmentOnly: id === 1,
+    })), developmentPorts: [],
+  };
+  t.mock.method(ui.client, "listAdvanced", async () => queue);
+  let batch = 0;
+  const run = t.mock.method(ui.client, "runAdvancedChecks", async () => ({
+    queue,
+    failures: ++batch < 3 ? [{ serverId: batch === 1 ? 5 : 2, message: "Check interrupted" }] : [],
+  }));
+  await ui.go("/advanced");
+  assert.equal(ui.document.querySelector('article a[href="/server/1"]'), null);
+  await act(async () => ui.button("Select runnable servers").click());
+  await act(async () => ui.button("Run checks (6)").click());
+  assert.deepEqual(run.mock.calls.map((call) => call.arguments[0].serverIds), [[6, 5, 4, 3], [2, 1]]);
+  assert.match(ui.document.querySelector('[role="alert"]').textContent, /server-5\.example\.test.*server-2\.example\.test/);
+  await act(async () => ui.button("Run checks (2)").click());
+  assert.deepEqual(run.mock.calls[2].arguments[0].serverIds, [5, 2]);
+  assert.equal(ui.document.querySelector('[role="alert"]'), null);
 });
 
 test("Advanced edits and resets permission independently of observations and legacy roles", { timeout: 5000 }, async (t) => {
@@ -661,7 +685,7 @@ test("Advanced reports both an older Panel and an unavailable check service", { 
   let checkServiceAvailable = false;
   t.mock.method(ui.client, "runAdvancedChecks", async () => {
     if (!checkServiceAvailable) throw new ConnectError("synthetic worker failure", Code.Unavailable);
-    return queue;
+    return { queue, failures: [] };
   });
   await ui.go("/advanced");
   assert.match(ui.document.querySelector('[role="alert"]').textContent, /Panel version does not support Advanced/);

@@ -52,9 +52,9 @@ export interface Translations {
     runnable: string;
     viewOnly: string;
     runSelected: (count: number) => string;
-    batchLimit: (count: number) => string;
     running: string;
     runFinished: string;
+    runPartial: string;
     runUnavailable: string;
     runBusy: string;
     runError: string;
@@ -77,7 +77,7 @@ export interface Translations {
     vanilla: string;
     vanillaCompatible: string;
     whitelist: string;
-    profileDependent: string;
+    possibleWhitelist: string;
     freshEntered: string;
     unknown: string;
     outcomes: Record<AdvancedLoginOutcome, string>;

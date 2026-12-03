@@ -13,7 +13,7 @@ export const AdvancedChecks = ({ checks }: { checks: AdvancedCheck[] }) => {
   const headings = [a.checkedAt, t.serverInfo.protocol, a.availability, a.knownProfile, a.freshProfile, a.vanilla, a.whitelist];
   const whitelistLabels = {
     [Whitelist.UNKNOWN]: a.unknown,
-    [Whitelist.PROFILE_DEPENDENT]: a.profileDependent,
+    [Whitelist.KNOWN_ENTERED_FRESH_REFUSED]: a.possibleWhitelist,
     [Whitelist.FRESH_PROFILE_ENTERED]: a.freshEntered,
   };
   return (

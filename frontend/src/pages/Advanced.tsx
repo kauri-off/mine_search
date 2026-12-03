@@ -15,6 +15,8 @@ type QueueChange =
   | { kind: "remove"; serverId: number }
   | { kind: "stand"; port: number };
 
+type TargetFailure = { serverId: number; message: string };
+
 const queueKey = ["advanced"];
 const mutationKey = ["advancedQueueChange"];
 const MAX_BATCH = 4;
@@ -36,8 +38,20 @@ export const Advanced = () => {
     mutationKey,
     mutationFn: async (command: QueueChange) => {
       switch (command.kind) {
-        case "run":
-          return await advancedApi.run(command.serverIds);
+        case "run": {
+          const failures: TargetFailure[] = [];
+          for (let offset = 0; offset < command.serverIds.length; offset += MAX_BATCH) {
+            try {
+              const result = await advancedApi.run(command.serverIds.slice(offset, offset + MAX_BATCH));
+              failures.push(...result.failures);
+            } catch (error) {
+              if (offset === 0) throw error;
+              failures.push(...command.serverIds.slice(offset).map((serverId) => ({ serverId, message: a.runError })));
+              break;
+            }
+          }
+          return failures;
+        }
         case "remove":
           await advancedApi.remove(command.serverId);
           break;
@@ -46,9 +60,10 @@ export const Advanced = () => {
           break;
       }
     },
-    onSettled: async (_data, error, command) => {
+    onSettled: async (failures, error, command) => {
       const refresh = [queryClient.invalidateQueries({ queryKey: queueKey })];
       if (command.kind === "run") {
+        if (failures?.length) setSelected(new Set(failures.map(({ serverId }) => serverId)));
         refresh.push(
           queryClient.invalidateQueries({ queryKey: ["advancedPlayers"] }),
           queryClient.invalidateQueries({ queryKey: ["players"] }),
@@ -79,9 +94,7 @@ export const Advanced = () => {
   const entries = queue.data?.entries ?? [];
   const runnableIds = entries.filter((entry) => entry.canRun).map((entry) => entry.serverId);
   const selectedIds = runnableIds.filter((id) => selected.has(id));
-  const manyRunnable = runnableIds.length > MAX_BATCH;
-  const fullSelection = selectedIds.length >= MAX_BATCH;
-  const showClearSelection = manyRunnable || (selectedIds.length > 0 && selectedIds.length === runnableIds.length);
+  const showClearSelection = selectedIds.length > 0 && selectedIds.length === runnableIds.length;
   const ports = queue.data?.developmentPorts ?? [];
   const port = developmentPort !== undefined && ports.includes(developmentPort) ? developmentPort : ports[0];
   const disableChanges = isChanging || queue.isFetching || queue.isError;
@@ -118,7 +131,7 @@ export const Advanced = () => {
                   <button
                     type="button"
                     className={button}
-                    disabled={disableChanges || runnableIds.length === 0 || (manyRunnable && selectedIds.length === 0)}
+                    disabled={disableChanges || runnableIds.length === 0}
                     onClick={() => setSelected(new Set(showClearSelection ? [] : runnableIds))}
                   >
                     {showClearSelection ? a.clearSelection : a.selectRunnable}
@@ -126,21 +139,30 @@ export const Advanced = () => {
                   <button
                     type="button"
                     className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
-                    disabled={disableChanges || selectedIds.length === 0 || selectedIds.length > MAX_BATCH}
+                    disabled={disableChanges || selectedIds.length === 0}
                     onClick={() => change.mutate({ kind: "run", serverIds: selectedIds })}
                   >
                     {change.isPending && operation === "run" ? a.running : a.runSelected(selectedIds.length)}
                   </button>
                 </div>
               </div>
-              {manyRunnable && <p id="advanced-batch-limit" className="text-sm text-muted">{a.batchLimit(MAX_BATCH)}</p>}
               {isChanging && (
                 <p role="status" className="text-sm text-muted">
                   {change.isPending && operation ? pendingLabels[operation] : a.updatingQueue}
                 </p>
               )}
               {change.isError && <p role="alert" className="text-sm text-red-400">{failureText}</p>}
-              {change.isSuccess && operation === "run" && <p role="status" className="text-sm text-muted">{a.runFinished}</p>}
+              {change.isSuccess && operation === "run" && (change.data?.length ? (
+                <div role="alert" className="text-sm text-red-400">
+                  <p>{a.runPartial}</p>
+                  <ul className="list-inside list-disc">
+                    {change.data.map(({ serverId, message }) => {
+                      const entry = entries.find((item) => item.serverId === serverId);
+                      return <li key={serverId}>{entry ? formatAddress(entry.ip, entry.port) : `#${serverId}`} · {message}</li>;
+                    })}
+                  </ul>
+                </div>
+              ) : <p role="status" className="text-sm text-muted">{a.runFinished}</p>)}
               {entries.length === 0 && <p className="py-4 text-sm text-faint">{a.emptyQueue}</p>}
               {entries.map((entry) => {
                 const id = entry.serverId;
@@ -155,9 +177,8 @@ export const Advanced = () => {
                         <input
                           type="checkbox"
                           aria-label={`${a.selectTarget} · ${address}`}
-                          aria-describedby={manyRunnable ? "advanced-batch-limit" : undefined}
                           checked={entry.canRun && selected.has(id)}
-                          disabled={disableChanges || !entry.canRun || (fullSelection && !selected.has(id))}
+                          disabled={disableChanges || !entry.canRun}
                           onChange={(event) => {
                             const checked = event.currentTarget.checked;
                             setSelected((previous) => {
@@ -171,7 +192,9 @@ export const Advanced = () => {
                         />
                         <div className="min-w-0">
                           <h3 id={headingId} className="break-all font-mono text-sm font-semibold">
-                            <Link to={serverPath(id)} className="hover:text-indigo-300">{address}</Link>
+                            {entry.developmentOnly ? address : (
+                              <Link to={serverPath(id)} className="hover:text-indigo-300">{address}</Link>
+                            )}
                           </h3>
                           <p className="text-xs text-muted">
                             {entry.versionName && `${entry.versionName} · `}
