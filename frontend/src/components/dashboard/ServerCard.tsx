@@ -4,11 +4,13 @@ import { cn } from "@/cn";
 import type { ServerInfoResponse } from "@/types";
 import { useTranslation } from "@/i18n";
 import { CopyButton } from "@/components";
+import { PromoteToAdvanced } from "@/components/advanced/PromoteToAdvanced";
 import { ChatHtml } from "@/components/ChatHtml";
 import { ServerFavicon } from "@/components/ServerFavicon";
 import type { Density } from "@/hooks/useDensity";
 import { formatAddress, serverPath } from "@/utils/address";
 import { absoluteTime, relativeTime } from "@/utils/time";
+import { loaderHint } from "@/utils/loaderEvidence";
 
 function getPingBadgeClass(ping: bigint | null): string {
   if (ping === null) return "bg-surface text-faint";
@@ -50,8 +52,10 @@ export const SkeletonCard = () => (
 export const ServerCard = memo(({ server, density }: ServerCardProps) => {
   const { t } = useTranslation();
   const compact = density === "compact";
+  const address = formatAddress(server.ip, server.port);
   const status = server.was_online ? t.serverInfo.statusOnline : t.serverInfo.statusOffline;
   const ping = server.ping === null ? t.common.notAvailable : `${Number(server.ping)} ${t.serverInfo.ms}`;
+  const loader = loaderHint(server);
 
   return (
     <div
@@ -68,16 +72,17 @@ export const ServerCard = memo(({ server, density }: ServerCardProps) => {
               to={serverPath(server.id)}
               className="after:absolute after:inset-0 after:rounded-xl focus:outline-none focus-visible:after:outline-2 focus-visible:after:outline-indigo-400"
             >
-              {formatAddress(server.ip, server.port)}
+              {address}
             </Link>
           </h3>
           <CopyButton
-            text={formatAddress(server.ip, server.port)}
+            text={address}
             label={t.card.copyAddress}
             className="z-10 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:focus-visible:opacity-100"
           />
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          <PromoteToAdvanced serverId={server.id} address={address} className="z-10" />
           <span className={cn("px-1.5 py-0.5 rounded text-xs font-mono tabular-nums", getPingBadgeClass(server.ping))}>
             {ping}
           </span>
@@ -105,8 +110,8 @@ export const ServerCard = memo(({ server, density }: ServerCardProps) => {
           <span className={cn(neutralChip, "tabular-nums")}>
             {server.online}/{server.max}
           </span>
-          {server.requires_mods && (
-            <span className={`${chip} bg-purple-950/40 text-purple-300 border border-purple-800/30`}>{t.card.mods}</span>
+          {loader !== "loaderNone" && (
+            <span className={`${chip} bg-purple-950/40 text-purple-300 border border-purple-800/30`}>{t.card[loader]}</span>
           )}
           {!server.license && (
             <span className={`${chip} bg-orange-950/40 text-orange-300 border border-orange-800/30`}>{t.card.cracked}</span>

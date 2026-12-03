@@ -10,6 +10,7 @@ interface PlayersTableProps {
   players: PlayerResponse[] | undefined;
   isLoading?: boolean;
   isError?: boolean;
+  isUpdatingStatus?: boolean;
   onRetry?: () => void;
   onUpdateStatus: (playerId: number, status: PlayerStatus) => void;
   onDeletePlayer: (playerId: number) => void;
@@ -29,7 +30,7 @@ const SkeletonRows = () => (
   </div>
 );
 
-export const PlayersTable = ({ players, isLoading, isError, onRetry, onUpdateStatus, onDeletePlayer }: PlayersTableProps) => {
+export const PlayersTable = ({ players, isLoading, isError, isUpdatingStatus, onRetry, onUpdateStatus, onDeletePlayer }: PlayersTableProps) => {
   const { t } = useTranslation();
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
@@ -72,7 +73,7 @@ export const PlayersTable = ({ players, isLoading, isError, onRetry, onUpdateSta
                     </div>
                   </td>
                   <td className="py-2.5 px-2">
-                    <div className="flex items-center justify-end gap-1">
+                    <fieldset disabled={isUpdatingStatus} className="flex items-center justify-end gap-1 disabled:opacity-70">
                       {PLAYER_STATUSES.map((status) => (
                         <StatusBlock
                           key={status}
@@ -84,7 +85,7 @@ export const PlayersTable = ({ players, isLoading, isError, onRetry, onUpdateSta
                           }}
                         />
                       ))}
-                    </div>
+                    </fieldset>
                   </td>
                   <td className="py-2.5 pr-1">
                     {confirmDeleteId === player.id ? (

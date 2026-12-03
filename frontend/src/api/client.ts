@@ -2,7 +2,7 @@ import { createClient, type Interceptor, ConnectError, Code } from "@connectrpc/
 import { createGrpcWebTransport } from "@connectrpc/connect-web";
 import { Api, ServerSort } from "@/gen/api_pb";
 import { PlayerStatus as PbPlayerStatus, JoinStatus as PbJoinStatus } from "@/gen/api_pb";
-import type { WorkerInfo } from "@/gen/api_pb";
+import type { Player, WorkerInfo } from "@/gen/api_pb";
 import { Control } from "@/gen/worker_pb";
 import type { ServerFilter, DiscoveryFilter } from "@/gen/worker_pb";
 import { EMPTY_FILTER, type ServerFilterValue, type ServerSortOption } from "@/constants/dashboardFilters";
@@ -85,6 +85,14 @@ const STATUS_TO_NUM: Record<PlayerStatus, PbPlayerStatus> = {
   Admin: PbPlayerStatus.ADMIN,
 };
 
+const toPlayerInfo = (player: Player): PlayerResponse => ({
+  id: player.id,
+  server_id: player.serverId,
+  name: player.name,
+  status: STATUS_TO_STR[player.status] ?? "None",
+  last_seen_at: player.lastSeenAt,
+});
+
 const JOIN_STATUS_TO_STR: Record<number, JoinStatus> = {
   [PbJoinStatus.UNDETERMINED]: "Undetermined",
   [PbJoinStatus.SPOOFABLE]: "Spoofable",
@@ -139,6 +147,7 @@ const toServerInfo = (s: PbServerInfo): ServerInfoResponse => ({
   join_status: JOIN_STATUS_TO_STR[s.joinStatus] ?? "Undetermined",
   is_crashed: s.isCrashed,
   requires_mods: s.requiresMods,
+  loader_evidence: s.loaderEvidence,
   favicon: u(s.favicon),
   ping: s.ping === undefined ? null : s.ping,
 });
@@ -237,15 +246,9 @@ export const serverApi = {
 
   deleteServer: (body: ServerDeleteRequest) => client.deleteServer({ id: body.id }),
 
-  fetchPlayerList: async (body: PlayerListRequest): Promise<PlayerResponse[]> => {
-    const res = await client.listPlayers({ serverId: body.server_id });
-    return res.players.map((p) => ({
-      id: p.id,
-      server_id: p.serverId,
-      name: p.name,
-      status: STATUS_TO_STR[p.status] ?? "None",
-      last_seen_at: p.lastSeenAt,
-    }));
+  fetchPlayerList: async (body: PlayerListRequest, signal?: AbortSignal): Promise<PlayerResponse[]> => {
+    const res = await client.listPlayers({ serverId: body.server_id }, { signal });
+    return res.players.map(toPlayerInfo);
   },
 
   updatePlayer: (body: UpdatePlayerRequest) =>
@@ -301,6 +304,21 @@ export const serverApi = {
       licensed: p.licensed,
     }));
   },
+};
+
+export const advancedApi = {
+  list: (signal: AbortSignal) => client.listAdvanced({}, { signal }),
+  promote: (serverId: number) => client.promoteToAdvanced({ serverId }),
+  remove: (serverId: number) => client.removeFromAdvanced({ serverId }),
+  registerStand: (port: number) => client.registerAdvancedStand({ port }),
+  run: (serverIds: number[]) => client.runAdvancedChecks({ serverIds }),
+  listPlayers: async (serverId: number, signal: AbortSignal) => {
+    const { players } = await client.listAdvancedPlayers({ serverId }, { signal });
+    return players.flatMap(({ player, manualPermissionLevel, observedPermissionLevel, observedAt }) =>
+      player ? [{ player: toPlayerInfo(player), manualPermissionLevel, observedPermissionLevel, observedAt }] : []);
+  },
+  setPermission: (serverId: number, playerId: number, manualPermissionLevel?: number) =>
+    client.setAdvancedPlayerPermission({ serverId, playerId, manualPermissionLevel }),
 };
 
 export interface WorkerConfigInput {

@@ -1,19 +1,43 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { replaceEqualDeep, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Code } from "@connectrpc/connect";
-import { errorCode, serverApi } from "@/api/client";
-import type { ServerInfoResponse } from "@/types";
+import { errorCode, serverApi, type advancedApi } from "@/api/client";
+import type { PlayerResponse, ServerInfoResponse, UpdatePlayerRequest } from "@/types";
 
 const PING_FALLBACK_MS = 15_000;
 const RECONNECT_MS = 2000;
 
 export const serverUpdateKey = (serverId: number) => ["server-update", serverId];
 export const serverSummaryKey = (serverId: number | undefined) => ["serverSummary", serverId];
+export const playerWriteKey = (serverId: number) => ["serverPlayerWrite", serverId];
 
 export async function invalidateServerSummary(queryClient: QueryClient, serverId: number) {
   const queryKey = serverSummaryKey(serverId);
   await queryClient.cancelQueries({ queryKey });
   await queryClient.invalidateQueries({ queryKey });
+}
+
+export async function refreshPlayerQueries(
+  queryClient: QueryClient,
+  serverId: number,
+  confirmedRole?: UpdatePlayerRequest,
+) {
+  const rosterKey = ["playerList", serverId];
+  const advancedRosterKey = ["advancedPlayers", serverId];
+  const keys = [rosterKey, advancedRosterKey, ["players"]];
+  await Promise.all(keys.map((queryKey) => queryClient.cancelQueries({ queryKey })));
+  if (confirmedRole) {
+    const updateRole = (player: PlayerResponse) =>
+      player.id === confirmedRole.id ? { ...player, status: confirmedRole.status } : player;
+    queryClient.setQueryData<PlayerResponse[]>(rosterKey, (players) => players?.map(updateRole));
+    queryClient.setQueryData<Awaited<ReturnType<typeof advancedApi.listPlayers>>>(advancedRosterKey, (players) =>
+      players?.map((row) => ({ ...row, player: updateRole(row.player) })),
+    );
+  }
+  await Promise.all([
+    ...keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+    invalidateServerSummary(queryClient, serverId),
+  ]);
 }
 
 export function useServerStream(serverId: number) {

@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { JSDOM } from "jsdom";
 import { act, createElement, StrictMode } from "react";
@@ -77,6 +78,7 @@ async function mount(t, path, storedFilters, withShell = false) {
 
   const { createRoot } = await import("react-dom/client");
   const { Dashboard } = await import("../src/pages/Dashboard.tsx");
+  const { Advanced } = await import("../src/pages/Advanced.tsx");
   const { AppShell } = await import("../src/components/AppShell.tsx");
   const { LanguageProvider } = await import("../src/i18n/index.ts");
   const { client } = await import("../src/api/client.ts");
@@ -103,6 +105,7 @@ async function mount(t, path, storedFilters, withShell = false) {
     navigate = useNavigate();
     const routes = createElement(Routes, null,
       createElement(Route, { path: "/", element: createElement(Dashboard) }),
+      createElement(Route, { path: "/advanced", element: createElement(Advanced) }),
       createElement(Route, { path: "/server/:serverId", element: createElement("h1", null, "Server detail") }));
     return withShell ? createElement(AppShell, null, routes) : routes;
   }
@@ -133,6 +136,7 @@ async function mount(t, path, storedFilters, withShell = false) {
   });
   return {
     window, document, localStorage, requests, search, sort, cards, loaded, button, radio, JoinStatus, ServerSort, copied, client,
+    selectValue,
     request: (index) => requests[index]?.request,
     params: () => new URLSearchParams(window.location.search),
     reply: (index, servers, nextCursor) => act(async () => {
@@ -494,4 +498,266 @@ test("failed and disposed exports do not download partial CSVs", { timeout: 5000
   assert.equal(makeUrl.mock.callCount(), 0);
   await ui.back();
   assert.equal(ui.button("Export CSV").disabled, false);
+});
+
+test("the dashboard grades loader hints independently of the legacy filter", { timeout: 5000 }, async (t) => {
+  const ui = await mount(t, "/?mods=1");
+  const { LoaderEvidence } = await import("../src/gen/worker_pb.ts");
+  const [advertised, named, none, legacy] = page(8, 4);
+  await ui.reply(0, [
+    { ...advertised, loaderEvidence: LoaderEvidence.ADVERTISED },
+    { ...named, loaderEvidence: LoaderEvidence.VERSION_NAME },
+    { ...none, loaderEvidence: LoaderEvidence.NONE, requiresMods: true },
+    { ...legacy, requiresMods: true },
+  ]);
+  assert.equal(ui.request(0).requiresMods, true);
+  const [advertisedCard, namedCard, noneCard, legacyCard] = ui.cards().map((link) => link.closest(".group"));
+  assert.match(advertisedCard.textContent, /Loader advertised/);
+  assert.match(namedCard.textContent, /Loader in version name/);
+  assert.doesNotMatch(noneCard.textContent, /Loader|mods flag/);
+  assert.match(legacyCard.textContent, /Legacy mods flag/);
+});
+
+test("Advanced promotes catalog servers and runs only selected provisioned entries", { timeout: 5000 }, async (t) => {
+  const ui = await mount(t, "/?online=1", undefined, true);
+  const { AdvancedLoginOutcome: Outcome, AdvancedWhitelistEvidence: Whitelist } = await import("../src/gen/api_pb.ts");
+  const servers = page(7, 3);
+  const queue = { entries: servers.slice(1).map(({ id, ip, port, versionName }) => ({
+    serverId: id, ip, port, versionName, canRun: id === 6, checks: [],
+  })), developmentPorts: [25575] };
+  const promote = t.mock.method(ui.client, "promoteToAdvanced", async ({ serverId }) => {
+    const { ip, port, versionName } = servers[0];
+    queue.entries = [{ serverId, ip, port, versionName, canRun: true, checks: [] }, ...queue.entries];
+    return {};
+  });
+  const register = t.mock.method(ui.client, "registerAdvancedStand", async () => ({}));
+  const remove = t.mock.method(ui.client, "removeFromAdvanced", async ({ serverId }) => {
+    queue.entries = queue.entries.filter((entry) => entry.serverId !== serverId);
+    return {};
+  });
+  t.mock.method(ui.client, "listAdvanced", async () => ({ ...queue }));
+  const pending = Promise.withResolvers();
+  const run = t.mock.method(ui.client, "runAdvancedChecks", async () => pending.promise);
+
+  await ui.reply(0, servers);
+  const promoteButton = ui.button("Add to Advanced · server-7.example.test");
+  await act(async () => promoteButton.click());
+  assert.deepEqual(promote.mock.calls[0].arguments, [{ serverId: 7 }]);
+  assert.equal(ui.window.location.pathname, "/");
+
+  const nav = ui.document.querySelector('nav a[href="/advanced"]');
+  await act(async () => nav.click());
+  assert.equal(ui.document.querySelector("h1").textContent, "Advanced");
+  const stand = ui.document.querySelector("form select");
+  assert.deepEqual([...stand.options].map((option) => option.value), ["25575"]);
+  await act(async () => ui.button("Register stand").click());
+  assert.deepEqual(register.mock.calls[0].arguments, [{ port: 25575 }]);
+  const viewOnly = ui.document.querySelector('input[aria-label="Select for checks · server-5.example.test"]');
+  assert.equal(viewOnly.disabled, true);
+  await act(async () => ui.button("Select runnable servers").click());
+  await act(async () => ui.button("Run checks (2)").click());
+  assert.deepEqual(run.mock.calls[0].arguments, [{ serverIds: [7, 6] }]);
+  assert.equal(ui.button("Running checks…").disabled, true);
+  assert.equal(ui.button("Remove from queue · server-5.example.test").disabled, true);
+
+  const first = queue.entries[0];
+  const outcomes = [
+    [Outcome.ENTERED_PLAY, Outcome.REFUSED, Whitelist.KNOWN_ENTERED_FRESH_REFUSED],
+    [Outcome.PROFILE_ONLY, Outcome.AUTHENTICATION_REQUIRED, Whitelist.UNKNOWN],
+    [Outcome.REFUSED, Outcome.REFUSED, Whitelist.UNKNOWN],
+    [Outcome.UNAVAILABLE, Outcome.UNSUPPORTED, Whitelist.UNKNOWN],
+    [Outcome.REFUSED, Outcome.ENTERED_PLAY, Whitelist.FRESH_PROFILE_ENTERED],
+  ];
+  queue.entries = [{ ...first, checks: outcomes.map(([knownProfile, freshProfile, whitelistEvidence], index) => ({
+    checkedAt: `2026-03-01T10:0${4 - index}:00Z`,
+    protocol: index === 3 ? undefined : 767,
+    knownProfile, freshProfile, whitelistEvidence,
+  })) }, ...queue.entries.slice(1)];
+  const olderResult = { ...queue };
+  queue.entries = [...queue.entries, { ...first, serverId: 4, ip: "server-4.example.test", checks: [] }];
+  await act(async () => pending.resolve({ queue: olderResult, failures: [] }));
+  assert.match(ui.document.body.textContent, /server-4\.example\.test/);
+  const firstReport = ui.document.querySelector("article");
+  assert.deepEqual([...firstReport.querySelectorAll("tbody tr")].map((row) =>
+    [...row.cells].slice(1).map((cell) => cell.textContent)), [
+    ["767", "Responded", "Entered Play", "Refused", "Compatible", "Possible whitelist"],
+    ["767", "Responded", "Login profile only", "Authentication required", "Unknown", "Unknown"],
+    ["767", "Responded", "Refused", "Refused", "Refused", "Unknown"],
+    ["N/A", "Unavailable", "Unavailable", "Unsupported", "Unknown", "Unknown"],
+    ["767", "Responded", "Refused", "Entered Play", "Compatible", "Fresh profile entered"],
+  ]);
+  assert.equal(firstReport.querySelector("time").dateTime, "2026-03-01T10:04:00Z");
+  await ui.go("/?online=1");
+  assert.doesNotMatch(ui.document.body.textContent, /Possible whitelist|Fresh profile entered/);
+  await ui.go("/advanced");
+  assert.match(ui.document.body.textContent, /Possible whitelist/);
+  await act(async () => ui.button("Remove from queue · server-5.example.test").click());
+  assert.deepEqual(remove.mock.calls[0].arguments, [{ serverId: 5 }]);
+  assert.doesNotMatch(ui.document.body.textContent, /server-5\.example\.test/);
+});
+
+test("Advanced splits large selections and retries only unfinished checks", { timeout: 5000 }, async (t) => {
+  const ui = await mount(t, "/?online=1");
+  const queue = {
+    entries: page(6, 6).map(({ id, ip, port, versionName }) => ({
+      serverId: id, ip, port, versionName, canRun: true, checks: [], developmentOnly: id === 1,
+    })), developmentPorts: [],
+  };
+  t.mock.method(ui.client, "listAdvanced", async () => queue);
+  const secondBatch = Promise.withResolvers();
+  const run = t.mock.method(ui.client, "runAdvancedChecks", async ({ serverIds }) => {
+    if (serverIds.includes(1)) return secondBatch.promise;
+    return { queue, failures: serverIds.includes(6) ? [{ serverId: 5, message: "Check interrupted" }] : [] };
+  });
+  await ui.go("/advanced");
+  assert.equal(ui.document.querySelector('article a[href="/server/1"]'), null);
+  await act(async () => ui.button("Select runnable servers").click());
+  await act(async () => ui.button("Run checks (6)").click());
+  assert.deepEqual(run.mock.calls.map((call) => call.arguments[0].serverIds), [[6, 5, 4, 3], [2, 1]]);
+  await ui.go("/server/6");
+  await ui.go("/advanced");
+  assert.equal(ui.button("Run checks (6)").disabled, true);
+  await act(async () => secondBatch.resolve({ queue, failures: [{ serverId: 2, message: "Check interrupted" }] }));
+  assert.match(ui.document.querySelector('[role="alert"]').textContent, /server-5\.example\.test.*server-2\.example\.test/);
+  await act(async () => ui.button("Run checks (2)").click());
+  assert.deepEqual(run.mock.calls[2].arguments[0].serverIds, [5, 2]);
+  assert.equal(ui.document.querySelector('[role="alert"]'), null);
+});
+
+test("Advanced reconciles a rejected chunk while away and selects only confirmed failures and unsent targets", { timeout: 5000 }, async (t) => {
+  const ui = await mount(t, "/server/10");
+  const { AdvancedLoginOutcome: Outcome, AdvancedWhitelistEvidence: Whitelist } = await import("../src/gen/api_pb.ts");
+  let queue = {
+    entries: page(10, 10).map(({ id, ip, port }) => ({ serverId: id, ip, port, canRun: true, checks: [] })),
+    developmentPorts: [],
+  };
+  const list = t.mock.method(ui.client, "listAdvanced", async () => queue);
+  const secondBatch = Promise.withResolvers();
+  const run = t.mock.method(ui.client, "runAdvancedChecks", async ({ serverIds }) => {
+    if (serverIds.includes(6)) return secondBatch.promise;
+    return { queue, failures: serverIds.includes(10) ? [{ serverId: 9, message: "Check interrupted" }] : [] };
+  });
+
+  await ui.go("/advanced");
+  await act(async () => ui.button("Select runnable servers").click());
+  await act(async () => ui.button("Run checks (10)").click());
+  assert.deepEqual(run.mock.calls.map((call) => call.arguments[0].serverIds), [[10, 9, 8, 7], [6, 5, 4, 3]]);
+  await ui.go("/server/10");
+  const listCallsBeforeRejection = list.mock.callCount();
+  const checkedAt = "2026-03-01T10:00:00Z";
+  queue = { ...queue, entries: queue.entries.map((entry) => entry.serverId === 6 ? {
+    ...entry,
+    checks: [{
+      checkedAt, protocol: 767, knownProfile: Outcome.ENTERED_PLAY, freshProfile: Outcome.REFUSED,
+      whitelistEvidence: Whitelist.KNOWN_ENTERED_FRESH_REFUSED,
+    }],
+  } : entry) };
+  await act(async () => secondBatch.reject(new ConnectError("synthetic response failure", Code.Internal)));
+  assert.equal(list.mock.callCount(), listCallsBeforeRejection + 1);
+  assert.equal(run.mock.callCount(), 2);
+
+  await ui.go("/advanced");
+  assert.equal(ui.document.querySelector("#advanced-server-6").closest("article").querySelector("time").dateTime, checkedAt);
+  assert.deepEqual([...ui.document.querySelectorAll('[role="alert"] li')].map((item) => item.textContent), [
+    "server-9.example.test · Check interrupted",
+    "server-6.example.test · Submitted, outcome unknown",
+    "server-5.example.test · Submitted, outcome unknown",
+    "server-4.example.test · Submitted, outcome unknown",
+    "server-3.example.test · Submitted, outcome unknown",
+    "server-2.example.test · Unsent",
+    "server-1.example.test · Unsent",
+  ]);
+  const selected = [...ui.document.querySelectorAll('input[type="checkbox"]:checked')].map((input) => input.ariaLabel);
+  assert.deepEqual(selected, [9, 2, 1].map((id) => `Select for checks · server-${id}.example.test`));
+  await act(async () => ui.button("Run checks (3)").click());
+  assert.deepEqual(run.mock.calls[2].arguments[0].serverIds, [9, 2, 1]);
+  assert.equal(ui.document.querySelector('[role="alert"]'), null);
+});
+
+test("Advanced edits and resets permission independently of observations and legacy roles", { timeout: 5000 }, async (t) => {
+  const ui = await mount(t, "/?online=1");
+  const { PlayerStatus } = await import("../src/gen/api_pb.ts");
+  const observedAt = "2026-03-01T10:02:00Z";
+  const record = {
+    player: { id: 8, serverId: 7, name: "PlayerEight", status: PlayerStatus.REGULAR, lastSeenAt: observedAt },
+    manualPermissionLevel: 4, observedPermissionLevel: 2, observedAt,
+  };
+  t.mock.method(ui.client, "listAdvanced", async () => ({
+    entries: [{ serverId: 7, ip: "192.0.2.7", port: 25565, canRun: false, checks: [] }], developmentPorts: [],
+  }));
+  const listPlayers = t.mock.method(ui.client, "listAdvancedPlayers", async () => ({ players: [record] }));
+  const firstSave = Promise.withResolvers();
+  const setPermission = t.mock.method(ui.client, "setAdvancedPlayerPermission", async ({ manualPermissionLevel }) => {
+    if (manualPermissionLevel === 0) await firstSave.promise;
+    record.manualPermissionLevel = manualPermissionLevel;
+    return {};
+  });
+  const updatePlayer = t.mock.method(ui.client, "updatePlayer", async ({ status }) => {
+    record.player.status = status;
+    return {};
+  });
+  await ui.go("/advanced");
+  assert.equal(listPlayers.mock.callCount(), 0);
+  await act(async () => ui.button("Server players · 192.0.2.7").click());
+  let table = ui.document.querySelector("article table");
+  let select = table.querySelector("select");
+  assert.deepEqual([...select.options].map((option) => option.value), ["", "0", "1", "2", "3", "4"]);
+  assert.equal(select.value, "4");
+  await ui.selectValue(select, "0");
+  await act(async () => ui.button("Server players · 192.0.2.7").click());
+  await act(async () => ui.button("Server players · 192.0.2.7").click());
+  table = ui.document.querySelector("article table");
+  select = table.querySelector("select");
+  assert.equal(select.closest("fieldset").disabled, true);
+  await act(async () => firstSave.resolve());
+  assert.equal(select.closest("fieldset").disabled, false);
+  assert.equal(select.value, "0");
+  await ui.selectValue(select, "");
+  assert.equal(select.value, "");
+  assert.deepEqual(setPermission.mock.calls.map((call) => call.arguments[0]), [
+    { serverId: 7, playerId: 8, manualPermissionLevel: 0 },
+    { serverId: 7, playerId: 8, manualPermissionLevel: undefined },
+  ]);
+  assert.match(table.textContent, /2 · Gameplay commands/);
+  assert.equal(table.querySelector("time").dateTime, observedAt);
+  assert.equal(updatePlayer.mock.callCount(), 0);
+  await act(async () => ui.button("Admin").click());
+  assert.deepEqual(updatePlayer.mock.calls[0].arguments, [{ id: 8, status: PlayerStatus.ADMIN }]);
+  assert.equal(setPermission.mock.callCount(), 2);
+});
+
+test("Advanced reports both an older Panel and an unavailable check service", { timeout: 5000 }, async (t) => {
+  const ui = await mount(t, "/?online=1");
+  const queue = {
+    entries: [{ serverId: 7, ip: "127.0.0.1", port: 25565, canRun: true, checks: [] }], developmentPorts: [],
+  };
+  let panelSupportsAdvanced = false;
+  t.mock.method(ui.client, "listAdvanced", async () => {
+    if (!panelSupportsAdvanced) throw new ConnectError("synthetic older Panel", Code.Unimplemented);
+    return queue;
+  });
+  let checkError = Code.ResourceExhausted;
+  t.mock.method(ui.client, "runAdvancedChecks", async () => {
+    if (checkError !== undefined) throw new ConnectError("synthetic worker failure", checkError);
+    return { queue, failures: [] };
+  });
+  await ui.go("/advanced");
+  assert.match(ui.document.querySelector('[role="alert"]').textContent, /Panel version does not support Advanced/);
+  panelSupportsAdvanced = true;
+  await act(async () => ui.button("Refresh queue").click());
+  await act(async () => ui.button("Select runnable servers").click());
+  await act(async () => ui.button("Run checks (1)").click());
+  assert.match(ui.document.querySelector('[role="alert"]').textContent, /Another Advanced check is already running/);
+  assert.match(ui.document.querySelector('[role="alert"] li').textContent, /Unsent/);
+  assert.equal(ui.button("Run checks (1)").disabled, false);
+  checkError = Code.Unavailable;
+  await act(async () => ui.button("Run checks (1)").click());
+  assert.match(ui.document.querySelector('[role="alert"]').textContent, /Advanced checks are currently unavailable/);
+  assert.match(ui.document.querySelector('[role="alert"] li').textContent, /Submitted, outcome unknown/);
+  assert.equal(ui.button("Run checks").disabled, true);
+  checkError = undefined;
+  await act(async () => ui.button("Select runnable servers").click());
+  await act(async () => ui.button("Run checks (1)").click());
+  assert.equal(ui.document.querySelector('[role="alert"]'), null);
+  assert.match(ui.document.body.textContent, /Checks finished/);
 });
