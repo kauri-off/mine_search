@@ -569,7 +569,7 @@ async fn advanced_permissions_and_history_stay_independent_of_catalog_updates() 
     let first = store_check(
         &state.db,
         &target,
-        result(Outcome::EnteredPlay, Some(0), Outcome::Refused, Some(3)),
+        result(Outcome::EnteredPlay, Some(2), Outcome::Refused, Some(3)),
     );
     first.await.unwrap();
     let entries = list(state).await.unwrap().entries;
@@ -586,7 +586,8 @@ async fn advanced_permissions_and_history_stay_independent_of_catalog_updates() 
     };
     let player = known.player.as_ref().unwrap();
     assert_eq!(player.name, KNOWN_PROFILE);
-    assert_eq!(known.observed_permission_level, Some(0));
+    assert_eq!(known.observed_permission_level, Some(2));
+    assert_eq!(known.effective_permission_level, Some(2));
 
     let mut permission = AdvancedPermissionRequest {
         server_id,
@@ -664,6 +665,7 @@ async fn advanced_permissions_and_history_stay_independent_of_catalog_updates() 
         .find(|p| p.player.as_ref().unwrap().name == KNOWN_PROFILE)
         .unwrap();
     assert_eq!(known_after.manual_permission_level, Some(0));
+    assert_eq!(known_after.effective_permission_level, Some(0));
     assert_eq!(
         known_after.observed_permission_level,
         known.observed_permission_level
@@ -684,6 +686,7 @@ async fn advanced_permissions_and_history_stay_independent_of_catalog_updates() 
         .unwrap();
     assert_eq!(fresh.observed_permission_level, Some(2));
     assert_eq!(fresh.manual_permission_level, None);
+    assert_eq!(fresh.effective_permission_level, Some(2));
 
     let ordinary = api
         .get_server_info(signed(ServerInfoRequest { server_id }))
@@ -708,6 +711,7 @@ async fn advanced_permissions_and_history_stay_independent_of_catalog_updates() 
         .find(|p| p.player.as_ref().unwrap().id == player.id)
         .unwrap();
     assert_eq!(cleared.manual_permission_level, None);
+    assert_eq!(cleared.effective_permission_level, Some(2));
     assert_eq!(cleared.observed_at, known.observed_at);
 
     remove(&state.db, server_id).await.unwrap();
@@ -732,6 +736,47 @@ async fn advanced_permissions_and_history_stay_independent_of_catalog_updates() 
             .len(),
         2
     );
+}
+
+#[tokio::test]
+async fn advanced_roster_keeps_recent_observations_visible_at_capacity() {
+    let addr = localhost(25567);
+    let (_database, api) = setup([addr]);
+    let db = &api.state.db;
+    let server_id = discover(&api.state, addr).await;
+    promote(db, server_id).await.unwrap();
+
+    {
+        let mut connection = conn(db).await.unwrap();
+        store_player_observation(&mut connection, server_id, KNOWN_PROFILE, 0, 1000)
+            .await
+            .unwrap();
+        diesel::sql_query(
+            "WITH RECURSIVE names(number) AS (
+                SELECT 1 UNION ALL SELECT number + 1 FROM names WHERE number < ?2
+             )
+             INSERT INTO players (server_id, name, last_seen_at)
+             SELECT ?1, 'Player' || number, 2000 FROM names",
+        )
+        .bind::<Integer, _>(server_id)
+        .bind::<BigInt, _>(MAX_SERVER_PLAYERS)
+        .execute(&mut connection)
+        .await
+        .unwrap();
+        store_player_observation(&mut connection, server_id, KNOWN_PROFILE, 2, 3000)
+            .await
+            .unwrap();
+    }
+
+    let roster = list_players(db, server_id).await.unwrap().players;
+    assert_eq!(roster.len(), MAX_SERVER_PLAYERS as usize);
+    let observed = &roster[0];
+    let player = observed.player.as_ref().unwrap();
+    assert_eq!(player.name, KNOWN_PROFILE);
+    assert_eq!(player.last_seen_at, timestamp(1000));
+    assert_eq!(observed.observed_at, Some(timestamp(3000)));
+    assert_eq!(observed.effective_permission_level, Some(2));
+    assert_eq!(roster[1].effective_permission_level, None);
 }
 
 #[tokio::test]
