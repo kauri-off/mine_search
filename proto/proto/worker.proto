@@ -76,6 +76,12 @@ message ScanResult {
   string result_id = 4;
 }
 
+enum LoaderEvidence {
+  LOADER_EVIDENCE_NONE = 0;
+  LOADER_EVIDENCE_VERSION_NAME = 1;
+  LOADER_EVIDENCE_ADVERTISED = 2;
+}
+
 message ServerReport {
   string ip = 1;
   int32 port = 2;
@@ -89,6 +95,7 @@ message ServerReport {
   optional string favicon = 10;
   optional int64 ping = 11;
   optional ServerExtra extra = 12;
+  optional LoaderEvidence loader_evidence = 13;
 }
 
 message ServerExtra {

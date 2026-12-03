@@ -13,7 +13,15 @@ pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> anyhow::Result<
         .await
         .context("reading frame length")?
         .0;
-    let len = checked_len(declared)?;
+    read_frame_body(reader, declared, MAX_FRAME_LEN).await
+}
+
+pub(crate) async fn read_frame_body<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    declared: i32,
+    max_len: usize,
+) -> anyhow::Result<RawPacket> {
+    let len = checked_len(declared, max_len)?;
     if len == 0 {
         bail!("empty frame");
     }
@@ -33,15 +41,16 @@ pub fn decode_frame(raw: &RawPacket, threshold: Option<i32>) -> anyhow::Result<U
             VarInt::read_sync(&mut cursor)
                 .context("reading data length")?
                 .0,
+            MAX_FRAME_LEN,
         )?;
     }
     Ok(raw.uncompress(threshold.map(|_| 0))?)
 }
 
-fn checked_len(declared: i32) -> anyhow::Result<usize> {
+fn checked_len(declared: i32, max_len: usize) -> anyhow::Result<usize> {
     usize::try_from(declared)
         .ok()
-        .filter(|len| *len <= MAX_FRAME_LEN)
+        .filter(|len| *len <= max_len)
         .ok_or_else(|| anyhow!("invalid frame length {declared}"))
 }
 

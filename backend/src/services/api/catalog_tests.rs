@@ -96,6 +96,7 @@ async fn runtime_catalog_list_and_export_agree_on_selection() {
             registry: Arc::new(WorkerRegistry::new(db.clone())),
             db,
             events: Default::default(),
+            advanced: Default::default(),
         }),
     });
     let server = tokio::spawn(

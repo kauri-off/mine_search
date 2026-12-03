@@ -3,11 +3,13 @@ import { Pencil } from "lucide-react";
 import { cn } from "@/cn";
 import type { ServerInfoResponse, OverwriteServerRequest, JoinStatus } from "@/types";
 import { CopyButton, ToggleButton, StatusBlock } from "@/components";
+import { PromoteToAdvanced } from "@/components/advanced/PromoteToAdvanced";
 import { ServerFavicon } from "@/components/ServerFavicon";
 import type { ServerFlagField } from "@/constants/serverDetail";
 import { JOIN_STATUSES, JOIN_STATUS_COLOR } from "@/constants/serverDetail";
 import { useTranslation } from "@/i18n";
 import { absoluteTime, relativeTime } from "@/utils/time";
+import { loaderHint } from "@/utils/loaderEvidence";
 import { ServerEditForm } from "./ServerEditForm";
 import { PingControl } from "./PingControl";
 import { DeleteControl } from "./DeleteControl";
@@ -62,6 +64,8 @@ export const ServerInfoCard = ({
   onEditCancel,
 }: ServerInfoCardProps) => {
   const { t } = useTranslation();
+  const address = formatAddress(server.ip, server.port);
+  const loader = loaderHint(server);
 
   return (
     <div className="bg-panel border border-border rounded-xl p-5 space-y-4">
@@ -69,8 +73,8 @@ export const ServerInfoCard = ({
         <ServerFavicon src={server.favicon} size="lg" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 mb-0.5">
-            <h1 className="font-mono text-base font-bold text-slate-100 break-all leading-tight">{formatAddress(server.ip, server.port)}</h1>
-            <CopyButton text={formatAddress(server.ip, server.port)} label={t.card.copyAddress} />
+            <h1 className="font-mono text-base font-bold text-slate-100 break-all leading-tight">{address}</h1>
+            <CopyButton text={address} label={t.card.copyAddress} />
           </div>
           <p className="text-xs text-muted truncate" title={server.version_name}>
             {server.version_name}
@@ -84,6 +88,7 @@ export const ServerInfoCard = ({
             {server.was_online ? t.serverInfo.statusOnline : t.serverInfo.statusOffline}
           </span>
         </div>
+        <PromoteToAdvanced serverId={server.id} address={address} />
         {!isEditing && (
           <button
             type="button"
@@ -111,6 +116,11 @@ export const ServerInfoCard = ({
               <InfoRow label={t.serverInfo.licensed}>
                 <span className={server.license ? "text-blue-400" : "text-orange-400"}>
                   {server.license ? t.serverInfo.yes : t.serverInfo.no}
+                </span>
+              </InfoRow>
+              <InfoRow label={t.serverInfo.loaderEvidence}>
+                <span className={loader === "loaderNone" ? "text-faint" : "text-purple-400"}>
+                  {t.card[loader]}
                 </span>
               </InfoRow>
               <InfoRow label={t.serverInfo.modsRequired}>
@@ -157,7 +167,7 @@ export const ServerInfoCard = ({
             <PingControl isPinging={isPinging} onPing={onPing} />
           </div>
           <div className="border-t border-border pt-3">
-            <DeleteControl ip={formatAddress(server.ip, server.port)} isPending={isDeletePending} onConfirm={onDeleteConfirm} />
+            <DeleteControl ip={address} isPending={isDeletePending} onConfirm={onDeleteConfirm} />
           </div>
         </>
       )}

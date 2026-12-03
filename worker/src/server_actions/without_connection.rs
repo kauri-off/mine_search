@@ -2,6 +2,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail};
 use mc_protocol::prelude::*;
+use proto::worker::LoaderEvidence;
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
 use tokio::{
@@ -34,12 +35,19 @@ const LOADER_KEYWORDS: [&str; 5] = ["forge", "neoforge", "fabric", "quilt", "fml
 impl Status {
     // See docs/adr/0008-minecraft-probe-compatibility.md#infer-client-mod-requirements-from-status
     pub fn requires_mods(&self) -> bool {
+        self.loader_evidence() != LoaderEvidence::None && !self.is_server_side_only()
+    }
+
+    pub fn loader_evidence(&self) -> LoaderEvidence {
+        if self.forge_data.is_some() || self.has_legacy_mods() {
+            return LoaderEvidence::Advertised;
+        }
         let name = self.version.name.to_ascii_lowercase();
-        let heuristic = LOADER_KEYWORDS.iter().any(|kw| name.contains(kw));
-
-        let markers = self.forge_data.is_some() || self.has_legacy_mods();
-
-        (heuristic || markers) && !self.is_server_side_only()
+        if LOADER_KEYWORDS.iter().any(|keyword| name.contains(keyword)) {
+            LoaderEvidence::VersionName
+        } else {
+            LoaderEvidence::None
+        }
     }
 
     fn has_legacy_mods(&self) -> bool {
@@ -361,12 +369,16 @@ mod tests {
 
     #[test]
     fn vanilla_plain_name_no_markers() {
-        assert!(!status("1.20.1", json!({})).requires_mods());
+        let s = status("1.20.1", json!({}));
+        assert_eq!(s.loader_evidence(), LoaderEvidence::None);
+        assert!(!s.requires_mods());
     }
 
     #[test]
     fn loader_named_in_version_no_markers() {
-        assert!(status("NeoForge 21.1", json!({})).requires_mods());
+        let s = status("NeoForge 21.1", json!({}));
+        assert_eq!(s.loader_evidence(), LoaderEvidence::VersionName);
+        assert!(s.requires_mods());
     }
 
     #[test]
@@ -377,6 +389,7 @@ mod tests {
                 { "res": "x:main", "version": "1", "required": false }
             ] } }),
         );
+        assert_eq!(s.loader_evidence(), LoaderEvidence::Advertised);
         assert!(!s.requires_mods());
     }
 

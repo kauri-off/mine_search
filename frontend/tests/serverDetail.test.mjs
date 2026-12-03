@@ -10,7 +10,7 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import ts from "typescript";
-import { emptySummary, first, firstSummary, second, serverApi, streams, workerApi } from "./fixtures/serverStreamTransport.mjs";
+import { advancedApi, emptySummary, first, firstSummary, second, serverApi, streams, workerApi } from "./fixtures/serverStreamTransport.mjs";
 
 const sourceRoot = new URL("../src/", import.meta.url);
 const transport = new URL("./fixtures/serverStreamTransport.mjs", import.meta.url).href;
@@ -31,7 +31,7 @@ registerHooks({
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
-    if (!url.startsWith(sourceRoot.href) || !url.endsWith(".tsx")) return nextLoad(url, context);
+    if (!url.startsWith(sourceRoot.href) || !/\.tsx?$/.test(url)) return nextLoad(url, context);
     const { outputText } = ts.transpileModule(readFileSync(new URL(url), "utf8"), {
       fileName: url,
       compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
@@ -51,6 +51,7 @@ async function mount(t) {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.setItem("lang", "en");
   const { ServerDetail } = await import("../src/pages/ServerDetail.tsx");
+  const { AdvancedPlayers } = await import("../src/components/advanced/AdvancedPlayers.tsx");
   const { LanguageProvider, useTranslation } = await import("../src/i18n/index.ts");
   await import("../src/components/serverDetail/OnlineGraph.tsx");
   const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, staleTime: Infinity, retry: false } } });
@@ -77,6 +78,7 @@ async function mount(t) {
     ({ setLang } = useTranslation());
     return createElement(Routes, null,
       createElement(Route, { path: "/server/:serverId", element: createElement(ServerDetail) }),
+      createElement(Route, { path: "/advanced", element: createElement(AdvancedPlayers, { serverId: first.id }) }),
       createElement(Route, { path: "/", element: createElement("h1", null, "Dashboard") }));
   }
 
@@ -87,7 +89,8 @@ async function mount(t) {
   await act(async () => streams[0].push(first));
 
   function button(label) {
-    return [...document.querySelectorAll("button")].find((item) => item.textContent.trim() === label);
+    return [...document.querySelectorAll("button")].find((item) =>
+      item.getAttribute("aria-label") === label || item.textContent.trim() === label);
   }
 
   async function click(label) {
@@ -110,6 +113,7 @@ async function mount(t) {
     queryClient,
     listKey,
     navigate: (id) => act(async () => navigate(`/server/${id}`)),
+    openAdvanced: () => act(async () => navigate("/advanced")),
     setLanguage: (lang) => act(async () => setLang(lang)),
     flushQueries: () => act(async () => t.mock.timers.tick(1)),
   };
@@ -136,6 +140,131 @@ test("a terminal stream overrides a cached server and only affects that route", 
   await act(async () => streams[1].push(second));
   assert.doesNotMatch(document.body.textContent, /Server not found/);
   assert.ok(button("Ping server"));
+});
+
+test("the normal server card can promote the current catalog entry", { timeout: 5000 }, async (t) => {
+  const promote = t.mock.method(advancedApi, "promote", async () => ({}));
+  const { click, navigate } = await mount(t);
+  await click("Add to Advanced · 192.0.2.1");
+  await navigate(second.id);
+  await act(async () => streams[1].push(second));
+  await click("Add to Advanced · 192.0.2.1:25566");
+  assert.deepEqual(promote.mock.calls.map((call) => call.arguments[0]), [first.id, second.id]);
+  assert.doesNotMatch(document.body.textContent, /Whitelist evidence|Observed permission|Fresh profile/);
+});
+
+test("server detail cannot overwrite a role while Advanced is saving it", { timeout: 5000 }, async (t) => {
+  t.mock.method(serverApi, "fetchPlayerList", async () => ([{
+    id: 8, server_id: first.id, name: "PlayerEight", status: "Regular", last_seen_at: first.updated,
+  }]));
+  const { playerWriteKey } = await import("../src/hooks/useServerStream.ts");
+  const { button, queryClient, flushQueries } = await mount(t);
+  const saving = Promise.withResolvers();
+  const pendingWrite = queryClient.getMutationCache().build(queryClient, {
+    mutationKey: playerWriteKey(first.id), mutationFn: () => saving.promise,
+  });
+  await act(async () => { void pendingWrite.execute(); });
+  await flushQueries();
+  assert.equal(button("Admin").matches(":disabled"), true);
+  await act(async () => saving.resolve());
+  await flushQueries();
+  assert.equal(button("Admin").matches(":disabled"), false);
+});
+
+test("an overlapping first player read is refreshed before a role editor unlocks", { timeout: 5000 }, async (t) => {
+  const stale = Promise.withResolvers();
+  const player = { id: 8, server_id: first.id, name: "PlayerEight", status: "Regular", last_seen_at: first.updated };
+  let reads = 0;
+  t.mock.method(serverApi, "fetchPlayerList", async () => ++reads === 1 ? stale.promise : [{ ...player, status: "Admin" }]);
+  const { playerWriteKey, refreshPlayerQueries } = await import("../src/hooks/useServerStream.ts");
+  const { button, queryClient, flushQueries } = await mount(t);
+  const saving = Promise.withResolvers();
+  const pendingWrite = queryClient.getMutationCache().build(queryClient, {
+    mutationKey: playerWriteKey(first.id),
+    mutationFn: () => saving.promise,
+    onSuccess: () => refreshPlayerQueries(queryClient, first.id),
+  });
+  await act(async () => { void pendingWrite.execute(); });
+  await act(async () => saving.resolve());
+  await flushQueries();
+  assert.equal(reads, 2);
+  await act(async () => stale.resolve([player]));
+  await flushQueries();
+  assert.equal(button("Admin").getAttribute("aria-pressed"), "true");
+  assert.equal(button("Regular").matches(":disabled"), false);
+});
+
+test("reopening a roster shows the saved role while its reload is pending", { timeout: 5000 }, async (t) => {
+  const player = { id: 8, server_id: first.id, name: "PlayerEight", status: "Regular", last_seen_at: first.updated };
+  const reload = Promise.withResolvers();
+  const saving = Promise.withResolvers();
+  const fetchPlayers = t.mock.method(serverApi, "fetchPlayerList", async () => [player]);
+  const update = t.mock.method(serverApi, "updatePlayer", () => saving.promise);
+  t.mock.method(advancedApi, "listPlayers", async () => [{ player }]);
+  const { button, click, flushQueries, navigate, openAdvanced } = await mount(t);
+  await flushQueries();
+  assert.equal(button("Regular").getAttribute("aria-pressed"), "true");
+
+  await openAdvanced();
+  await flushQueries();
+  await click("Admin");
+  fetchPlayers.mock.mockImplementation(() => reload.promise);
+  await act(async () => saving.resolve());
+  await flushQueries();
+
+  await navigate(first.id);
+  await flushQueries();
+  assert.equal(fetchPlayers.mock.callCount(), 2);
+  assert.equal(button("Admin").getAttribute("aria-pressed"), "true");
+  await click("Regular");
+  assert.deepEqual(update.mock.calls.map(({ arguments: [body] }) => body), [
+    { id: player.id, status: "Admin" },
+    { id: player.id, status: "Regular" },
+  ]);
+  await act(async () => reload.resolve([player]));
+  await flushQueries();
+});
+
+test("reopening Advanced preserves a saved zero permission override until it is cleared", { timeout: 5000 }, async (t) => {
+  const player = { id: 8, server_id: first.id, name: "PlayerEight", status: "Regular", last_seen_at: first.updated };
+  const observed = { player, observedPermissionLevel: 2 };
+  const saving = Promise.withResolvers();
+  const reload = Promise.withResolvers();
+  const listPlayers = t.mock.method(advancedApi, "listPlayers", async () => [observed]);
+  const setPermission = t.mock.method(advancedApi, "setPermission", () => saving.promise);
+  const { flushQueries, navigate, openAdvanced } = await mount(t);
+  const selector = () => document.querySelector('select[aria-label="Manual permission · PlayerEight"]');
+  const effective = () => selector().closest("tr").lastElementChild.textContent;
+  const selectLevel = (value) => act(async () => {
+    selector().value = value;
+    selector().dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+
+  await openAdvanced();
+  await flushQueries();
+  assert.match(effective(), /^2 · /);
+  await selectLevel("0");
+  await navigate(first.id);
+  listPlayers.mock.mockImplementation(() => reload.promise);
+  await act(async () => saving.resolve());
+  await flushQueries();
+
+  await openAdvanced();
+  await flushQueries();
+  assert.equal(listPlayers.mock.callCount(), 2);
+  assert.equal(selector().value, "0");
+  assert.match(effective(), /^0 · /);
+  assert.match(selector().closest("td").previousElementSibling.textContent, /^2 · /);
+
+  await selectLevel("");
+  await act(async () => reload.resolve([observed]));
+  await flushQueries();
+  assert.equal(selector().value, "");
+  assert.match(effective(), /^2 · /);
+  assert.deepEqual(setPermission.mock.calls.map(({ arguments: args }) => args), [
+    [first.id, player.id, 0],
+    [first.id, player.id, undefined],
+  ]);
 });
 
 test("the server summary supports loading, retry, live updates and a route with no samples", { timeout: 5000 }, async (t) => {

@@ -149,7 +149,7 @@ fn accept_discovery(report: &ScanReport, f: &proto::worker::DiscoveryFilter) -> 
 mod tests {
     use super::*;
     use crate::report::ScanExtra;
-    use proto::worker::DiscoveryFilter;
+    use proto::worker::{DiscoveryFilter, LoaderEvidence};
     use serde_json::Value;
 
     fn report(online_mode: Option<bool>, players: i32, mods: bool) -> ScanReport {
@@ -163,6 +163,11 @@ mod tests {
             players_max: 20,
             player_names: vec![],
             requires_mods: mods,
+            loader_evidence: if mods {
+                LoaderEvidence::Advertised
+            } else {
+                LoaderEvidence::None
+            },
             favicon: None,
             ping: None,
             extra: online_mode.map(|is_online_mode| ScanExtra {

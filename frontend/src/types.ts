@@ -1,3 +1,5 @@
+import type { LoaderEvidence } from "@/gen/worker_pb";
+
 export type AuthBody = { password: string };
 
 export type PlayerStatus = "None" | "Regular" | "Admin";
@@ -66,6 +68,7 @@ export type ServerInfoResponse = {
   join_status: JoinStatus;
   is_crashed: boolean;
   requires_mods: boolean;
+  loader_evidence?: LoaderEvidence;
   favicon: string | null;
   ping: bigint | null;
 };
