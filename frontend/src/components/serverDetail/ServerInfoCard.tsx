@@ -123,6 +123,11 @@ export const ServerInfoCard = ({
                   {t.card[loader]}
                 </span>
               </InfoRow>
+              <InfoRow label={t.serverInfo.modsRequired}>
+                <span className={server.requires_mods ? "text-purple-400" : "text-faint"}>
+                  {server.requires_mods ? t.serverInfo.yes : t.serverInfo.no}
+                </span>
+              </InfoRow>
               <InfoRow label={t.serverInfo.lastSeen}>
                 <span className="text-slate-400 text-xs" title={absoluteTime(server.updated, t.dateFnsLocale)}>
                   {relativeTime(server.updated, t.dateFnsLocale)}

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Code } from "@connectrpc/connect";
 import { advancedApi, errorCode, serverApi } from "@/api/client";
 import { CopyButton, ErrorState, Spinner, StatusBlock } from "@/components";
@@ -17,12 +17,15 @@ export const AdvancedPlayers = ({ serverId }: { serverId: number }) => {
   const a = t.advanced;
   const queryClient = useQueryClient();
   const queryKey = ["advancedPlayers", serverId];
+  const mutationKey = ["advancedPlayerChange", serverId];
+  const isChanging = useIsMutating({ mutationKey }) > 0;
   const players = useQuery({
     queryKey,
     queryFn: ({ signal }) => advancedApi.listPlayers(serverId, signal),
     retry: (count, error) => count < 1 && errorCode(error) !== Code.Unimplemented,
   });
   const change = useMutation({
+    mutationKey,
     mutationFn: (command: PlayerChange) => command.kind === "permission"
       ? advancedApi.setPermission(serverId, command.playerId, command.level)
       : serverApi.updatePlayer(command.body),
@@ -54,14 +57,14 @@ export const AdvancedPlayers = ({ serverId }: { serverId: number }) => {
   const permissionLabel = (level: number) => `${level} · ${a.permissionLevels[level]}`;
   return (
     <div className="space-y-2">
-      {change.isPending && <p role="status" className="text-sm text-muted">{a.savingPlayer}</p>}
+      {isChanging && <p role="status" className="text-sm text-muted">{a.savingPlayer}</p>}
       {change.isSuccess && <p role="status" className="text-sm text-muted">{t.feedback.saved}</p>}
       {change.isError && (
         <p role="alert" className="text-sm text-red-400">
           {errorCode(change.error) === Code.Unimplemented ? a.panelUnsupported : t.feedback.playerUpdateError}
         </p>
       )}
-      <fieldset disabled={change.isPending} className="min-w-0 overflow-x-auto disabled:opacity-70">
+      <fieldset disabled={isChanging} className="min-w-0 overflow-x-auto disabled:opacity-70">
         <table className="w-full text-left text-sm">
           <caption className="sr-only">{a.serverPlayers}</caption>
           <thead>

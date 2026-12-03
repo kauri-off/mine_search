@@ -573,7 +573,10 @@ test("Advanced promotes catalog servers and runs only selected provisioned entri
     protocol: index === 3 ? undefined : 767,
     knownProfile, freshProfile, whitelistEvidence,
   })) }, ...queue.entries.slice(1)];
-  await act(async () => pending.resolve({ ...queue }));
+  const olderResult = { ...queue };
+  queue.entries = [...queue.entries, { ...first, serverId: 4, ip: "server-4.example.test", checks: [] }];
+  await act(async () => pending.resolve(olderResult));
+  assert.match(ui.document.body.textContent, /server-4\.example\.test/);
   const firstReport = ui.document.querySelector("article");
   assert.deepEqual([...firstReport.querySelectorAll("tbody tr")].map((row) =>
     [...row.cells].slice(1).map((cell) => cell.textContent)), [
@@ -605,7 +608,9 @@ test("Advanced edits and resets permission independently of observations and leg
     entries: [{ serverId: 7, ip: "192.0.2.7", port: 25565, canRun: false, checks: [] }], developmentPorts: [],
   }));
   const listPlayers = t.mock.method(ui.client, "listAdvancedPlayers", async () => ({ players: [record] }));
+  const firstSave = Promise.withResolvers();
   const setPermission = t.mock.method(ui.client, "setAdvancedPlayerPermission", async ({ manualPermissionLevel }) => {
+    if (manualPermissionLevel === 0) await firstSave.promise;
     record.manualPermissionLevel = manualPermissionLevel;
     return {};
   });
@@ -616,11 +621,18 @@ test("Advanced edits and resets permission independently of observations and leg
   await ui.go("/advanced");
   assert.equal(listPlayers.mock.callCount(), 0);
   await act(async () => ui.button("Server players · 192.0.2.7").click());
-  const table = ui.document.querySelector("article table");
-  const select = table.querySelector("select");
+  let table = ui.document.querySelector("article table");
+  let select = table.querySelector("select");
   assert.deepEqual([...select.options].map((option) => option.value), ["", "0", "1", "2", "3", "4"]);
   assert.equal(select.value, "4");
   await ui.selectValue(select, "0");
+  await act(async () => ui.button("Server players · 192.0.2.7").click());
+  await act(async () => ui.button("Server players · 192.0.2.7").click());
+  table = ui.document.querySelector("article table");
+  select = table.querySelector("select");
+  assert.equal(select.closest("fieldset").disabled, true);
+  await act(async () => firstSave.resolve());
+  assert.equal(select.closest("fieldset").disabled, false);
   assert.equal(select.value, "0");
   await ui.selectValue(select, "");
   assert.equal(select.value, "");

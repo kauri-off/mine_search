@@ -6,6 +6,7 @@ import { advancedApi, errorCode } from "@/api/client";
 import { ErrorState, Spinner } from "@/components";
 import { AdvancedChecks } from "@/components/advanced/AdvancedChecks";
 import { AdvancedPlayers } from "@/components/advanced/AdvancedPlayers";
+import { invalidateServerSummary } from "@/hooks/useServerStream";
 import { useTranslation } from "@/i18n";
 import { formatAddress, serverPath } from "@/utils/address";
 
@@ -45,15 +46,19 @@ export const Advanced = () => {
           break;
       }
     },
-    onSettled: async (data, error, command) => {
-      if (data) {
-        await queryClient.cancelQueries({ queryKey: queueKey });
-        queryClient.setQueryData(queueKey, data);
-      } else {
-        await queryClient.invalidateQueries({ queryKey: queueKey });
-      }
+    onSettled: async (_data, error, command) => {
+      const refresh = [queryClient.invalidateQueries({ queryKey: queueKey })];
       if (command.kind === "run") {
-        await queryClient.invalidateQueries({ queryKey: ["advancedPlayers"] });
+        refresh.push(
+          queryClient.invalidateQueries({ queryKey: ["advancedPlayers"] }),
+          queryClient.invalidateQueries({ queryKey: ["players"] }),
+        );
+        for (const id of command.serverIds) {
+          refresh.push(
+            queryClient.invalidateQueries({ queryKey: ["playerList", id] }),
+            invalidateServerSummary(queryClient, id),
+          );
+        }
       }
       if (command.kind === "remove" && !error) {
         setSelected((previous) => {
@@ -64,8 +69,9 @@ export const Advanced = () => {
         setPlayersFor((previous) => previous === command.serverId ? undefined : previous);
       }
       if (command.kind === "stand" && !error) {
-        await queryClient.invalidateQueries({ queryKey: ["servers"] });
+        refresh.push(queryClient.invalidateQueries({ queryKey: ["servers"] }));
       }
+      await Promise.all(refresh);
     },
   });
 
