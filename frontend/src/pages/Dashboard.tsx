@@ -1,4 +1,4 @@
-import { useCallback, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigationType, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -35,7 +35,6 @@ const DashboardView = () => {
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const exportRequest = useRef<AbortController | null>(null);
-  const exportHintId = useId();
 
   const { key, state } = useLocation();
   const filterPersistenceError: FilterPersistenceError | undefined = state?.filterPersistenceError;
@@ -175,7 +174,7 @@ const DashboardView = () => {
       </Drawer>
 
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
-        <div className="px-3 pt-3 sm:px-6 sm:pt-5 shrink-0">
+        <div className="px-3 pt-3 pb-4 sm:px-6 sm:pt-5 shrink-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <div className="md:hidden flex items-center">
@@ -242,7 +241,6 @@ const DashboardView = () => {
                 onClick={exportCsv}
                 disabled={isExporting || queryPending}
                 aria-busy={isExporting}
-                aria-describedby={exportHintId}
                 className={cn(toolbarButton, "disabled:opacity-50")}
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
@@ -263,9 +261,8 @@ const DashboardView = () => {
               </button>
             </div>
           </div>
-          <p id={exportHintId} className="mt-2 mb-4 text-xs text-muted sm:text-right">{t.dashboard.exportHint}</p>
           {persistenceWarning && (
-            <p role="alert" className={cn("mb-4 text-sm text-amber-400", showMobileFilters && "hidden md:block")}>
+            <p role="alert" className={cn("mt-2 text-sm text-amber-400", showMobileFilters && "hidden md:block")}>
               {persistenceWarning}
             </p>
           )}

@@ -159,7 +159,6 @@ export interface Translations {
     sortOptions: Record<ServerSortOption, string>;
     exportCsv: string;
     exporting: string;
-    exportHint: string;
     exportError: string;
   };
   filters: {
