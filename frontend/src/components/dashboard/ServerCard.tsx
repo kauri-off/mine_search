@@ -64,10 +64,10 @@ export const ServerCard = memo(({ server, density }: ServerCardProps) => {
         compact ? "p-3" : "p-4",
       )}
     >
-      <div className={cn("flex justify-between items-start gap-2", compact ? "mb-2" : "mb-3")}>
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className={cn("flex flex-wrap items-start gap-2", compact ? "mb-2" : "mb-3")}>
+        <div className="flex min-w-0 max-w-full items-center gap-2.5">
           <ServerFavicon src={server.favicon} size="sm" />
-          <h3 className="font-mono text-sm font-semibold truncate text-slate-200">
+          <h3 className="min-w-0 wrap-anywhere font-mono text-sm font-semibold text-slate-200">
             <Link
               to={serverPath(server.id)}
               className="after:absolute after:inset-0 after:rounded-xl focus:outline-none focus-visible:after:outline-2 focus-visible:after:outline-indigo-400"
@@ -75,22 +75,22 @@ export const ServerCard = memo(({ server, density }: ServerCardProps) => {
               {address}
             </Link>
           </h3>
+        </div>
+        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
           <CopyButton
             text={address}
             label={t.card.copyAddress}
             className="z-10 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:focus-visible:opacity-100"
           />
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
           <PromoteToAdvanced serverId={server.id} address={address} className="z-10" />
-          <span className={cn("px-1.5 py-0.5 rounded text-xs font-mono tabular-nums", getPingBadgeClass(server.ping))}>
+          <span className={cn("min-w-0 wrap-anywhere px-1.5 py-0.5 rounded text-xs font-mono tabular-nums", getPingBadgeClass(server.ping))}>
             {ping}
           </span>
           <span
             role="img"
             aria-label={status}
             title={status}
-            className={cn("w-2.5 h-2.5 rounded-full", server.was_online ? "bg-green-400" : "bg-slate-600")}
+            className={cn("w-2.5 h-2.5 shrink-0 rounded-full", server.was_online ? "bg-green-400" : "bg-slate-600")}
           />
         </div>
       </div>
