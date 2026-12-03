@@ -21,3 +21,7 @@ The login probe encodes `LoginStart` according to the reported protocol version.
 A status response exposes hints about client requirements. Use known loader-name substrings, `forgeData` presence, and a nonempty legacy `modList` as positive signals. An empty compatibility placeholder does not establish a client requirement. Hybrid names alone do not add a positive signal.
 
 Override a positive signal when the response contains a nonempty Forge channel list with every channel explicitly marked `required: false`. A truncated FML3 response can carry channel information in the binary `d` field, leaving the parsed channel array empty or absent. Legacy `modinfo` also lacks that channel array. Those cases give no basis for the override, so preserve any positive signal already found.
+
+## Local compatibility reference
+
+The [Minecraft probe development matrix](../minecraft-probe-development-matrix.md) lists the real server configurations used to exercise status, Pong, and terminal login replies.
