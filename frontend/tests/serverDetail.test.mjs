@@ -51,6 +51,7 @@ async function mount(t) {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.setItem("lang", "en");
   const { ServerDetail } = await import("../src/pages/ServerDetail.tsx");
+  const { AdvancedPlayers } = await import("../src/components/advanced/AdvancedPlayers.tsx");
   const { LanguageProvider, useTranslation } = await import("../src/i18n/index.ts");
   await import("../src/components/serverDetail/OnlineGraph.tsx");
   const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, staleTime: Infinity, retry: false } } });
@@ -77,6 +78,7 @@ async function mount(t) {
     ({ setLang } = useTranslation());
     return createElement(Routes, null,
       createElement(Route, { path: "/server/:serverId", element: createElement(ServerDetail) }),
+      createElement(Route, { path: "/advanced", element: createElement(AdvancedPlayers, { serverId: first.id }) }),
       createElement(Route, { path: "/", element: createElement("h1", null, "Dashboard") }));
   }
 
@@ -111,6 +113,7 @@ async function mount(t) {
     queryClient,
     listKey,
     navigate: (id) => act(async () => navigate(`/server/${id}`)),
+    openAdvanced: () => act(async () => navigate("/advanced")),
     setLanguage: (lang) => act(async () => setLang(lang)),
     flushQueries: () => act(async () => t.mock.timers.tick(1)),
   };
@@ -189,6 +192,37 @@ test("an overlapping first player read is refreshed before a role editor unlocks
   await flushQueries();
   assert.equal(button("Admin").getAttribute("aria-pressed"), "true");
   assert.equal(button("Regular").matches(":disabled"), false);
+});
+
+test("reopening a roster shows the saved role while its reload is pending", { timeout: 5000 }, async (t) => {
+  const player = { id: 8, server_id: first.id, name: "PlayerEight", status: "Regular", last_seen_at: first.updated };
+  const reload = Promise.withResolvers();
+  const saving = Promise.withResolvers();
+  const fetchPlayers = t.mock.method(serverApi, "fetchPlayerList", async () => [player]);
+  const update = t.mock.method(serverApi, "updatePlayer", () => saving.promise);
+  t.mock.method(advancedApi, "listPlayers", async () => [{ player }]);
+  const { button, click, flushQueries, navigate, openAdvanced } = await mount(t);
+  await flushQueries();
+  assert.equal(button("Regular").getAttribute("aria-pressed"), "true");
+
+  await openAdvanced();
+  await flushQueries();
+  await click("Admin");
+  fetchPlayers.mock.mockImplementation(() => reload.promise);
+  await act(async () => saving.resolve());
+  await flushQueries();
+
+  await navigate(first.id);
+  await flushQueries();
+  assert.equal(fetchPlayers.mock.callCount(), 2);
+  assert.equal(button("Admin").getAttribute("aria-pressed"), "true");
+  await click("Regular");
+  assert.deepEqual(update.mock.calls.map(({ arguments: [body] }) => body), [
+    { id: player.id, status: "Admin" },
+    { id: player.id, status: "Regular" },
+  ]);
+  await act(async () => reload.resolve([player]));
+  await flushQueries();
 });
 
 test("the server summary supports loading, retry, live updates and a route with no samples", { timeout: 5000 }, async (t) => {

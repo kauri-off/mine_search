@@ -141,7 +141,7 @@ const ServerDetailView = ({ id }: { id: number }) => {
       if (context?.previous) queryClient.setQueryData(playersKey, context.previous);
       toast.error(t.feedback.playerUpdateError);
     },
-    onSuccess: invalidatePlayerQueries,
+    onSuccess: (_response, body) => refreshPlayerQueries(queryClient, id, body),
   });
 
   const deletePlayerMutation = useMutation({

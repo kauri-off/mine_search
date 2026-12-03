@@ -31,7 +31,7 @@ export const AdvancedPlayers = ({ serverId }: { serverId: number }) => {
       : serverApi.updatePlayer(command.body),
     onSuccess: async (_response, command) => {
       if (command.kind === "role") {
-        await refreshPlayerQueries(queryClient, serverId);
+        await refreshPlayerQueries(queryClient, serverId, command.body);
       } else {
         await queryClient.cancelQueries({ queryKey });
         await queryClient.invalidateQueries({ queryKey });
