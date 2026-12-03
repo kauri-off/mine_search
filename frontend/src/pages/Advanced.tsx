@@ -6,6 +6,7 @@ import { advancedApi, errorCode } from "@/api/client";
 import { ErrorState, Spinner } from "@/components";
 import { AdvancedChecks } from "@/components/advanced/AdvancedChecks";
 import { AdvancedPlayers } from "@/components/advanced/AdvancedPlayers";
+import { advancedQueueOptions, updateAdvancedMembership } from "@/hooks/useAdvancedQueue";
 import { invalidateServerSummary } from "@/hooks/useServerStream";
 import { useTranslation } from "@/i18n";
 import { formatAddress, serverPath } from "@/utils/address";
@@ -22,7 +23,6 @@ type RunIssue =
 type RunResult = { issues: RunIssue[]; error?: Code | null };
 type RunState = { selectedIds: number[]; result?: RunResult };
 
-const queueKey = ["advanced"];
 const mutationKey = ["advancedQueueChange"];
 const runStateKey = ["advancedRunState"];
 const MAX_BATCH = 4;
@@ -47,9 +47,8 @@ export const Advanced = () => {
     }));
   };
   const queue = useQuery({
-    queryKey: queueKey,
-    queryFn: ({ signal }) => advancedApi.list(signal),
-    retry: (count, error) => count < 1 && errorCode(error) !== Code.Unimplemented,
+    ...advancedQueueOptions,
+    select: (data) => data.queue,
   });
   const change = useMutation({
     mutationKey,
@@ -84,10 +83,12 @@ export const Advanced = () => {
       }
     },
     onSettled: async (result, error, command) => {
-      const refresh = [queryClient.invalidateQueries({
-        queryKey: queueKey,
-        refetchType: command.kind === "run" ? "all" : "active",
-      })];
+      const refresh = [command.kind === "remove" && !error
+        ? updateAdvancedMembership(queryClient, command.serverId, false)
+        : queryClient.invalidateQueries({
+          queryKey: advancedQueueOptions.queryKey,
+          refetchType: command.kind === "run" ? "all" : "active",
+        })];
       if (command.kind === "run") {
         refresh.push(
           queryClient.invalidateQueries({ queryKey: ["advancedPlayers"] }),
@@ -147,7 +148,7 @@ export const Advanced = () => {
             {a.refresh}
           </button>
         </div>
-        {queue.isPending && <Spinner />}
+        {!queue.data && (queue.isPending || queue.fetchStatus !== "idle") && <Spinner />}
         {queue.isError && (
           <ErrorState compact message={errorCode(queue.error) === Code.Unimplemented ? a.panelUnsupported : a.queueError} />
         )}

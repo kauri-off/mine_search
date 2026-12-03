@@ -42,6 +42,7 @@ export const en: Translations = {
     refresh: "Refresh queue",
     updatingQueue: "Updating the queue…",
     promote: "Add to Advanced",
+    inQueue: "In queue",
     promoting: "Adding to Advanced…",
     promoted: "Added to Advanced",
     promoteError: "Failed to add this server to Advanced.",

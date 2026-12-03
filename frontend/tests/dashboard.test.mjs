@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { JSDOM } from "jsdom";
 import { act, createElement, StrictMode } from "react";
 import { BrowserRouter, Route, Routes, useNavigate } from "react-router-dom";
@@ -90,6 +90,7 @@ async function mount(t, path, storedFilters, withShell = false) {
     requests.push({ ...response, request });
     return response.promise;
   });
+  const listAdvanced = t.mock.method(client, "listAdvanced", async () => ({ entries: [], developmentPorts: [] }));
   const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
   const root = createRoot(document.getElementById("root"));
   t.after(async () => {
@@ -136,6 +137,7 @@ async function mount(t, path, storedFilters, withShell = false) {
   });
   return {
     window, document, localStorage, requests, search, sort, cards, loaded, button, radio, JoinStatus, ServerSort, copied, client,
+    listAdvanced,
     selectValue,
     request: (index) => requests[index]?.request,
     params: () => new URLSearchParams(window.location.search),
@@ -518,6 +520,95 @@ test("the dashboard grades loader hints independently of the legacy filter", { t
   assert.match(legacyCard.textContent, /Legacy mods flag/);
 });
 
+test("queue membership gates dashboard adds and updates after adding and removing", { timeout: 5000 }, async (t) => {
+  const ui = await mount(t, "/?online=1");
+  const [first, second] = page(7, 2);
+  const entry = ({ id, ip, port }) => ({ serverId: id, ip, port, canRun: false, checks: [] });
+  const queue = (servers) => ({ entries: servers.map(entry), developmentPorts: [] });
+  const initial = Promise.withResolvers();
+  ui.listAdvanced.mock.mockImplementation(() => initial.promise);
+  await ui.reply(0, [first, second]);
+  const activeReads = ui.listAdvanced.mock.calls.filter(({ arguments: args }) => !args[1].signal.aborted);
+  assert.equal(activeReads.length, 1);
+  assert.equal(ui.button(`Loading · ${first.ip}`)?.disabled, true);
+  assert.equal(ui.button(`Add to Advanced · ${second.ip}`), undefined);
+
+  await act(async () => initial.resolve(queue([second])));
+  const card = (server) => ui.cards().find((link) => link.textContent === server.ip).closest(".group");
+  const add = (server) => ui.button(`Add to Advanced · ${server.ip}`);
+  assert.match(card(second).textContent, /In queue/);
+  assert.equal(add(second), undefined);
+  assert.equal(ui.button(`Remove from queue · ${second.ip}`), undefined);
+
+  const saving = Promise.withResolvers();
+  const refresh = Promise.withResolvers();
+  const promote = t.mock.method(ui.client, "promoteToAdvanced", () => saving.promise);
+  const addButton = add(first);
+  await act(async () => {
+    addButton.click();
+    addButton.click();
+  });
+  assert.equal(ui.button(`Adding to Advanced… · ${first.ip}`)?.disabled, true);
+  assert.deepEqual(promote.mock.calls.map(({ arguments: args }) => args), [[{ serverId: first.id }]]);
+  ui.listAdvanced.mock.mockImplementation(() => refresh.promise);
+  await act(async () => saving.resolve({}));
+  assert.match(card(first).textContent, /In queue/);
+  assert.equal(add(first), undefined);
+  await act(async () => refresh.resolve(queue([first, second])));
+
+  await ui.go("/advanced");
+  const afterRemoval = Promise.withResolvers();
+  ui.listAdvanced.mock.mockImplementation(() => afterRemoval.promise);
+  const remove = t.mock.method(ui.client, "removeFromAdvanced", async () => ({}));
+  await act(async () => ui.button(`Remove from queue · ${first.ip}`).click());
+  assert.deepEqual(remove.mock.calls[0].arguments, [{ serverId: first.id }]);
+  assert.equal(Boolean(ui.button(`Remove from queue · ${first.ip}`)), false);
+  assert.ok(ui.button(`Remove from queue · ${second.ip}`));
+  await ui.go("/?online=1");
+  assert.ok(add(first));
+  assert.match(card(second).textContent, /In queue/);
+  await act(async () => afterRemoval.resolve(queue([second])));
+  assert.ok(add(first));
+  assert.equal(promote.mock.callCount(), 1);
+});
+
+test("queue membership waits for a complete read after recovering from an error", { timeout: 5000 }, async (t) => {
+  const ui = await mount(t, "/?online=1");
+  const [first, second] = page(7, 2);
+  ui.listAdvanced.mock.mockImplementation(async () => {
+    throw new ConnectError("synthetic queue read failure", Code.Unavailable);
+  });
+  await ui.reply(0, [first, second]);
+  await act(async () => t.mock.timers.tick(1000));
+  const add = (server) => ui.button(`Add to Advanced · ${server.ip}`);
+  assert.ok(add(first));
+  assert.ok(add(second));
+
+  const saving = Promise.withResolvers();
+  const refresh = Promise.withResolvers();
+  ui.listAdvanced.mock.mockImplementation(() => refresh.promise);
+  t.mock.method(ui.client, "promoteToAdvanced", () => saving.promise);
+  await act(async () => add(first).click());
+  t.after(() => onlineManager.setOnline(true));
+  await act(async () => {
+    onlineManager.setOnline(false);
+    saving.resolve({});
+  });
+  assert.match(ui.cards()[0].closest(".group").textContent, /In queue/);
+  assert.equal(ui.button(`Loading · ${second.ip}`)?.disabled, true);
+
+  await act(async () => onlineManager.setOnline(true));
+  assert.match(ui.cards()[0].closest(".group").textContent, /In queue/);
+  assert.equal(ui.button(`Loading · ${second.ip}`)?.disabled, true);
+
+  await act(async () => refresh.resolve({
+    entries: [first, second].map(({ id: serverId }) => ({ serverId })),
+    developmentPorts: [],
+  }));
+  assert.match(ui.cards()[1].closest(".group").textContent, /In queue/);
+  assert.equal(add(second), undefined);
+});
+
 test("Advanced promotes catalog servers and runs only selected provisioned entries", { timeout: 5000 }, async (t) => {
   const ui = await mount(t, "/?online=1", undefined, true);
   const { AdvancedLoginOutcome: Outcome, AdvancedWhitelistEvidence: Whitelist } = await import("../src/gen/api_pb.ts");
@@ -535,7 +626,7 @@ test("Advanced promotes catalog servers and runs only selected provisioned entri
     queue.entries = queue.entries.filter((entry) => entry.serverId !== serverId);
     return {};
   });
-  t.mock.method(ui.client, "listAdvanced", async () => ({ ...queue }));
+  ui.listAdvanced.mock.mockImplementation(async () => ({ ...queue }));
   const pending = Promise.withResolvers();
   const run = t.mock.method(ui.client, "runAdvancedChecks", async () => pending.promise);
 
@@ -603,7 +694,7 @@ test("Advanced splits large selections and retries only unfinished checks", { ti
       serverId: id, ip, port, versionName, canRun: true, checks: [], developmentOnly: id === 1,
     })), developmentPorts: [],
   };
-  t.mock.method(ui.client, "listAdvanced", async () => queue);
+  ui.listAdvanced.mock.mockImplementation(async () => queue);
   const secondBatch = Promise.withResolvers();
   const run = t.mock.method(ui.client, "runAdvancedChecks", async ({ serverIds }) => {
     if (serverIds.includes(1)) return secondBatch.promise;
@@ -631,7 +722,8 @@ test("Advanced reconciles a rejected chunk while away and selects only confirmed
     entries: page(10, 10).map(({ id, ip, port }) => ({ serverId: id, ip, port, canRun: true, checks: [] })),
     developmentPorts: [],
   };
-  const list = t.mock.method(ui.client, "listAdvanced", async () => queue);
+  const list = ui.listAdvanced;
+  list.mock.mockImplementation(async () => queue);
   const secondBatch = Promise.withResolvers();
   const run = t.mock.method(ui.client, "runAdvancedChecks", async ({ serverIds }) => {
     if (serverIds.includes(6)) return secondBatch.promise;
@@ -682,7 +774,7 @@ test("Advanced edits and resets permission independently of observations and leg
     player: { id: 8, serverId: 7, name: "PlayerEight", status: PlayerStatus.REGULAR, lastSeenAt: observedAt },
     manualPermissionLevel: 4, observedPermissionLevel: 2, observedAt,
   };
-  t.mock.method(ui.client, "listAdvanced", async () => ({
+  ui.listAdvanced.mock.mockImplementation(async () => ({
     entries: [{ serverId: 7, ip: "192.0.2.7", port: 25565, canRun: false, checks: [] }], developmentPorts: [],
   }));
   const listPlayers = t.mock.method(ui.client, "listAdvancedPlayers", async () => ({ players: [record] }));
@@ -732,7 +824,7 @@ test("Advanced reports both an older Panel and an unavailable check service", { 
     entries: [{ serverId: 7, ip: "127.0.0.1", port: 25565, canRun: true, checks: [] }], developmentPorts: [],
   };
   let panelSupportsAdvanced = false;
-  t.mock.method(ui.client, "listAdvanced", async () => {
+  ui.listAdvanced.mock.mockImplementation(async () => {
     if (!panelSupportsAdvanced) throw new ConnectError("synthetic older Panel", Code.Unimplemented);
     return queue;
   });
@@ -741,6 +833,14 @@ test("Advanced reports both an older Panel and an unavailable check service", { 
     if (checkError !== undefined) throw new ConnectError("synthetic worker failure", checkError);
     return { queue, failures: [] };
   });
+  const toastError = t.mock.method(toast, "error", () => {});
+  t.mock.method(ui.client, "promoteToAdvanced", async () => {
+    throw new ConnectError("synthetic older Panel", Code.Unimplemented);
+  });
+  await ui.reply(0, page(7));
+  await act(async () => ui.button("Add to Advanced · server-7.example.test").click());
+  assert.equal(toastError.mock.calls[0].arguments[0], "This Panel version does not support Advanced.");
+  assert.ok(ui.button("Add to Advanced · server-7.example.test"));
   await ui.go("/advanced");
   assert.match(ui.document.querySelector('[role="alert"]').textContent, /Panel version does not support Advanced/);
   panelSupportsAdvanced = true;

@@ -7,6 +7,7 @@ import { CopyButton } from "@/components";
 import { PromoteToAdvanced } from "@/components/advanced/PromoteToAdvanced";
 import { ChatHtml } from "@/components/ChatHtml";
 import { ServerFavicon } from "@/components/ServerFavicon";
+import type { AdvancedMembership } from "@/hooks/useAdvancedQueue";
 import type { Density } from "@/hooks/useDensity";
 import { formatAddress, serverPath } from "@/utils/address";
 import { absoluteTime, relativeTime } from "@/utils/time";
@@ -27,6 +28,7 @@ const neutralChip = `${chip} bg-surface text-slate-400 border border-border max-
 interface ServerCardProps {
   server: ServerInfoResponse;
   density: Density;
+  membership: AdvancedMembership;
 }
 
 export const SkeletonCard = () => (
@@ -49,7 +51,7 @@ export const SkeletonCard = () => (
   </div>
 );
 
-export const ServerCard = memo(({ server, density }: ServerCardProps) => {
+export const ServerCard = memo(({ server, density, membership }: ServerCardProps) => {
   const { t } = useTranslation();
   const compact = density === "compact";
   const address = formatAddress(server.ip, server.port);
@@ -82,7 +84,7 @@ export const ServerCard = memo(({ server, density }: ServerCardProps) => {
             label={t.card.copyAddress}
             className="z-10 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:focus-visible:opacity-100"
           />
-          <PromoteToAdvanced serverId={server.id} address={address} className="z-10" />
+          <PromoteToAdvanced serverId={server.id} address={address} membership={membership} className="z-10" />
           <span className={cn("min-w-0 wrap-anywhere px-1.5 py-0.5 rounded text-xs font-mono tabular-nums", getPingBadgeClass(server.ping))}>
             {ping}
           </span>

@@ -56,7 +56,12 @@ async function unexpectedMutation() {
   assert.fail("unexpected mutation");
 }
 
-export const advancedApi = { promote: unexpectedMutation, listPlayers: async () => [], setPermission: unexpectedMutation };
+export const advancedApi = {
+  list: async () => ({ entries: [], developmentPorts: [] }),
+  promote: unexpectedMutation,
+  listPlayers: async () => [],
+  setPermission: unexpectedMutation,
+};
 
 export const serverApi = {
   fetchServerInfo: async (serverId) => [first, second].find((server) => server.id === serverId),

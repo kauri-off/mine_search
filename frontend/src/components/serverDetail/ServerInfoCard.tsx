@@ -5,6 +5,7 @@ import type { ServerInfoResponse, OverwriteServerRequest, JoinStatus } from "@/t
 import { CopyButton, ToggleButton, StatusBlock } from "@/components";
 import { PromoteToAdvanced } from "@/components/advanced/PromoteToAdvanced";
 import { ServerFavicon } from "@/components/ServerFavicon";
+import { useAdvancedMembership } from "@/hooks/useAdvancedQueue";
 import type { ServerFlagField } from "@/constants/serverDetail";
 import { JOIN_STATUSES, JOIN_STATUS_COLOR } from "@/constants/serverDetail";
 import { useTranslation } from "@/i18n";
@@ -64,6 +65,7 @@ export const ServerInfoCard = ({
   onEditCancel,
 }: ServerInfoCardProps) => {
   const { t } = useTranslation();
+  const membership = useAdvancedMembership();
   const address = formatAddress(server.ip, server.port);
   const loader = loaderHint(server);
 
@@ -88,7 +90,7 @@ export const ServerInfoCard = ({
             {server.was_online ? t.serverInfo.statusOnline : t.serverInfo.statusOffline}
           </span>
         </div>
-        <PromoteToAdvanced serverId={server.id} address={address} />
+        <PromoteToAdvanced serverId={server.id} address={address} membership={membership(server.id)} />
         {!isEditing && (
           <button
             type="button"
