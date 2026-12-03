@@ -7,7 +7,7 @@ use mc_protocol::{
 };
 use uuid::Uuid;
 
-use super::SyntheticProfile;
+use super::{SyntheticProfile, play_login::PlayLogin};
 
 pub(super) struct Protocol {
     pub number: i32,
@@ -20,6 +20,7 @@ pub(super) struct Protocol {
 #[derive(Clone, Copy)]
 pub(super) struct PlayPackets {
     pub join: i32,
+    pub login: PlayLogin,
     pub disconnect: i32,
     pub entity_event: Option<i32>,
     pub reconfigure: Option<i32>,
@@ -62,6 +63,7 @@ impl Protocol {
                 None,
                 PlayPackets {
                     join: 0x01,
+                    login: PlayLogin::V1_7,
                     disconnect: 0x40,
                     entity_event: None,
                     reconfigure: None,
@@ -72,6 +74,7 @@ impl Protocol {
                 None,
                 PlayPackets {
                     join: 0x01,
+                    login: PlayLogin::V1_7,
                     disconnect: 0x40,
                     entity_event: None,
                     reconfigure: None,
@@ -82,6 +85,7 @@ impl Protocol {
                 None,
                 PlayPackets {
                     join: 0x23,
+                    login: PlayLogin::V1_12,
                     disconnect: 0x1a,
                     entity_event: Some(0x1b),
                     reconfigure: None,
@@ -92,6 +96,7 @@ impl Protocol {
                 None,
                 PlayPackets {
                     join: 0x25,
+                    login: PlayLogin::V1_12,
                     disconnect: 0x1b,
                     entity_event: Some(0x1c),
                     reconfigure: None,
@@ -102,6 +107,7 @@ impl Protocol {
                 None,
                 PlayPackets {
                     join: 0x26,
+                    login: PlayLogin::V1_15,
                     disconnect: 0x1b,
                     entity_event: Some(0x1c),
                     reconfigure: None,
@@ -112,6 +118,7 @@ impl Protocol {
                 None,
                 PlayPackets {
                     join: 0x25,
+                    login: PlayLogin::V1_16,
                     disconnect: 0x1a,
                     entity_event: Some(0x1b),
                     reconfigure: None,
@@ -122,6 +129,7 @@ impl Protocol {
                 None,
                 PlayPackets {
                     join: 0x24,
+                    login: PlayLogin::V1_16_5,
                     disconnect: 0x19,
                     entity_event: Some(0x1a),
                     reconfigure: None,
@@ -132,6 +140,7 @@ impl Protocol {
                 None,
                 PlayPackets {
                     join: 0x26,
+                    login: PlayLogin::V1_18_2,
                     disconnect: 0x1a,
                     entity_event: Some(0x1b),
                     reconfigure: None,
@@ -142,6 +151,7 @@ impl Protocol {
                 None,
                 PlayPackets {
                     join: 0x23,
+                    login: PlayLogin::V1_19,
                     disconnect: 0x17,
                     entity_event: Some(0x18),
                     reconfigure: None,
@@ -152,6 +162,7 @@ impl Protocol {
                 None,
                 PlayPackets {
                     join: 0x25,
+                    login: PlayLogin::V1_19,
                     disconnect: 0x19,
                     entity_event: Some(0x1a),
                     reconfigure: None,
@@ -162,6 +173,7 @@ impl Protocol {
                 None,
                 PlayPackets {
                     join: 0x28,
+                    login: PlayLogin::V1_20_1,
                     disconnect: 0x1a,
                     entity_event: Some(0x1c),
                     reconfigure: None,
@@ -172,6 +184,7 @@ impl Protocol {
                 Some(Config::V1_20_2),
                 PlayPackets {
                     join: 0x29,
+                    login: PlayLogin::V1_20_2,
                     disconnect: 0x1b,
                     entity_event: Some(0x1d),
                     reconfigure: Some(0x65),
@@ -182,6 +195,7 @@ impl Protocol {
                 Some(Config::V1_20_4),
                 PlayPackets {
                     join: 0x29,
+                    login: PlayLogin::V1_20_2,
                     disconnect: 0x1b,
                     entity_event: Some(0x1d),
                     reconfigure: Some(0x67),
@@ -192,6 +206,7 @@ impl Protocol {
                 Some(Config::V1_20_6),
                 PlayPackets {
                     join: 0x2b,
+                    login: PlayLogin::V1_20_6,
                     disconnect: 0x1d,
                     entity_event: Some(0x1f),
                     reconfigure: Some(0x69),
@@ -202,6 +217,7 @@ impl Protocol {
                 Some(Config::V1_21_1),
                 PlayPackets {
                     join: 0x2b,
+                    login: PlayLogin::V1_20_6,
                     disconnect: 0x1d,
                     entity_event: Some(0x1f),
                     reconfigure: Some(0x69),
@@ -212,6 +228,7 @@ impl Protocol {
                 Some(Config::V1_21_1),
                 PlayPackets {
                     join: 0x2c,
+                    login: PlayLogin::V1_21_3,
                     disconnect: 0x1d,
                     entity_event: Some(0x1f),
                     reconfigure: Some(0x70),
@@ -222,6 +239,7 @@ impl Protocol {
                 Some(Config::V1_21_11),
                 PlayPackets {
                     join: 0x30,
+                    login: PlayLogin::V1_21_3,
                     disconnect: 0x20,
                     entity_event: Some(0x22),
                     reconfigure: Some(0x74),
@@ -232,6 +250,7 @@ impl Protocol {
                 Some(Config::V1_21_11),
                 PlayPackets {
                     join: 0x31,
+                    login: PlayLogin::V1_21_3,
                     disconnect: 0x20,
                     entity_event: Some(0x22),
                     reconfigure: Some(0x76),
@@ -242,6 +261,7 @@ impl Protocol {
                 Some(Config::V1_21_11),
                 PlayPackets {
                     join: 0x31,
+                    login: PlayLogin::V26_2,
                     disconnect: 0x20,
                     entity_event: Some(0x22),
                     reconfigure: Some(0x76),

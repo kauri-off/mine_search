@@ -3,26 +3,30 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, ensure};
-use mc_protocol::{
-    packet::{RawPacket, UncompressedPacket},
-    ser::deserialize_string_with_max,
-    varint::VarInt,
-};
+use anyhow::{Context, bail, ensure};
+use mc_protocol::{packet::UncompressedPacket, ser::deserialize_string_with_max, varint::VarInt};
 use serde::Deserialize;
-use tokio::{net::TcpStream, time::timeout};
+use tokio::{io::AsyncReadExt, net::TcpStream, time::timeout};
 use uuid::Uuid;
 
-use crate::packets::{c2s, decode_frame, read_frame, s2c};
+use crate::packets::{c2s, decode_frame, read_frame, read_frame_body, s2c};
 
+mod play_login;
 #[cfg(test)]
 mod tests;
 mod versions;
 
-use self::versions::{ConfigurationAction, PlayPackets, Protocol};
+use self::versions::{ConfigurationAction, Protocol};
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(3);
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
+
+// See docs/adr/0008-minecraft-probe-compatibility.md#advanced-configuration-and-play-frame-limits
+const MAX_ADVANCED_FRAME_LENGTH_BYTES: usize = 3;
+const MAX_ADVANCED_FRAME_LEN: usize = (1 << (7 * MAX_ADVANCED_FRAME_LENGTH_BYTES)) - 1;
+const MAX_LEGACY_PLAY_INFLATED_LEN: usize = 1 << 21;
+const MAX_ADVANCED_INFLATED_LEN: usize = 1 << 23;
+const MAX_ADVANCED_FRAMES_PER_PHASE: usize = 128;
 
 struct SyntheticProfile {
     name: &'static str,
@@ -207,14 +211,15 @@ async fn run_attempt(
     if let Some(configuration) = protocol.configuration {
         send_packet(&mut stream, threshold, 0x03, vec![]).await?;
 
-        for _ in 0..128 {
-            let packet = read_advanced_packet(&mut stream, threshold).await?;
+        for _ in 0..MAX_ADVANCED_FRAMES_PER_PHASE {
+            let packet =
+                read_advanced_packet(&mut stream, threshold, MAX_ADVANCED_INFLATED_LEN).await?;
             match configuration.action(packet.packet_id) {
                 ConfigurationAction::Skip => {}
                 ConfigurationAction::Finish(id) => {
                     ensure!(packet.payload.is_empty(), "invalid configuration finish");
                     send_packet(&mut stream, threshold, id, vec![]).await?;
-                    return observe_play(&mut stream, threshold, protocol.play, attempt).await;
+                    return observe_play(&mut stream, threshold, protocol, attempt).await;
                 }
                 ConfigurationAction::KeepAlive(id) => {
                     ensure!(packet.payload.len() == 8, "invalid configuration keepalive");
@@ -241,7 +246,7 @@ async fn run_attempt(
         return Ok(());
     }
 
-    observe_play(&mut stream, threshold, protocol.play, attempt).await
+    observe_play(&mut stream, threshold, protocol, attempt).await
 }
 
 async fn read_login(
@@ -298,12 +303,18 @@ fn encryption_outcome(protocol: i32, mut payload: &[u8]) -> anyhow::Result<Local
 async fn observe_play(
     stream: &mut TcpStream,
     threshold: Option<i32>,
-    packets: PlayPackets,
+    protocol: &Protocol,
     attempt: &mut LocalProbeAttempt,
 ) -> anyhow::Result<()> {
+    let packets = protocol.play;
+    let max_inflated_len = if protocol.number <= 754 {
+        MAX_LEGACY_PLAY_INFLATED_LEN
+    } else {
+        MAX_ADVANCED_INFLATED_LEN
+    };
     let mut own_entity_id = None;
-    for _ in 0..128 {
-        let packet = read_advanced_packet(stream, threshold).await?;
+    for _ in 0..MAX_ADVANCED_FRAMES_PER_PHASE {
+        let packet = read_advanced_packet(stream, threshold, max_inflated_len).await?;
         if packet.packet_id == packets.disconnect {
             if own_entity_id.is_none() {
                 ensure!(!packet.payload.is_empty(), "empty Play disconnect");
@@ -318,8 +329,7 @@ async fn observe_play(
             return Ok(());
         }
         if packet.packet_id == packets.join && own_entity_id.is_none() {
-            ensure!(packet.payload.len() >= 10, "truncated Play login");
-            own_entity_id = Some(i32::from_be_bytes(packet.payload[..4].try_into()?));
+            own_entity_id = Some(packets.login.entity_id(&packet.payload)?);
             attempt.outcome = LocalProbeOutcome::EnteredPlay;
             if packets.entity_event.is_none() {
                 return Ok(());
@@ -338,9 +348,35 @@ async fn observe_play(
 async fn read_advanced_packet(
     stream: &mut TcpStream,
     threshold: Option<i32>,
+    max_inflated_len: usize,
 ) -> anyhow::Result<UncompressedPacket> {
-    let frame = RawPacket::read_async(stream).await?;
+    let length = read_advanced_frame_length(stream).await?;
+    let frame = read_frame_body(stream, length, MAX_ADVANCED_FRAME_LEN).await?;
+    if threshold.is_some_and(|value| value >= 0) {
+        let declared = VarInt::read_sync(&mut frame.data.as_slice())
+            .context("reading Advanced packet data length")?
+            .0;
+        ensure!(
+            usize::try_from(declared).is_ok_and(|length| length <= max_inflated_len),
+            "invalid Advanced packet data length {declared}"
+        );
+    }
     Ok(frame.into_uncompressed(threshold)?)
+}
+
+async fn read_advanced_frame_length(stream: &mut TcpStream) -> anyhow::Result<i32> {
+    let mut length = 0;
+    for index in 0..MAX_ADVANCED_FRAME_LENGTH_BYTES {
+        let byte = stream
+            .read_u8()
+            .await
+            .context("reading Advanced frame length")?;
+        length |= i32::from(byte & 0x7f) << (7 * index);
+        if byte & 0x80 == 0 {
+            return Ok(length);
+        }
+    }
+    bail!("Advanced frame length prefix exceeds {MAX_ADVANCED_FRAME_LENGTH_BYTES} bytes");
 }
 
 async fn send_packet(
