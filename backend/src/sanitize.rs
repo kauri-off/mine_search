@@ -1,12 +1,12 @@
 use std::collections::BTreeSet;
 
-use proto::worker::ServerReport;
+use proto::worker::{LoaderEvidence, ServerReport};
 use serde_json::Value;
 
 use crate::chat::ChatObject;
 
 const MAX_IP_CHARS: usize = 255;
-const MAX_VERSION_CHARS: usize = 256;
+pub(crate) const MAX_VERSION_CHARS: usize = 256;
 const MAX_MOTD_CHARS: usize = 4096;
 const MAX_PLAYER_NAME_CHARS: usize = 64;
 const MAX_PLAYER_NAMES: usize = 1024;
@@ -85,6 +85,7 @@ pub struct CleanReport<'a> {
     pub description: Value,
     pub motd: String,
     pub favicon: Option<&'a str>,
+    pub loader_evidence: Option<i32>,
     pub extra: Option<CleanExtra>,
     pub players_online: i16,
     pub players_max: i16,
@@ -106,6 +107,9 @@ impl<'a> From<&'a ServerReport> for CleanReport<'a> {
             description,
             motd,
             favicon: clean_favicon(report.favicon.as_deref()),
+            loader_evidence: report
+                .loader_evidence
+                .filter(|&value| LoaderEvidence::try_from(value).is_ok()),
             extra: report.extra.as_ref().map(|e| CleanExtra {
                 is_online_mode: e.is_online_mode,
                 disconnect_reason: e.disconnect_reason_json.as_deref().map(parse_chat_json),

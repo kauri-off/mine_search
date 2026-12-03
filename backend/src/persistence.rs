@@ -74,7 +74,7 @@ async fn claim_result(conn: &mut SqliteDb, result_id: &str) -> QueryResult<bool>
     Ok(inserted == 1)
 }
 
-fn now_micros() -> i64 {
+pub(crate) fn now_micros() -> i64 {
     Utc::now().timestamp_micros()
 }
 
@@ -188,6 +188,7 @@ async fn discovered_txn(
                 is_online_mode,
                 disconnect_reason,
                 requires_mods,
+                loader_evidence: report.loader_evidence,
                 icon_id,
                 ping,
                 players_online: i32::from(report.players_online),
@@ -202,6 +203,7 @@ async fn discovered_txn(
                     schema::servers::updated_at.eq(now),
                     schema::servers::is_online.eq(true),
                     schema::servers::icon_id.eq(icon_id),
+                    schema::servers::loader_evidence.eq(report.loader_evidence),
                     schema::servers::players_online.eq(i32::from(report.players_online)),
                     schema::servers::players_max.eq(i32::from(report.players_max)),
                 ))
@@ -282,6 +284,7 @@ async fn updated_txn(
                 updated_at: now_micros(),
                 is_online: true,
                 requires_mods,
+                loader_evidence: report.loader_evidence,
                 icon_id,
                 ping,
                 players_online: i32::from(report.players_online),

@@ -34,7 +34,7 @@ use crate::{
         servers::{JoinStatus, ServerModel},
     },
     persistence::{prune_icon, store_icon},
-    sanitize::clean_text,
+    sanitize::{MAX_VERSION_CHARS, clean_text},
     schema::{self, servers},
     state::AppState,
 };
@@ -42,7 +42,6 @@ use crate::{
 const DEFAULT_PAGE: i64 = 50;
 const MAX_PAGE: i64 = 200;
 const MAX_SNAPSHOTS: i64 = 1000;
-const MAX_VERSION_CHARS: usize = 256;
 const FAVICON: &str = "(SELECT favicon FROM icons WHERE icons.id = servers.icon_id)";
 
 type ServerPredicate = Box<dyn BoxableExpression<servers::table, Sqlite, SqlType = Bool>>;

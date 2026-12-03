@@ -1,11 +1,36 @@
 use serde::Deserialize;
-use std::{env, fs, path::PathBuf};
+use std::{collections::BTreeSet, env, fs, net::SocketAddrV4, path::PathBuf};
 use tonic::transport::{Identity, ServerTlsConfig};
 
 #[derive(Debug, Deserialize)]
 pub struct Config {
     pub database: Option<DatabaseConfig>,
     pub backend: Option<BackendConfig>,
+    #[serde(default)]
+    pub advanced: AdvancedConfig,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdvancedConfig {
+    #[serde(default)]
+    pub allowed_targets: BTreeSet<SocketAddrV4>,
+}
+
+impl AdvancedConfig {
+    fn validate(&self) -> Result<(), &'static str> {
+        if self.allowed_targets.iter().any(|target| {
+            target.port() == 0
+                || target.ip().is_unspecified()
+                || target.ip().is_broadcast()
+                || target.ip().is_multicast()
+        }) {
+            return Err(
+                "[advanced].allowed_targets must contain IPv4 unicast addresses with nonzero ports",
+            );
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +84,7 @@ impl Config {
             .map_err(|e| format!("Failed to read config file {:?}: {}", path, e))?;
         let config: Self = toml::from_str(&content)
             .map_err(|e| format!("Failed to parse config file {:?}: {}", path, e))?;
+        config.advanced.validate()?;
         Ok(config)
     }
 }
@@ -74,4 +100,34 @@ fn config_path() -> PathBuf {
         return PathBuf::from(val);
     }
     PathBuf::from("config.toml")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn advanced_config_is_opt_in_and_requires_literal_ipv4_targets() {
+        let config: Config = toml::from_str("").unwrap();
+        assert!(config.advanced.allowed_targets.is_empty());
+
+        let config: Config = toml::from_str(
+            r#"[advanced]
+               allowed_targets = ["127.0.0.1:25565", "127.0.0.2:25566", "127.0.0.1:25565"]"#,
+        )
+        .unwrap();
+        assert!(config.advanced.validate().is_ok());
+        assert_eq!(config.advanced.allowed_targets.len(), 2);
+
+        for address in ["localhost:25565", "[::1]:25565", "127.0.0.1"] {
+            let input = format!("[advanced]\nallowed_targets = [\"{address}\"]");
+            assert!(toml::from_str::<Config>(&input).is_err());
+        }
+        let config: Config = toml::from_str(
+            r#"[advanced]
+               allowed_targets = ["127.0.0.1:0"]"#,
+        )
+        .unwrap();
+        assert!(config.advanced.validate().is_err());
+    }
 }

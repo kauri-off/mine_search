@@ -39,6 +39,7 @@ async fn connect(
             registry: Arc::new(WorkerRegistry::new(db.clone())),
             db,
             events: Default::default(),
+            advanced: Default::default(),
         }),
     });
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();

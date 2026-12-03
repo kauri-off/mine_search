@@ -6,14 +6,14 @@ use diesel::{
 };
 use diesel_async::RunQueryDsl;
 use proto::api::{
-    Player, PlayerListResponse, PlayerSearchRequest, PlayerSearchResponse, PlayerSearchResult,
+    PlayerListResponse, PlayerSearchRequest, PlayerSearchResponse, PlayerSearchResult,
     UpdatePlayerRequest,
 };
 use tonic::Status;
 
 use super::{
     conn,
-    convert::{db_status, page_limit, proto_status, timestamp},
+    convert::{db_status, page_limit, player_info, proto_status, timestamp},
     db_err, require_affected,
 };
 use crate::{
@@ -28,7 +28,7 @@ use crate::{
 
 const DEFAULT_SEARCH_PAGE: i64 = 50;
 const MAX_SEARCH_PAGE: i64 = 500;
-const MAX_SERVER_PLAYERS: i64 = 5000;
+pub(super) const MAX_SERVER_PLAYERS: i64 = 5000;
 
 pub async fn list(db: &DatabaseWrapper, server_id: i32) -> Result<PlayerListResponse, Status> {
     let mut conn = conn(db).await?;
@@ -42,16 +42,7 @@ pub async fn list(db: &DatabaseWrapper, server_id: i32) -> Result<PlayerListResp
         .map_err(|e| db_err("list players", e))?;
 
     Ok(PlayerListResponse {
-        players: result
-            .into_iter()
-            .map(|p| Player {
-                id: p.id,
-                server_id: p.server_id,
-                name: p.name,
-                status: proto_status(p.status),
-                last_seen_at: timestamp(p.last_seen_at),
-            })
-            .collect(),
+        players: result.into_iter().map(player_info).collect(),
     })
 }
 

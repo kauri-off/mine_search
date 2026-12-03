@@ -1,0 +1,607 @@
+use std::sync::Arc;
+
+use diesel::connection::SimpleConnection;
+use proto::{
+    api::{
+        AdvancedRunRequest, AdvancedServerRequest, AdvancedStandRequest, Empty, JoinStatus,
+        OverwriteServerRequest, PlayerStatus, ServerInfoRequest, UpdatePlayerRequest,
+        api_client::ApiClient,
+        api_server::{Api, ApiServer},
+    },
+    worker::ServerReport,
+};
+use tokio::{net::TcpListener, sync::oneshot};
+use tokio_stream::wrappers::TcpListenerStream;
+use tonic::{Code, Request, transport::Server};
+
+use super::*;
+use crate::{
+    auth::{Claims, jwt_encode},
+    config::AdvancedConfig,
+    persistence::persist_discovered,
+    registry::WorkerRegistry,
+    services::api::ApiService,
+    state::AdvancedState,
+    test_database::TestDatabase,
+};
+
+fn setup(allowed_targets: impl IntoIterator<Item = SocketAddrV4>) -> (TestDatabase, ApiService) {
+    let database = TestDatabase::create();
+    let db = Arc::new(DatabaseWrapper::establish(database.path()));
+    let service = ApiService {
+        state: Arc::new(AppState {
+            registry: Arc::new(WorkerRegistry::new(db.clone())),
+            db,
+            events: Default::default(),
+            advanced: AdvancedState {
+                config: AdvancedConfig {
+                    allowed_targets: allowed_targets.into_iter().collect(),
+                },
+                ..Default::default()
+            },
+        }),
+    };
+    (database, service)
+}
+
+fn signed<T>(body: T) -> Request<T> {
+    let now = chrono::Utc::now().timestamp() as usize;
+    let token = jwt_encode(&Claims {
+        exp: now + 60,
+        iat: now,
+    })
+    .unwrap();
+    let mut request = Request::new(body);
+    request
+        .metadata_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    request
+}
+
+async fn discover(state: &AppState, addr: SocketAddrV4) -> i32 {
+    persist_discovered(
+        &state.db,
+        ServerReport {
+            ip: addr.ip().to_string(),
+            port: i32::from(addr.port()),
+            version_name: "Synthetic status".into(),
+            protocol: 765,
+            description_json: "{}".into(),
+            ..Default::default()
+        },
+        &addr.to_string(),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+}
+
+fn localhost(port: u16) -> SocketAddrV4 {
+    SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)
+}
+
+fn result(
+    known: Outcome,
+    known_level: Option<u8>,
+    fresh: Outcome,
+    fresh_level: Option<u8>,
+) -> CheckResult {
+    CheckResult {
+        version_name: Some("Synthetic checked version".into()),
+        protocol: Some(765),
+        known: Observation {
+            outcome: known,
+            permission: known_level,
+        },
+        fresh: Observation {
+            outcome: fresh,
+            permission: fresh_level,
+        },
+    }
+}
+
+#[tokio::test]
+async fn advanced_rpc_authentication_precedes_validation() {
+    let (_database, api) = setup([]);
+    let codes = [
+        api.list_advanced(Request::new(Empty {}))
+            .await
+            .unwrap_err()
+            .code(),
+        api.promote_to_advanced(Request::new(AdvancedServerRequest::default()))
+            .await
+            .unwrap_err()
+            .code(),
+        api.remove_from_advanced(Request::new(AdvancedServerRequest::default()))
+            .await
+            .unwrap_err()
+            .code(),
+        api.register_advanced_stand(Request::new(AdvancedStandRequest::default()))
+            .await
+            .unwrap_err()
+            .code(),
+        api.run_advanced_checks(Request::new(AdvancedRunRequest::default()))
+            .await
+            .unwrap_err()
+            .code(),
+        api.list_advanced_players(Request::new(AdvancedServerRequest::default()))
+            .await
+            .unwrap_err()
+            .code(),
+        api.set_advanced_player_permission(Request::new(AdvancedPermissionRequest {
+            manual_permission_level: Some(99),
+            ..Default::default()
+        }))
+        .await
+        .unwrap_err()
+        .code(),
+    ];
+    assert_eq!(codes, [Code::Unauthenticated; 7]);
+}
+
+#[tokio::test]
+async fn advanced_catalog_enrollment_and_allowlist_are_independent() {
+    let configured = SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 2), 25565);
+    let loopback = localhost(25566);
+    let (_database, api) = setup([configured, loopback]);
+    let state = &api.state;
+    let catalog_only = discover(state, SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 25565)).await;
+    let provisioned = discover(state, configured).await;
+
+    assert_eq!(
+        api.promote_to_advanced(signed(AdvancedServerRequest {
+            server_id: i32::MAX
+        }))
+        .await
+        .unwrap_err()
+        .code(),
+        Code::NotFound
+    );
+    assert_eq!(
+        api.run_advanced_checks(signed(AdvancedRunRequest {
+            server_ids: vec![provisioned]
+        }))
+        .await
+        .unwrap_err()
+        .code(),
+        Code::NotFound
+    );
+    assert_eq!(
+        api.register_advanced_stand(signed(AdvancedStandRequest { port: 25565 }))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::FailedPrecondition
+    );
+
+    for server_id in [catalog_only, catalog_only, provisioned] {
+        api.promote_to_advanced(signed(AdvancedServerRequest { server_id }))
+            .await
+            .unwrap();
+    }
+    for _ in 0..2 {
+        api.register_advanced_stand(signed(AdvancedStandRequest { port: 25566 }))
+            .await
+            .unwrap();
+    }
+
+    let queue = api
+        .list_advanced(signed(Empty {}))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(queue.development_ports, [25566]);
+    assert_eq!(
+        queue
+            .entries
+            .iter()
+            .map(|e| (e.server_id, e.can_run))
+            .collect::<Vec<_>>(),
+        [
+            (catalog_only, false),
+            (provisioned, true),
+            (provisioned + 1, true)
+        ]
+    );
+    assert!(queue.entries.iter().all(|e| e.checks.is_empty()));
+    assert_eq!(queue.entries[2].ip, "127.0.0.1");
+
+    for (ids, expected) in [
+        (vec![provisioned, catalog_only], Code::FailedPrecondition),
+        (vec![provisioned, i32::MAX], Code::NotFound),
+        (vec![provisioned; MAX_BATCH + 1], Code::InvalidArgument),
+        (vec![], Code::InvalidArgument),
+    ] {
+        let error = run_with(state, ids, async |_| {
+            panic!("ineligible batch started a check")
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(error.code(), expected);
+    }
+    for _ in 0..2 {
+        api.remove_from_advanced(signed(AdvancedServerRequest {
+            server_id: catalog_only,
+        }))
+        .await
+        .unwrap();
+    }
+    let ordinary = api
+        .get_server_info(signed(ServerInfoRequest {
+            server_id: catalog_only,
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(ordinary.ip, "192.0.2.1");
+}
+
+#[tokio::test]
+async fn advanced_run_rpc_records_unavailable_from_configured_loopback() {
+    let listener = TcpListener::bind(localhost(0)).await.unwrap();
+    let std::net::SocketAddr::V4(addr) = listener.local_addr().unwrap() else {
+        unreachable!()
+    };
+    let (_database, api) = setup([addr]);
+    let server_id = discover(&api.state, addr).await;
+    let rpc_listener = TcpListener::bind(localhost(0)).await.unwrap();
+    let rpc_addr = rpc_listener.local_addr().unwrap();
+    let backend = tokio::spawn(
+        Server::builder()
+            .add_service(ApiServer::new(api))
+            .serve_with_incoming(TcpListenerStream::new(rpc_listener)),
+    );
+    let mut client = ApiClient::connect(format!("http://{rpc_addr}"))
+        .await
+        .unwrap();
+    client
+        .promote_to_advanced(signed(AdvancedServerRequest { server_id }))
+        .await
+        .unwrap();
+
+    let fixture = tokio::spawn(async move {
+        let (connection, peer) = listener.accept().await.unwrap();
+        assert!(peer.ip().is_loopback());
+        drop(connection);
+    });
+    let queue = client
+        .run_advanced_checks(signed(AdvancedRunRequest {
+            server_ids: vec![server_id, server_id],
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    fixture.await.unwrap();
+    backend.abort();
+    let [check] = &queue.entries[0].checks[..] else {
+        panic!("expected exactly one check")
+    };
+    assert_eq!(check.protocol, None);
+    assert_eq!(check.known_profile(), Outcome::Unavailable);
+    assert_eq!(check.fresh_profile(), Outcome::Unavailable);
+    assert_eq!(check.whitelist_evidence(), Whitelist::Unknown);
+}
+
+#[tokio::test]
+async fn advanced_permissions_and_history_stay_independent_of_catalog_updates() {
+    let addr = localhost(25567);
+    let (_database, api) = setup([addr]);
+    let state = &api.state;
+    let server_id = discover(state, addr).await;
+    let other_server = discover(state, localhost(25568)).await;
+    promote(&state.db, server_id).await.unwrap();
+    promote(&state.db, other_server).await.unwrap();
+    let target = run_targets(state, vec![server_id])
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+
+    let first = store_check(
+        &state.db,
+        &target,
+        result(Outcome::EnteredPlay, Some(0), Outcome::Refused, Some(3)),
+    );
+    first.await.unwrap();
+    let entries = list(state).await.unwrap().entries;
+    assert_eq!(
+        entries[0].checks[0].whitelist_evidence(),
+        Whitelist::ProfileDependent
+    );
+    assert_eq!(entries[0].checks[0].protocol, Some(765));
+    assert_eq!(entries[0].version_name, "Synthetic checked version");
+
+    let initial = list_players(&state.db, server_id).await.unwrap().players;
+    let [known] = &initial[..] else {
+        panic!("expected one observed player")
+    };
+    let player = known.player.as_ref().unwrap();
+    assert_eq!(player.name, KNOWN_PROFILE);
+    assert_eq!(known.observed_permission_level, Some(0));
+
+    let mut permission = AdvancedPermissionRequest {
+        server_id,
+        player_id: player.id,
+        manual_permission_level: Some(5),
+    };
+    assert_eq!(
+        api.set_advanced_player_permission(signed(permission))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::InvalidArgument
+    );
+    permission.manual_permission_level = Some(0);
+    assert_eq!(
+        api.set_advanced_player_permission(signed(AdvancedPermissionRequest {
+            server_id: other_server,
+            ..permission
+        }))
+        .await
+        .unwrap_err()
+        .code(),
+        Code::NotFound
+    );
+    api.set_advanced_player_permission(signed(permission))
+        .await
+        .unwrap();
+    api.update_player(signed(UpdatePlayerRequest {
+        id: player.id,
+        status: PlayerStatus::Admin as i32,
+    }))
+    .await
+    .unwrap();
+
+    store_check(
+        &state.db,
+        &target,
+        result(Outcome::ProfileOnly, Some(4), Outcome::EnteredPlay, Some(2)),
+    )
+    .await
+    .unwrap();
+    let after_play = list(state).await.unwrap().entries;
+    assert_eq!(
+        after_play[0].checks[0].whitelist_evidence(),
+        Whitelist::FreshProfileEntered
+    );
+
+    for _ in 0..24 {
+        store_check(
+            &state.db,
+            &target,
+            result(Outcome::Unavailable, None, Outcome::Refused, None),
+        )
+        .await
+        .unwrap();
+    }
+
+    let latest = list(state).await.unwrap().entries;
+    assert_eq!(latest[0].checks.len(), 20);
+    assert!(
+        latest[0]
+            .checks
+            .iter()
+            .all(|check| check.whitelist_evidence() == Whitelist::Unknown)
+    );
+
+    let advanced = api
+        .list_advanced_players(signed(AdvancedServerRequest { server_id }))
+        .await
+        .unwrap()
+        .into_inner();
+    let known_after = advanced
+        .players
+        .iter()
+        .find(|p| p.player.as_ref().unwrap().name == KNOWN_PROFILE)
+        .unwrap();
+    assert_eq!(known_after.manual_permission_level, Some(0));
+    assert_eq!(
+        known_after.observed_permission_level,
+        known.observed_permission_level
+    );
+    assert_eq!(known_after.observed_at, known.observed_at);
+    assert_eq!(
+        known_after.player.as_ref().unwrap().last_seen_at,
+        player.last_seen_at
+    );
+    assert_eq!(
+        known_after.player.as_ref().unwrap().status(),
+        PlayerStatus::Admin
+    );
+    let fresh = advanced
+        .players
+        .iter()
+        .find(|p| p.player.as_ref().unwrap().name == FRESH_PROFILE)
+        .unwrap();
+    assert_eq!(fresh.observed_permission_level, Some(2));
+    assert_eq!(fresh.manual_permission_level, None);
+
+    let ordinary = api
+        .get_server_info(signed(ServerInfoRequest { server_id }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(ordinary.join_status(), JoinStatus::Undetermined);
+    assert!(!ordinary.requires_mods);
+    assert_eq!(ordinary.disconnect_reason_html, None);
+    assert_eq!(ordinary.loader_evidence, None);
+    assert_eq!(ordinary.version_name, "Synthetic status");
+
+    permission.manual_permission_level = None;
+    api.set_advanced_player_permission(signed(permission))
+        .await
+        .unwrap();
+    let cleared = list_players(&state.db, server_id)
+        .await
+        .unwrap()
+        .players
+        .into_iter()
+        .find(|p| p.player.as_ref().unwrap().id == player.id)
+        .unwrap();
+    assert_eq!(cleared.manual_permission_level, None);
+    assert_eq!(cleared.observed_at, known.observed_at);
+
+    remove(&state.db, server_id).await.unwrap();
+    assert_eq!(
+        list_players(&state.db, server_id).await.unwrap_err().code(),
+        Code::NotFound
+    );
+    assert_eq!(
+        set_permission(&state.db, permission)
+            .await
+            .unwrap_err()
+            .code(),
+        Code::NotFound
+    );
+    promote(&state.db, server_id).await.unwrap();
+    assert!(list(state).await.unwrap().entries[0].checks.is_empty());
+    assert_eq!(
+        list_players(&state.db, server_id)
+            .await
+            .unwrap()
+            .players
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn advanced_concurrent_runs_and_address_changes_cannot_store_stale_results() {
+    let addr = localhost(25569);
+    let (_database, api) = setup([addr]);
+    let state = &api.state;
+    let server_id = discover(state, addr).await;
+    promote(&state.db, server_id).await.unwrap();
+    let target = run_targets(state, vec![server_id])
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    store_check(
+        &state.db,
+        &target,
+        result(Outcome::EnteredPlay, Some(2), Outcome::ProfileOnly, None),
+    )
+    .await
+    .unwrap();
+    let player = list_players(&state.db, server_id).await.unwrap().players[0]
+        .player
+        .clone()
+        .unwrap();
+    let permission = AdvancedPermissionRequest {
+        server_id,
+        player_id: player.id,
+        manual_permission_level: Some(4),
+    };
+    set_permission(&state.db, permission).await.unwrap();
+
+    let (started_tx, started_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    let started_tx = tokio::sync::Mutex::new(Some(started_tx));
+    let release_rx = tokio::sync::Mutex::new(Some(release_rx));
+
+    let run = run_with(state, vec![server_id], async |target| {
+        assert_eq!(target, addr);
+        started_tx.lock().await.take().unwrap().send(()).unwrap();
+        release_rx.lock().await.take().unwrap().await.unwrap();
+        result(Outcome::EnteredPlay, Some(1), Outcome::Refused, None)
+    });
+    let edit = async {
+        started_rx.await.unwrap();
+        let overlapping = run_with(state, vec![server_id], async |_| panic!("parallel probe"))
+            .await
+            .unwrap_err();
+        assert_eq!(overlapping.code(), Code::ResourceExhausted);
+        for port in [25570, i32::from(addr.port())] {
+            api.overwrite_server(signed(OverwriteServerRequest {
+                server_id,
+                port: Some(port),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        }
+        release_tx.send(()).unwrap();
+    };
+    let (run, ()) = tokio::join!(run, edit);
+    assert_eq!(run.unwrap_err().code(), Code::Aborted);
+    let queue = list(state).await.unwrap();
+    assert!(queue.entries[0].can_run);
+    assert!(queue.entries[0].checks.is_empty());
+    let after_edit = list_players(&state.db, server_id)
+        .await
+        .unwrap()
+        .players
+        .pop()
+        .unwrap();
+    assert_eq!(after_edit.manual_permission_level, Some(4));
+    assert_eq!(after_edit.observed_permission_level, None);
+    assert_eq!(after_edit.observed_at, None);
+
+    let stale = run_with(state, vec![server_id], async |_| {
+        remove(&state.db, server_id).await.unwrap();
+        promote(&state.db, server_id).await.unwrap();
+        result(Outcome::EnteredPlay, Some(1), Outcome::Refused, None)
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(stale.code(), Code::Aborted);
+
+    let listed = run_with(state, vec![server_id], async |_| {
+        result(Outcome::EnteredPlay, Some(1), Outcome::Refused, None)
+    })
+    .await
+    .unwrap();
+    assert_eq!(listed.entries[0].checks.len(), 1);
+    api.delete_server(signed(proto::api::ServerDeleteRequest { id: server_id }))
+        .await
+        .unwrap();
+    assert!(list(state).await.unwrap().entries.is_empty());
+}
+
+#[test]
+fn advanced_migrations_preserve_existing_statuses_and_search() {
+    use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
+
+    const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
+
+    let database = TestDatabase::create();
+    let mut conn = database.connect();
+    conn.revert_last_migration(MIGRATIONS).unwrap();
+    conn.batch_execute(
+        "INSERT INTO servers (id, ip, port, version_name, protocol, description, is_online_mode,
+                              requires_mods, created_at, updated_at)
+         VALUES (1, '127.0.0.1', 25565, 'Synthetic fixture', 765, '{}', FALSE, FALSE, 10, 10);
+         INSERT INTO players (id, server_id, name, status, last_seen_at)
+         VALUES (1, 1, 'LegacyFixture', 'admin', 10);",
+    )
+    .unwrap();
+    drop(conn);
+    DatabaseWrapper::migrate(database.path()).unwrap();
+
+    let mut conn = database.connect();
+    let levels: (Option<i32>, Option<i32>, Option<i64>) = diesel::RunQueryDsl::first(
+        players::table.select((
+            players::manual_permission_level,
+            players::observed_permission_level,
+            players::observed_at,
+        )),
+        &mut conn,
+    )
+    .unwrap();
+    assert_eq!(levels, (None, None, None));
+    for migration_direction in [true, false] {
+        if !migration_direction {
+            conn.revert_last_migration(MIGRATIONS).unwrap();
+        }
+        let count = diesel::RunQueryDsl::get_result::<i64>(
+            diesel::select(diesel::dsl::sql::<BigInt>(
+                "count(*) FROM players WHERE status = 'admin' AND last_seen_at = 10
+                 AND id IN (SELECT rowid FROM player_search WHERE player_search MATCH 'Legacy')",
+            )),
+            &mut conn,
+        )
+        .unwrap();
+        assert_eq!(count, 1);
+    }
+}

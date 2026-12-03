@@ -30,6 +30,7 @@ fn setup() -> (TestDatabase, Arc<AppState>) {
         registry: Arc::new(crate::registry::WorkerRegistry::new(db.clone())),
         db,
         events: Default::default(),
+        advanced: Default::default(),
     });
     (database, state)
 }
