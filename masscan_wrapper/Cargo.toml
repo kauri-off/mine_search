@@ -4,9 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-anyhow = "1.0.102"
-clap = { version = "4.6.1", features = ["derive", "env"] }
-tokio = { version = "1.52.3", features = ["full"] }
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+tokio = { version = "1.54.1", features = ["full"] }
 proto = { path = "../proto" }
-tonic = { version = "0.14.6", features = ["tls-ring", "tls-webpki-roots"] }
-prost = "0.14.4"
+tonic = { version = "0.14.9", features = ["tls-ring", "tls-webpki-roots"] }
+prost = "0.14.6"

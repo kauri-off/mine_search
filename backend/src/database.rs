@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use diesel::{
     Connection, SqliteConnection, connection::SimpleConnection, result::ConnectionError,
-    sql_types::Text,
+    sql_types::Text, sqlite::SqliteFunctionBehavior,
 };
 use diesel_async::{
     pooled_connection::{
@@ -33,7 +33,7 @@ impl DatabaseWrapper {
         .map_err(ConnectionError::CouldntSetupConfiguration)?;
         conn.register_sql_function::<Text, Text, String, String, _>(
             "unicode_lower",
-            true,
+            SqliteFunctionBehavior::DETERMINISTIC,
             |value| value.chars().flat_map(char::to_lowercase).collect(),
         )
         .map_err(ConnectionError::CouldntSetupConfiguration)?;
