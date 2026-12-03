@@ -27,6 +27,14 @@ service Api {
   rpc GetServerSummary(ServerSummaryRequest) returns (ServerSummary);
   rpc ExportServers(ExportServersRequest) returns (stream ExportChunk);
 
+  rpc ListAdvanced(Empty) returns (AdvancedQueue);
+  rpc PromoteToAdvanced(AdvancedServerRequest) returns (Empty);
+  rpc RemoveFromAdvanced(AdvancedServerRequest) returns (Empty);
+  rpc RegisterAdvancedStand(AdvancedStandRequest) returns (Empty);
+  rpc RunAdvancedChecks(AdvancedRunRequest) returns (AdvancedRunResponse);
+  rpc ListAdvancedPlayers(AdvancedServerRequest) returns (AdvancedPlayerList);
+  rpc SetAdvancedPlayerPermission(AdvancedPermissionRequest) returns (Empty);
+
   rpc ListPlayers(PlayerListRequest) returns (PlayerListResponse);
   rpc SearchPlayers(PlayerSearchRequest) returns (PlayerSearchResponse);
   rpc UpdatePlayer(UpdatePlayerRequest) returns (Empty);
@@ -129,6 +137,7 @@ message ServerInfo {
   optional int64 ping = 17;
   string created = 18;
   int32 port = 19;
+  optional worker.LoaderEvidence loader_evidence = 20;
 }
 
 message ServerListResponse {
@@ -223,6 +232,84 @@ message AddAddrRequest {
 message AddTargetListRequest {
   repeated AddAddrRequest targets = 1;
   string worker_id = 2;
+}
+
+enum AdvancedLoginOutcome {
+  ADVANCED_LOGIN_OUTCOME_UNKNOWN = 0;
+  ADVANCED_LOGIN_OUTCOME_ENTERED_PLAY = 1;
+  ADVANCED_LOGIN_OUTCOME_REFUSED = 2;
+  ADVANCED_LOGIN_OUTCOME_AUTHENTICATION_REQUIRED = 3;
+  ADVANCED_LOGIN_OUTCOME_PROFILE_ONLY = 4;
+  ADVANCED_LOGIN_OUTCOME_UNAVAILABLE = 5;
+  ADVANCED_LOGIN_OUTCOME_UNSUPPORTED = 6;
+}
+
+enum AdvancedWhitelistEvidence {
+  ADVANCED_WHITELIST_EVIDENCE_UNKNOWN = 0;
+  ADVANCED_WHITELIST_EVIDENCE_KNOWN_ENTERED_FRESH_REFUSED = 1;
+  ADVANCED_WHITELIST_EVIDENCE_FRESH_PROFILE_ENTERED = 2;
+}
+
+message AdvancedQueue {
+  repeated AdvancedEntry entries = 1;
+  repeated uint32 development_ports = 2;
+}
+
+message AdvancedEntry {
+  int32 server_id = 1;
+  string ip = 2;
+  int32 port = 3;
+  string version_name = 4;
+  bool can_run = 5;
+  repeated AdvancedCheck checks = 6;
+  bool development_only = 7;
+}
+
+message AdvancedCheck {
+  string checked_at = 1;
+  optional int32 protocol = 2;
+  AdvancedLoginOutcome known_profile = 3;
+  AdvancedLoginOutcome fresh_profile = 4;
+  AdvancedWhitelistEvidence whitelist_evidence = 5;
+}
+
+message AdvancedServerRequest {
+  int32 server_id = 1;
+}
+
+message AdvancedStandRequest {
+  uint32 port = 1;
+}
+
+message AdvancedRunRequest {
+  repeated int32 server_ids = 1;
+}
+
+message AdvancedRunResponse {
+  AdvancedQueue queue = 1;
+  repeated AdvancedRunFailure failures = 2;
+}
+
+message AdvancedRunFailure {
+  int32 server_id = 1;
+  string message = 2;
+}
+
+message AdvancedPlayerList {
+  repeated AdvancedPlayer players = 1;
+}
+
+message AdvancedPlayer {
+  Player player = 1;
+  optional uint32 manual_permission_level = 2;
+  optional uint32 observed_permission_level = 3;
+  optional string observed_at = 4;
+}
+
+message AdvancedPermissionRequest {
+  int32 server_id = 1;
+  int32 player_id = 2;
+  optional uint32 manual_permission_level = 3;
 }
 
 message PlayerListRequest {

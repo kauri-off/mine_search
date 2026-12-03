@@ -74,7 +74,7 @@ async fn claim_result(conn: &mut SqliteDb, result_id: &str) -> QueryResult<bool>
     Ok(inserted == 1)
 }
 
-fn now_micros() -> i64 {
+pub(crate) fn now_micros() -> i64 {
     Utc::now().timestamp_micros()
 }
 
@@ -111,17 +111,6 @@ pub async fn prune_icon(conn: &mut SqliteDb, id: Option<i64>) -> QueryResult<()>
         .await?;
     }
     Ok(())
-}
-
-async fn icon_id_for(conn: &mut SqliteDb, ip: &str, port: i32) -> QueryResult<Option<i64>> {
-    use schema::servers;
-    Ok(servers::table
-        .filter(servers::ip.eq(ip).and(servers::port.eq(port)))
-        .select(servers::icon_id)
-        .first::<Option<i64>>(conn)
-        .await
-        .optional()?
-        .flatten())
 }
 
 pub async fn persist_discovered(
@@ -169,7 +158,18 @@ async fn discovered_txn(
                 None => (false, None),
             };
 
-            let old_icon = icon_id_for(conn, &report.ip, port).await?;
+            use schema::servers;
+            let existing = servers::table
+                .filter(servers::ip.eq(&report.ip).and(servers::port.eq(port)))
+                .select((servers::icon_id, servers::development_only))
+                .first::<(Option<i64>, bool)>(conn)
+                .await
+                .optional()?;
+            let old_icon = match existing {
+                Some((_, true)) => return Ok(None),
+                Some((icon_id, false)) => icon_id,
+                None => None,
+            };
             let icon_id = match report.favicon {
                 Some(favicon) => Some(store_icon(conn, favicon).await?),
                 None => None,
@@ -188,6 +188,7 @@ async fn discovered_txn(
                 is_online_mode,
                 disconnect_reason,
                 requires_mods,
+                loader_evidence: report.loader_evidence,
                 icon_id,
                 ping,
                 players_online: i32::from(report.players_online),
@@ -202,6 +203,7 @@ async fn discovered_txn(
                     schema::servers::updated_at.eq(now),
                     schema::servers::is_online.eq(true),
                     schema::servers::icon_id.eq(icon_id),
+                    schema::servers::loader_evidence.eq(report.loader_evidence),
                     schema::servers::players_online.eq(i32::from(report.players_online)),
                     schema::servers::players_max.eq(i32::from(report.players_max)),
                 ))
@@ -256,11 +258,10 @@ async fn updated_txn(
                 return Ok(None);
             }
 
-            let target = schema::servers::table.filter(
-                schema::servers::ip
-                    .eq(&report.ip)
-                    .and(schema::servers::port.eq(port)),
-            );
+            let target = schema::servers::table
+                .filter(schema::servers::ip.eq(&report.ip))
+                .filter(schema::servers::port.eq(port))
+                .filter(schema::servers::development_only.eq(false));
             let Some(old_icon) = target
                 .select(schema::servers::icon_id)
                 .first::<Option<i64>>(conn)
@@ -282,6 +283,7 @@ async fn updated_txn(
                 updated_at: now_micros(),
                 is_online: true,
                 requires_mods,
+                loader_evidence: report.loader_evidence,
                 icon_id,
                 ping,
                 players_online: i32::from(report.players_online),
@@ -342,7 +344,10 @@ async fn offline_txn(
                 return Ok(None);
             }
             use schema::servers;
-            let mut candidates = servers::table.filter(servers::ip.eq(ip)).into_boxed();
+            let mut candidates = servers::table
+                .filter(servers::ip.eq(ip))
+                .filter(servers::development_only.eq(false))
+                .into_boxed();
             if let Some(port) = port {
                 candidates = candidates.filter(servers::port.eq(port));
             }
@@ -398,7 +403,9 @@ async fn write_snapshot_and_players(
     diesel::sql_query(
         "INSERT INTO players (server_id, name, last_seen_at)
          SELECT ?1, value, ?2 FROM json_each(?3) WHERE true
-         ON CONFLICT(server_id, name) DO UPDATE SET last_seen_at = excluded.last_seen_at WHERE ?4",
+         ON CONFLICT(server_id, name) DO UPDATE
+         SET last_seen_at = excluded.last_seen_at, permission_only = FALSE
+         WHERE ?4 OR players.permission_only",
     )
     .bind::<Integer, _>(server_id)
     .bind::<BigInt, _>(now_micros())
@@ -460,6 +467,7 @@ pub async fn server_addr_by_id(db: &DatabaseWrapper, id: i32) -> DbResult<Option
     let mut conn = db.conn().await?;
     let row = schema::servers::table
         .filter(schema::servers::id.eq(id))
+        .filter(schema::servers::development_only.eq(false))
         .select((schema::servers::ip, schema::servers::port))
         .first::<(String, i32)>(&mut conn)
         .await

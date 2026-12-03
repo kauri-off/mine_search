@@ -331,3 +331,69 @@ async fn runtime_same_ip_reports_preserve_sibling_ports_and_share_favicons() {
     assert!(a.was_online);
     assert!(!b.was_online);
 }
+
+#[tokio::test]
+async fn runtime_loader_evidence_is_nullable_and_comes_from_worker_status() {
+    use proto::worker::LoaderEvidence;
+
+    let database = TestDatabase::create();
+    let db = DatabaseWrapper::establish(database.path());
+    let mut report = report("127.0.0.1", 0, None);
+    report.requires_mods = true;
+    let id = crate::persistence::persist_discovered(&db, report.clone(), "loader-legacy")
+        .await
+        .unwrap()
+        .unwrap();
+    let legacy = servers::load_info(&db, id).await.unwrap();
+    assert_eq!(legacy.loader_evidence, None);
+    assert!(legacy.requires_mods);
+
+    report.loader_evidence = Some(LoaderEvidence::VersionName as i32);
+    crate::persistence::persist_discovered(&db, report.clone(), "loader-discovered")
+        .await
+        .unwrap();
+    assert_eq!(
+        servers::load_info(&db, id).await.unwrap().loader_evidence,
+        report.loader_evidence
+    );
+
+    report.requires_mods = false;
+    report.loader_evidence = Some(LoaderEvidence::Advertised as i32);
+    crate::persistence::persist_updated(&db, report.clone(), "loader-updated")
+        .await
+        .unwrap();
+    let advertised = servers::load_info(&db, id).await.unwrap();
+    assert_eq!(advertised.loader_evidence, report.loader_evidence);
+    assert!(!advertised.requires_mods);
+
+    for (result_id, evidence, expected) in [
+        ("loader-none", Some(LoaderEvidence::None as i32), Some(0)),
+        ("loader-invalid", Some(99), None),
+        ("loader-legacy-update", None, None),
+    ] {
+        report.loader_evidence = evidence;
+        crate::persistence::persist_updated(&db, report.clone(), result_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            servers::load_info(&db, id).await.unwrap().loader_evidence,
+            expected
+        );
+    }
+
+    report.loader_evidence = Some(LoaderEvidence::Advertised as i32);
+    crate::persistence::persist_updated(&db, report.clone(), "loader-before-move")
+        .await
+        .unwrap();
+    diesel_async::RunQueryDsl::execute(
+        diesel::sql_query("UPDATE servers SET port = 25566 WHERE id = ?")
+            .bind::<diesel::sql_types::Integer, _>(id),
+        &mut db.conn().await.unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        servers::load_info(&db, id).await.unwrap().loader_evidence,
+        None
+    );
+}

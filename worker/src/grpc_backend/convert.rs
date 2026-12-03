@@ -65,6 +65,7 @@ pub(super) fn report_to_proto(report: ScanReport) -> ServerReport {
         players_max: report.players_max,
         player_names: report.player_names,
         requires_mods: report.requires_mods,
+        loader_evidence: Some(report.loader_evidence as i32),
         favicon: report.favicon,
         ping: report.ping,
         extra: report.extra.map(|e| ServerExtra {
@@ -149,6 +150,7 @@ mod tests {
             players_max: 2,
             player_names: vec!["a".into()],
             requires_mods: false,
+            loader_evidence: proto::worker::LoaderEvidence::None,
             favicon: None,
             ping: Some(3),
             extra: Some(crate::report::ScanExtra {

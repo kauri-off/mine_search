@@ -34,7 +34,7 @@ use crate::{
         servers::{JoinStatus, ServerModel},
     },
     persistence::{prune_icon, store_icon},
-    sanitize::clean_text,
+    sanitize::{MAX_VERSION_CHARS, clean_text},
     schema::{self, servers},
     state::AppState,
 };
@@ -42,7 +42,6 @@ use crate::{
 const DEFAULT_PAGE: i64 = 50;
 const MAX_PAGE: i64 = 200;
 const MAX_SNAPSHOTS: i64 = 1000;
-const MAX_VERSION_CHARS: usize = 256;
 const FAVICON: &str = "(SELECT favicon FROM icons WHERE icons.id = servers.icon_id)";
 
 type ServerPredicate = Box<dyn BoxableExpression<servers::table, Sqlite, SqlType = Bool>>;
@@ -139,6 +138,7 @@ pub async fn load_info(db: &DatabaseWrapper, server_id: i32) -> Result<ServerInf
     let mut conn = conn(db).await?;
     let row = servers::table
         .find(server_id)
+        .filter(servers::development_only.eq(false))
         .select((ServerModel::as_select(), sql::<Nullable<Text>>(FAVICON)))
         .first::<(ServerModel, Option<String>)>(&mut conn)
         .await
@@ -176,7 +176,10 @@ pub async fn snapshots(
     let limit = page_limit(body.limit, MAX_SNAPSHOTS, MAX_SNAPSHOTS);
     let mut conn = conn(db).await?;
     let results: Vec<SnapshotModel> = schema::player_count_snapshots::table
+        .inner_join(servers::table)
+        .filter(servers::development_only.eq(false))
         .filter(schema::player_count_snapshots::server_id.eq(body.server_id))
+        .select(SnapshotModel::as_select())
         .order(schema::player_count_snapshots::recorded_at.desc())
         .limit(limit)
         .load(&mut conn)
@@ -222,6 +225,7 @@ pub async fn summary(db: &DatabaseWrapper, server_id: i32) -> Result<ServerSumma
     let mut conn = conn(db).await?;
     let created_at = servers::table
         .filter(servers::id.eq(server_id))
+        .filter(servers::development_only.eq(false))
         .select(servers::created_at)
         .first::<i64>(&mut conn)
         .await
@@ -244,7 +248,7 @@ pub async fn summary(db: &DatabaseWrapper, server_id: i32) -> Result<ServerSumma
 
     let players: PlayerAgg = diesel::sql_query(
         "SELECT count(*) AS known, count(*) FILTER (WHERE status = 'admin') AS admin \
-         FROM players WHERE server_id = ?",
+         FROM players WHERE server_id = ? AND NOT permission_only",
     )
     .bind::<Integer, _>(server_id)
     .get_result(&mut conn)
@@ -287,6 +291,7 @@ pub async fn update(state: &AppState, body: UpdateServerRequest) -> Result<(), S
     let mut conn = conn(&state.db).await?;
     let id = diesel::update(servers::table)
         .filter(servers::id.eq(body.server_id))
+        .filter(servers::development_only.eq(false))
         .set(flags)
         .returning(servers::id)
         .get_result::<i32>(&mut conn)
@@ -360,17 +365,22 @@ pub async fn overwrite(state: &AppState, body: OverwriteServerRequest) -> Result
                 changes.icon_id = Some(store_icon(conn, &favicon.replace('\0', "")).await?);
                 servers::table
                     .find(id)
+                    .filter(servers::development_only.eq(false))
                     .select(servers::icon_id)
                     .first(conn)
                     .await?
             } else {
                 None
             };
-            diesel::update(servers::table.find(id))
-                .set(changes)
-                .returning(servers::id)
-                .get_result::<i32>(conn)
-                .await?;
+            diesel::update(
+                servers::table
+                    .find(id)
+                    .filter(servers::development_only.eq(false)),
+            )
+            .set(changes)
+            .returning(servers::id)
+            .get_result::<i32>(conn)
+            .await?;
             prune_icon(conn, old_icon).await
         })
         .await;
@@ -388,10 +398,14 @@ pub async fn overwrite(state: &AppState, body: OverwriteServerRequest) -> Result
 pub async fn delete(state: &AppState, id: i32) -> Result<(), Status> {
     let mut conn = conn(&state.db).await?;
     conn.transaction::<(), Error, _>(async |conn| {
-        let icon = diesel::delete(servers::table.find(id))
-            .returning(servers::icon_id)
-            .get_result::<Option<i64>>(conn)
-            .await?;
+        let icon = diesel::delete(
+            servers::table
+                .find(id)
+                .filter(servers::development_only.eq(false)),
+        )
+        .returning(servers::icon_id)
+        .get_result::<Option<i64>>(conn)
+        .await?;
         prune_icon(conn, icon).await
     })
     .await

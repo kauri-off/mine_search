@@ -1,6 +1,6 @@
 use chrono::DateTime;
 use proto::api::{
-    JoinStatus as ProtoJoinStatus, PlayerStatus as ProtoPlayerStatus, ServerInfo,
+    JoinStatus as ProtoJoinStatus, Player, PlayerStatus as ProtoPlayerStatus, ServerInfo,
     ServerListRequest, ServerSort,
 };
 use tonic::Status;
@@ -8,7 +8,7 @@ use tonic::Status;
 use crate::{
     html::parse_html,
     models::{
-        players::PlayerStatus as DbStatus,
+        players::{PlayerModel, PlayerStatus as DbStatus},
         servers::{JoinStatus, ServerModel},
     },
     sanitize::clean_favicon,
@@ -30,6 +30,16 @@ pub fn proto_status(s: DbStatus) -> i32 {
         DbStatus::None => ProtoPlayerStatus::None as i32,
         DbStatus::Regular => ProtoPlayerStatus::Regular as i32,
         DbStatus::Admin => ProtoPlayerStatus::Admin as i32,
+    }
+}
+
+pub fn player_info(player: PlayerModel) -> Player {
+    Player {
+        id: player.id,
+        server_id: player.server_id,
+        name: player.name,
+        status: proto_status(player.status),
+        last_seen_at: timestamp(player.last_seen_at),
     }
 }
 
@@ -94,6 +104,7 @@ pub fn server_info((server, favicon): (ServerModel, Option<String>)) -> ServerIn
         join_status: proto_join_status(server.join_status),
         is_crashed: server.is_crashed,
         requires_mods: server.requires_mods,
+        loader_evidence: server.loader_evidence,
         favicon,
         ping: server.ping,
         created: timestamp(server.created_at),

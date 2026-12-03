@@ -55,7 +55,7 @@ pub async fn get(db: &DatabaseWrapper) -> Result<StatsResponse, Status> {
             count(*) FILTER (WHERE join_status = 'spoofable') AS spoofable, \
             AVG(ping) AS avg_ping, \
             (SELECT COALESCE(SUM(octet_length(favicon)), 0) FROM icons) AS favicon_bytes \
-         FROM servers",
+         FROM servers WHERE NOT development_only",
     )
     .get_result(&mut conn)
     .await
@@ -64,13 +64,15 @@ pub async fn get(db: &DatabaseWrapper) -> Result<StatsResponse, Status> {
     let player_agg: PlayerAgg = diesel::sql_query(
         "SELECT count(*) AS total, \
                 count(*) FILTER (WHERE status = 'admin') AS admin \
-         FROM players",
+         FROM players JOIN servers ON servers.id = players.server_id
+         WHERE NOT permission_only AND NOT development_only",
     )
     .get_result(&mut conn)
     .await
     .map_err(|e| db_err("player stats", e))?;
 
     let version_rows = servers::table
+        .filter(servers::development_only.eq(false))
         .group_by(servers::version_name)
         .select((servers::version_name, diesel::dsl::count_star()))
         .order(diesel::dsl::count_star().desc())
