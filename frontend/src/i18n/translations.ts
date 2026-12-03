@@ -87,6 +87,7 @@ export interface Translations {
     manualRole: string;
     observedPermission: string;
     manualPermission: string;
+    effectivePermission: string;
     noOverride: string;
     savingPlayer: string;
     permissionLevels: readonly [string, string, string, string, string];

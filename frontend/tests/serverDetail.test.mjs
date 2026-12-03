@@ -225,6 +225,48 @@ test("reopening a roster shows the saved role while its reload is pending", { ti
   await flushQueries();
 });
 
+test("reopening Advanced preserves a saved zero permission override until it is cleared", { timeout: 5000 }, async (t) => {
+  const player = { id: 8, server_id: first.id, name: "PlayerEight", status: "Regular", last_seen_at: first.updated };
+  const observed = { player, observedPermissionLevel: 2 };
+  const saving = Promise.withResolvers();
+  const reload = Promise.withResolvers();
+  const listPlayers = t.mock.method(advancedApi, "listPlayers", async () => [observed]);
+  const setPermission = t.mock.method(advancedApi, "setPermission", () => saving.promise);
+  const { flushQueries, navigate, openAdvanced } = await mount(t);
+  const selector = () => document.querySelector('select[aria-label="Manual permission · PlayerEight"]');
+  const effective = () => selector().closest("tr").lastElementChild.textContent;
+  const selectLevel = (value) => act(async () => {
+    selector().value = value;
+    selector().dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+
+  await openAdvanced();
+  await flushQueries();
+  assert.match(effective(), /^2 · /);
+  await selectLevel("0");
+  await navigate(first.id);
+  listPlayers.mock.mockImplementation(() => reload.promise);
+  await act(async () => saving.resolve());
+  await flushQueries();
+
+  await openAdvanced();
+  await flushQueries();
+  assert.equal(listPlayers.mock.callCount(), 2);
+  assert.equal(selector().value, "0");
+  assert.match(effective(), /^0 · /);
+  assert.match(selector().closest("td").previousElementSibling.textContent, /^2 · /);
+
+  await selectLevel("");
+  await act(async () => reload.resolve([observed]));
+  await flushQueries();
+  assert.equal(selector().value, "");
+  assert.match(effective(), /^2 · /);
+  assert.deepEqual(setPermission.mock.calls.map(({ arguments: args }) => args), [
+    [first.id, player.id, 0],
+    [first.id, player.id, undefined],
+  ]);
+});
+
 test("the server summary supports loading, retry, live updates and a route with no samples", { timeout: 5000 }, async (t) => {
   const pending = Promise.withResolvers();
   const fetchSummary = t.mock.method(serverApi, "fetchServerSummary", () => pending.promise);

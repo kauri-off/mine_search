@@ -34,6 +34,11 @@ export const AdvancedPlayers = ({ serverId }: { serverId: number }) => {
         await refreshPlayerQueries(queryClient, serverId, command.body);
       } else {
         await queryClient.cancelQueries({ queryKey });
+        queryClient.setQueryData<Awaited<ReturnType<typeof advancedApi.listPlayers>>>(queryKey, (rows) =>
+          rows?.map((row) => row.player.id === command.playerId
+            ? { ...row, manualPermissionLevel: command.level }
+            : row),
+        );
         await queryClient.invalidateQueries({ queryKey });
       }
     },
@@ -51,7 +56,8 @@ export const AdvancedPlayers = ({ serverId }: { serverId: number }) => {
   }
   if (players.data.length === 0) return <p className="text-sm text-faint">{t.playersTable.empty}</p>;
 
-  const permissionLabel = (level: number) => `${level} · ${a.permissionLevels[level]}`;
+  const permissionLabel = (level: number | undefined) =>
+    level !== undefined && a.permissionLevels[level] ? `${level} · ${a.permissionLevels[level]}` : a.unknown;
   return (
     <div className="space-y-2">
       {isChanging && <p role="status" className="text-sm text-muted">{a.savingPlayer}</p>}
@@ -70,6 +76,7 @@ export const AdvancedPlayers = ({ serverId }: { serverId: number }) => {
               <th scope="col">{a.manualRole}</th>
               <th scope="col">{a.observedPermission}</th>
               <th scope="col">{a.manualPermission}</th>
+              <th scope="col">{a.effectivePermission}</th>
             </tr>
           </thead>
           <tbody>
@@ -100,9 +107,7 @@ export const AdvancedPlayers = ({ serverId }: { serverId: number }) => {
                   </div>
                 </td>
                 <td className="min-w-36">
-                  {observedPermissionLevel !== undefined && a.permissionLevels[observedPermissionLevel]
-                    ? permissionLabel(observedPermissionLevel)
-                    : a.unknown}
+                  {permissionLabel(observedPermissionLevel)}
                   {observedAt && (
                     <time dateTime={observedAt} className="block text-xs text-faint">
                       {absoluteTime(observedAt, t.dateFnsLocale)}
@@ -125,6 +130,7 @@ export const AdvancedPlayers = ({ serverId }: { serverId: number }) => {
                     ))}
                   </select>
                 </td>
+                <td>{permissionLabel(manualPermissionLevel ?? observedPermissionLevel)}</td>
               </tr>
             ))}
           </tbody>

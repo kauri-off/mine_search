@@ -95,6 +95,7 @@ export const en: Translations = {
     manualRole: "Manual role",
     observedPermission: "Observed permission",
     manualPermission: "Manual permission",
+    effectivePermission: "Effective permission",
     noOverride: "No manual override",
     savingPlayer: "Saving player…",
     permissionLevels: ["Player", "Spawn protection bypass", "Gameplay commands", "Player management", "Server control"],

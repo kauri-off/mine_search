@@ -102,6 +102,7 @@ export const ru: Translations = {
     manualRole: "Ручная роль",
     observedPermission: "Наблюдаемые права",
     manualPermission: "Права вручную",
+    effectivePermission: "Итоговые права",
     noOverride: "Без ручной настройки",
     savingPlayer: "Сохранение данных игрока…",
     permissionLevels: ["Игрок", "Обход защиты спавна", "Игровые команды", "Управление игроками", "Управление сервером"],
