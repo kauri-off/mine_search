@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
@@ -67,6 +68,8 @@ async function mount(t, path, storedFilters, withShell = false) {
   if (storedFilters) localStorage.setItem("dashboard_filters", JSON.stringify(storedFilters));
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   Object.defineProperties(HTMLElement.prototype, {
+    clientWidth: { get: () => 640 },
+    clientHeight: { get: () => 392 },
     offsetWidth: { get: () => 640 },
     offsetHeight: { get() { return this.hasAttribute("data-index") ? 196 : 392; } },
   });
@@ -151,8 +154,9 @@ async function mount(t, path, storedFilters, withShell = false) {
     }),
     go: (to) => act(async () => navigate(to)),
     back: (advanceBeforeRender = 0) => act(async () => {
+      const navigated = once(window, "popstate");
       window.history.back();
-      t.mock.timers.tick(2);
+      await navigated;
       t.mock.timers.tick(advanceBeforeRender);
     }),
     tick: (ms) => act(async () => t.mock.timers.tick(ms)),

@@ -5,12 +5,12 @@ edition.workspace = true
 
 [dependencies]
 tonic = { workspace = true }
-tonic-prost = "0.14.6"
-prost = "0.14.4"
+tonic-prost = "0.14.9"
+prost = "0.14.6"
 
 [build-dependencies]
-tonic-prost-build = "0.14.6"
-protox = "0.9.1"
+tonic-prost-build = "0.14.9"
+protox = "0.10.0"
 
 [package.metadata.cargo-machete]
 ignored = ["prost", "tonic-prost"]

@@ -1,4 +1,4 @@
-FROM lukemathwalker/cargo-chef:latest-rust-1.93.1-trixie@sha256:a5dba3bcdb078c5e7697bbbc89d0ff8f6685c9720f7248299849249baea94673 AS chef
+FROM lukemathwalker/cargo-chef:0.1.78-rust-1.100.1-trixie@sha256:ce8f4df3c7cf9175bb96447497a6a9548554b7e4368cfaac3cee490f3d37a893 AS chef
 WORKDIR /app
 
 FROM chef AS planner
@@ -33,7 +33,7 @@ COPY proto/proto proto/proto
 
 RUN cargo build --release --locked -p worker -p backend
 
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS worker
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS worker
 WORKDIR /app
 
 COPY --from=builder /app/target/release/worker .
@@ -41,7 +41,7 @@ RUN mkdir -p /app/data && chmod 1777 /app/data
 
 CMD ["./worker"]
 
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS backend
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS backend
 WORKDIR /app
 COPY --from=builder /app/target/release/backend .
 

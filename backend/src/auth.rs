@@ -15,7 +15,11 @@ use tonic::{Request, Status};
 
 lazy_static! {
     pub static ref BACKEND_PASSWORD: Mutex<String> = Mutex::new(String::new());
-    pub static ref BACKEND_SECRET: Mutex<String> = Mutex::new(String::new());
+    pub static ref BACKEND_SECRET: Mutex<String> = Mutex::new(if cfg!(test) {
+        "minesearch-test-jwt-signing-key".to_owned()
+    } else {
+        String::new()
+    });
     pub static ref WORKER_TOKEN: Mutex<Option<String>> = Mutex::new(None);
     static ref RATE_LIMIT: Mutex<HashMap<String, RateLimitEntry>> = Mutex::new(HashMap::new());
 }
@@ -33,12 +37,9 @@ pub fn jwt_encode(claims: &Claims) -> Result<String, Status> {
         .lock()
         .expect("secret mutex poisoned")
         .clone();
-    encode(
-        &Header::default(),
-        claims,
-        &EncodingKey::from_secret(secret.as_ref()),
-    )
-    .map_err(|_| Status::internal("failed to encode token"))
+    let key = EncodingKey::from_secret(secret.as_bytes())
+        .map_err(|_| Status::internal("failed to encode token"))?;
+    encode(&Header::default(), claims, &key).map_err(|_| Status::internal("failed to encode token"))
 }
 
 pub fn jwt_decode(token: &str) -> Result<Claims, ()> {
@@ -46,13 +47,10 @@ pub fn jwt_decode(token: &str) -> Result<Claims, ()> {
         .lock()
         .expect("secret mutex poisoned")
         .clone();
-    decode::<Claims>(
-        token,
-        &DecodingKey::from_secret(secret.as_ref()),
-        &Validation::default(),
-    )
-    .map(|data| data.claims)
-    .map_err(|_| ())
+    let key = DecodingKey::from_secret(secret.as_bytes()).map_err(|_| ())?;
+    decode::<Claims>(token, &key, &Validation::default())
+        .map(|data| data.claims)
+        .map_err(|_| ())
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
