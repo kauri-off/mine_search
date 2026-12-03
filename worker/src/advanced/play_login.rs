@@ -70,9 +70,9 @@ impl PlayLogin {
         let _game_mode = i8::deserialize(input)?;
         let _previous_game_mode = i8::deserialize(input)?;
         skip_level_names(self, input)?;
-        skip_named_compound(input)?;
+        skip_named_compound(self, input)?;
         match self {
-            Self::V1_16_5 | Self::V1_18_2 => skip_named_compound(input)?,
+            Self::V1_16_5 | Self::V1_18_2 => skip_named_compound(self, input)?,
             _ => skip_identifier(self, input)?,
         }
         skip_identifier(self, input)?;
@@ -174,9 +174,14 @@ fn skip_last_death_location(format: PlayLogin, input: &mut &[u8]) -> anyhow::Res
     Ok(())
 }
 
-fn skip_named_compound(input: &mut &[u8]) -> anyhow::Result<()> {
+fn skip_named_compound(format: PlayLogin, input: &mut &[u8]) -> anyhow::Result<()> {
     ensure!(u8::deserialize(input)? == 10, "expected NBT compound");
-    skip_nbt_string(input)?;
+    if matches!(format, PlayLogin::V1_16 | PlayLogin::V1_16_5) {
+        skip_nbt_string(input)?;
+    } else {
+        let length = usize::from(u16::deserialize(input)?);
+        skip_bytes(input, length)?;
+    }
     skip_nbt_payload(input, 10, 0)
 }
 
@@ -264,4 +269,20 @@ fn skip_bytes(input: &mut &[u8], length: usize) -> anyhow::Result<()> {
     let (_, remaining) = input.split_at_checked(length).context("truncated NBT")?;
     *input = remaining;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn newer_registry_decoders_skip_the_root_name() {
+        let registry = &b"\x0a\x00\x02\xc2X\x00"[..];
+        assert!(skip_named_compound(PlayLogin::V1_16_5, &mut &*registry).is_err());
+        for format in [PlayLogin::V1_18_2, PlayLogin::V1_19, PlayLogin::V1_20_1] {
+            let mut input = registry;
+            skip_named_compound(format, &mut input).unwrap();
+            assert!(input.is_empty());
+        }
+    }
 }
