@@ -49,6 +49,7 @@ export const ru: Translations = {
     refresh: "Обновить очередь",
     updatingQueue: "Обновление очереди…",
     promote: "Добавить в очередь проверок",
+    inQueue: "В очереди",
     promoting: "Добавление в очередь…",
     promoted: "Сервер добавлен в очередь проверок",
     promoteError: "Не удалось добавить сервер в очередь проверок.",

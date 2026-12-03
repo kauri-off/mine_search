@@ -142,14 +142,32 @@ test("a terminal stream overrides a cached server and only affects that route", 
   assert.ok(button("Ping server"));
 });
 
-test("the normal server card can promote the current catalog entry", { timeout: 5000 }, async (t) => {
+test("server details show persisted membership and confirm enrollment before the queue reloads", { timeout: 5000 }, async (t) => {
+  const queue = { entries: [{ serverId: first.id, canRun: false, checks: [] }], developmentPorts: [] };
+  const reload = Promise.withResolvers();
+  const list = t.mock.method(advancedApi, "list", async () => queue);
   const promote = t.mock.method(advancedApi, "promote", async () => ({}));
-  const { click, navigate } = await mount(t);
-  await click("Add to Advanced · 192.0.2.1");
+  const { button, click, navigate, flushQueries, setLanguage } = await mount(t);
+  await flushQueries();
+  assert.match(document.body.textContent, /In queue/);
+  assert.equal(button("Add to Advanced · 192.0.2.1"), undefined);
+
   await navigate(second.id);
   await act(async () => streams[1].push(second));
+  assert.doesNotMatch(document.body.textContent, /In queue/);
+  list.mock.mockImplementation(() => reload.promise);
   await click("Add to Advanced · 192.0.2.1:25566");
-  assert.deepEqual(promote.mock.calls.map((call) => call.arguments[0]), [first.id, second.id]);
+  await flushQueries();
+  assert.match(document.body.textContent, /In queue/);
+  assert.equal(button("Add to Advanced · 192.0.2.1:25566"), undefined);
+  assert.deepEqual(promote.mock.calls.map((call) => call.arguments[0]), [second.id]);
+  await setLanguage("ru");
+  assert.match(document.body.textContent, /В очереди/);
+  await act(async () => reload.resolve({
+    ...queue, entries: [...queue.entries, { serverId: second.id, canRun: true, checks: [] }],
+  }));
+  await flushQueries();
+  assert.match(document.body.textContent, /В очереди/);
   assert.doesNotMatch(document.body.textContent, /Whitelist evidence|Observed permission|Fresh profile/);
 });
 

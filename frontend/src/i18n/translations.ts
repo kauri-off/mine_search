@@ -42,6 +42,7 @@ export interface Translations {
     refresh: string;
     updatingQueue: string;
     promote: string;
+    inQueue: string;
     promoting: string;
     promoted: string;
     promoteError: string;
