@@ -380,4 +380,20 @@ async fn runtime_loader_evidence_is_nullable_and_comes_from_worker_status() {
             expected
         );
     }
+
+    report.loader_evidence = Some(LoaderEvidence::Advertised as i32);
+    crate::persistence::persist_updated(&db, report.clone(), "loader-before-move")
+        .await
+        .unwrap();
+    diesel_async::RunQueryDsl::execute(
+        diesel::sql_query("UPDATE servers SET port = 25566 WHERE id = ?")
+            .bind::<diesel::sql_types::Integer, _>(id),
+        &mut db.conn().await.unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        servers::load_info(&db, id).await.unwrap().loader_evidence,
+        None
+    );
 }

@@ -32,6 +32,7 @@ END;
 
 CREATE TRIGGER advanced_address_changed AFTER UPDATE OF ip, port ON servers
 WHEN (old.ip, old.port) IS NOT (new.ip, new.port) BEGIN
+    UPDATE servers SET loader_evidence = NULL WHERE id = new.id;
     INSERT OR REPLACE INTO advanced_queue(server_id)
         SELECT server_id FROM advanced_queue WHERE server_id = new.id;
     UPDATE players SET observed_permission_level = NULL, observed_at = NULL
