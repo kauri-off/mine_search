@@ -250,7 +250,7 @@ impl Protocol {
                 Some(Config::V1_21_11),
                 PlayPackets {
                     join: 0x31,
-                    login: PlayLogin::V1_21_3,
+                    login: PlayLogin::V26_1_2,
                     disconnect: 0x20,
                     entity_event: Some(0x22),
                     reconfigure: Some(0x76),

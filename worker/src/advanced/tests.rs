@@ -294,8 +294,25 @@ fn disconnect_requires_the_complete_component_for_its_encoding() {
     assert!(validate_disconnect(false, b"\x04null").is_err());
     assert!(validate_disconnect(true, b"\x08\x00\x01x").is_ok());
     assert!(validate_disconnect(true, b"\x08\x00\x02x").is_err());
+    assert!(validate_disconnect(true, b"\x08\x00\x02\xc2X").is_err());
+    assert!(validate_disconnect(true, b"\x08\x00\x02\xc0\x80").is_ok());
+    assert!(validate_disconnect(true, b"\x0a\x08\x00\x02\xc2X\x00\x01x\x00").is_err());
     assert!(validate_disconnect(true, b"\x0a\x08\x00\x04text\x00\x01x").is_err());
     assert!(validate_disconnect(true, b"\x0a\x08\x00\x04text\x00\x01x\x00").is_ok());
+}
+
+#[test]
+fn dot_dot_namespace_is_rejected_from_26_1_2() {
+    let mut payload = vec![0, 0, 0, 42, 0, 1];
+    "minecraft:overworld".serialize(&mut payload).unwrap();
+    payload.extend_from_slice(&[4, 3, 3, 0, 1, 0, 0]);
+    "..:overworld".serialize(&mut payload).unwrap();
+    payload.extend_from_slice(&[0; 8]);
+    payload.extend_from_slice(&[0, 255, 0, 0, 0, 0, 63, 0]);
+    let play_1_21_11 = Protocol::for_number(774).unwrap().play.login;
+    let play_26_1_2 = Protocol::for_number(775).unwrap().play.login;
+    assert_eq!(play_1_21_11.entity_id(&payload).unwrap(), 42);
+    assert!(play_26_1_2.entity_id(&payload).is_err());
 }
 
 #[tokio::test]

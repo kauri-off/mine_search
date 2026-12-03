@@ -17,6 +17,7 @@ pub(super) enum PlayLogin {
     V1_20_2,
     V1_20_6,
     V1_21_3,
+    V26_1_2,
     V26_2,
 }
 
@@ -28,7 +29,7 @@ impl PlayLogin {
             Self::V1_16 | Self::V1_16_5 | Self::V1_18_2 | Self::V1_19 | Self::V1_20_1 => {
                 self.read_with_registry(&mut input)?;
             }
-            Self::V1_20_2 | Self::V1_20_6 | Self::V1_21_3 | Self::V26_2 => {
+            Self::V1_20_2 | Self::V1_20_6 | Self::V1_21_3 | Self::V26_1_2 | Self::V26_2 => {
                 self.read_after_configuration(&mut input)?;
             }
         }
@@ -68,13 +69,13 @@ impl PlayLogin {
         }
         let _game_mode = i8::deserialize(input)?;
         let _previous_game_mode = i8::deserialize(input)?;
-        skip_level_names(input)?;
+        skip_level_names(self, input)?;
         skip_named_compound(input)?;
         match self {
             Self::V1_16_5 | Self::V1_18_2 => skip_named_compound(input)?,
-            _ => skip_identifier(input)?,
+            _ => skip_identifier(self, input)?,
         }
-        skip_identifier(input)?;
+        skip_identifier(self, input)?;
         let _seed = i64::deserialize(input)?;
         if matches!(self, Self::V1_16) {
             let _max_players = u8::deserialize(input)?;
@@ -90,7 +91,7 @@ impl PlayLogin {
         let _debug_world = bool::deserialize(input)?;
         let _flat_world = bool::deserialize(input)?;
         if matches!(self, Self::V1_19 | Self::V1_20_1) {
-            skip_last_death_location(input)?;
+            skip_last_death_location(self, input)?;
         }
         if matches!(self, Self::V1_20_1) {
             let _portal_cooldown = VarInt::read_sync(input)?;
@@ -100,7 +101,7 @@ impl PlayLogin {
 
     fn read_after_configuration(self, input: &mut &[u8]) -> anyhow::Result<()> {
         let _hardcore = bool::deserialize(input)?;
-        skip_level_names(input)?;
+        skip_level_names(self, input)?;
         let _max_players = VarInt::read_sync(input)?;
         let _view_distance = VarInt::read_sync(input)?;
         let _simulation_distance = VarInt::read_sync(input)?;
@@ -109,22 +110,22 @@ impl PlayLogin {
         let _limited_crafting = bool::deserialize(input)?;
 
         if matches!(self, Self::V1_20_2) {
-            skip_identifier(input)?;
+            skip_identifier(self, input)?;
         } else {
             ensure!(
                 VarInt::read_sync(input)?.0 >= 0,
                 "negative dimension type ID"
             );
         }
-        skip_identifier(input)?;
+        skip_identifier(self, input)?;
         let _seed = i64::deserialize(input)?;
         let _game_mode = i8::deserialize(input)?;
         let _previous_game_mode = i8::deserialize(input)?;
         let _debug_world = bool::deserialize(input)?;
         let _flat_world = bool::deserialize(input)?;
-        skip_last_death_location(input)?;
+        skip_last_death_location(self, input)?;
         let _portal_cooldown = VarInt::read_sync(input)?;
-        if matches!(self, Self::V1_21_3 | Self::V26_2) {
+        if matches!(self, Self::V1_21_3 | Self::V26_1_2 | Self::V26_2) {
             let _sea_level = VarInt::read_sync(input)?;
         }
         if matches!(self, Self::V26_2) {
@@ -137,7 +138,7 @@ impl PlayLogin {
     }
 }
 
-fn skip_identifier(input: &mut &[u8]) -> anyhow::Result<()> {
+fn skip_identifier(format: PlayLogin, input: &mut &[u8]) -> anyhow::Result<()> {
     let identifier = deserialize_string_with_max(input, MAX_STRING_LENGTH)?;
     let (namespace, path) = identifier
         .split_once(':')
@@ -146,7 +147,7 @@ fn skip_identifier(input: &mut &[u8]) -> anyhow::Result<()> {
         byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-' | b'.')
     };
     ensure!(
-        namespace != ".."
+        (!matches!(format, PlayLogin::V26_1_2 | PlayLogin::V26_2) || namespace != "..")
             && namespace.bytes().all(valid_namespace_char)
             && path
                 .bytes()
@@ -156,18 +157,18 @@ fn skip_identifier(input: &mut &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn skip_level_names(input: &mut &[u8]) -> anyhow::Result<()> {
+fn skip_level_names(format: PlayLogin, input: &mut &[u8]) -> anyhow::Result<()> {
     let count = usize::try_from(VarInt::read_sync(input)?.0)?;
     ensure!(count <= input.len(), "invalid dimension name count");
     for _ in 0..count {
-        skip_identifier(input)?;
+        skip_identifier(format, input)?;
     }
     Ok(())
 }
 
-fn skip_last_death_location(input: &mut &[u8]) -> anyhow::Result<()> {
+fn skip_last_death_location(format: PlayLogin, input: &mut &[u8]) -> anyhow::Result<()> {
     if bool::deserialize(input)? {
-        skip_identifier(input)?;
+        skip_identifier(format, input)?;
         let _block_pos = i64::deserialize(input)?;
     }
     Ok(())
@@ -236,7 +237,27 @@ fn skip_nbt_payload(input: &mut &[u8], tag: u8, depth: usize) -> anyhow::Result<
 
 fn skip_nbt_string(input: &mut &[u8]) -> anyhow::Result<()> {
     let length = usize::from(u16::deserialize(input)?);
-    skip_bytes(input, length)
+    let (mut value, remaining) = input
+        .split_at_checked(length)
+        .context("truncated NBT string")?;
+    while let Some((&head, rest)) = value.split_first() {
+        let length = match head {
+            0x00..=0x7f => 0,
+            0xc0..=0xdf => 1,
+            0xe0..=0xef => 2,
+            _ => bail!("invalid NBT string lead byte"),
+        };
+        let (continuation, tail) = rest
+            .split_at_checked(length)
+            .context("truncated NBT string character")?;
+        ensure!(
+            continuation.iter().all(|byte| byte & 0xc0 == 0x80),
+            "invalid NBT string continuation byte"
+        );
+        value = tail;
+    }
+    *input = remaining;
+    Ok(())
 }
 
 fn skip_bytes(input: &mut &[u8], length: usize) -> anyhow::Result<()> {
