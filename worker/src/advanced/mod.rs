@@ -233,7 +233,7 @@ async fn run_attempt(
                     send_packet(&mut stream, threshold, id, vec![0]).await?;
                 }
                 ConfigurationAction::Disconnect => {
-                    ensure!(!packet.payload.is_empty(), "empty configuration disconnect");
+                    validate_disconnect(protocol.number >= 765, &packet.payload)?;
                     attempt.outcome = LocalProbeOutcome::Refused;
                     return Ok(());
                 }
@@ -264,7 +264,7 @@ async fn read_login(
 
     match packet.packet_id {
         s2c::LoginDisconnect::PACKET_ID => {
-            let s2c::LoginDisconnect { reason: _reason } = packet.deserialize_payload()?;
+            validate_disconnect(false, &packet.payload)?;
             Ok(LocalProbeOutcome::Refused)
         }
         s2c::EncryptionRequest::PACKET_ID => encryption_outcome(protocol.number, &packet.payload),
@@ -277,6 +277,17 @@ async fn read_login(
         }
         _ => Ok(LocalProbeOutcome::Unsupported),
     }
+}
+
+fn validate_disconnect(nbt: bool, mut payload: &[u8]) -> anyhow::Result<()> {
+    if nbt {
+        return play_login::validate_nbt_component(payload);
+    }
+    let length = usize::try_from(VarInt::read_sync(&mut payload)?.0)?;
+    ensure!(length == payload.len(), "invalid JSON component length");
+    let component: serde_json::Value = serde_json::from_slice(payload)?;
+    ensure!(!component.is_null(), "null JSON component");
+    Ok(())
 }
 
 fn encryption_outcome(protocol: i32, mut payload: &[u8]) -> anyhow::Result<LocalProbeOutcome> {
@@ -317,7 +328,7 @@ async fn observe_play(
         let packet = read_advanced_packet(stream, threshold, max_inflated_len).await?;
         if packet.packet_id == packets.disconnect {
             if own_entity_id.is_none() {
-                ensure!(!packet.payload.is_empty(), "empty Play disconnect");
+                validate_disconnect(protocol.number >= 765, &packet.payload)?;
                 attempt.outcome = LocalProbeOutcome::Refused;
             }
             return Ok(());

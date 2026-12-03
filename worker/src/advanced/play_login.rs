@@ -138,7 +138,21 @@ impl PlayLogin {
 }
 
 fn skip_identifier(input: &mut &[u8]) -> anyhow::Result<()> {
-    deserialize_string_with_max(input, MAX_STRING_LENGTH)?;
+    let identifier = deserialize_string_with_max(input, MAX_STRING_LENGTH)?;
+    let (namespace, path) = identifier
+        .split_once(':')
+        .unwrap_or(("", identifier.as_str()));
+    let valid_namespace_char = |byte: u8| {
+        byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-' | b'.')
+    };
+    ensure!(
+        namespace != ".."
+            && namespace.bytes().all(valid_namespace_char)
+            && path
+                .bytes()
+                .all(|byte| valid_namespace_char(byte) || byte == b'/'),
+        "invalid dimension identifier"
+    );
     Ok(())
 }
 
@@ -163,6 +177,14 @@ fn skip_named_compound(input: &mut &[u8]) -> anyhow::Result<()> {
     ensure!(u8::deserialize(input)? == 10, "expected NBT compound");
     skip_nbt_string(input)?;
     skip_nbt_payload(input, 10, 0)
+}
+
+pub(super) fn validate_nbt_component(mut input: &[u8]) -> anyhow::Result<()> {
+    let tag = u8::deserialize(&mut input)?;
+    ensure!(matches!(tag, 8..=10), "invalid NBT component tag");
+    skip_nbt_payload(&mut input, tag, 0)?;
+    ensure!(input.is_empty(), "unexpected data after NBT component");
+    Ok(())
 }
 
 fn skip_nbt_payload(input: &mut &[u8], tag: u8, depth: usize) -> anyhow::Result<()> {

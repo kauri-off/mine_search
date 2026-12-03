@@ -258,13 +258,16 @@ async fn unsupported_version_ends_after_status_and_pong() {
 }
 
 #[tokio::test]
-async fn incomplete_or_overlong_play_login_cannot_assign_permissions() {
+async fn malformed_play_login_cannot_assign_permissions() {
     let mut overlong = PLAY_LOGIN_1_20_4.to_vec();
     overlong.push(0);
+    let mut invalid_identifier = PLAY_LOGIN_1_20_4.to_vec();
+    invalid_identifier[7] = b'M';
     for login in [
         &PLAY_LOGIN_1_20_4[..10],
         &PLAY_LOGIN_1_20_4[..PLAY_LOGIN_1_20_4.len() - 1],
         &overlong,
+        &invalid_identifier,
     ] {
         let (listener, target) = listen().await;
         let fixture = async {
@@ -281,6 +284,41 @@ async fn incomplete_or_overlong_play_login_cannot_assign_permissions() {
         server.unwrap();
         assert_eq!(result.outcome, LocalProbeOutcome::ProfileOnly);
         assert_eq!(result.permission_level, None);
+    }
+}
+
+#[test]
+fn disconnect_requires_the_complete_component_for_its_encoding() {
+    assert!(validate_disconnect(false, b"\x03\"x\"").is_ok());
+    assert!(validate_disconnect(false, b"\x04\"x\"").is_err());
+    assert!(validate_disconnect(false, b"\x04null").is_err());
+    assert!(validate_disconnect(true, b"\x08\x00\x01x").is_ok());
+    assert!(validate_disconnect(true, b"\x08\x00\x02x").is_err());
+    assert!(validate_disconnect(true, b"\x0a\x08\x00\x04text\x00\x01x").is_err());
+    assert!(validate_disconnect(true, b"\x0a\x08\x00\x04text\x00\x01x\x00").is_ok());
+}
+
+#[tokio::test]
+async fn truncated_disconnect_cannot_confirm_refusal() {
+    for (entered_configuration, disconnect_id) in [(false, 0x01), (true, 0x1b)] {
+        let (listener, target) = listen().await;
+        let fixture = async {
+            let mut stream = accept_login(&listener, FRESH_PROFILE).await;
+            accept_profile(&mut stream, None, FRESH_PROFILE).await;
+            if entered_configuration {
+                finish_configuration(&mut stream, None).await;
+            }
+            send_packet(&mut stream, None, disconnect_id, b"\x08\x00\x02x".to_vec())
+                .await
+                .unwrap();
+        };
+        let protocol = Protocol::for_number(765).unwrap();
+        let (result, server) = tokio::join!(
+            probe_profile(target, &protocol, FRESH_PROFILE),
+            timeout(ATTEMPT_TIMEOUT, fixture)
+        );
+        server.unwrap();
+        assert_eq!(result.outcome, LocalProbeOutcome::ProfileOnly);
     }
 }
 
