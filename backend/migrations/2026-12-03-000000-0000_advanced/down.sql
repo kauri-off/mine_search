@@ -2,6 +2,8 @@ DROP TRIGGER advanced_address_changed;
 DROP TRIGGER advanced_checks_prune;
 DROP TABLE advanced_checks;
 DROP TABLE advanced_queue;
+DELETE FROM players WHERE permission_only;
+DELETE FROM servers WHERE development_only;
 ALTER TABLE players DROP COLUMN observed_at;
 ALTER TABLE players DROP COLUMN observed_permission_level;
 ALTER TABLE players DROP COLUMN manual_permission_level;

@@ -904,6 +904,14 @@ fn advanced_migrations_preserve_existing_statuses_and_search() {
         )
         .unwrap()
     );
+    conn.batch_execute(
+        "INSERT INTO servers (id, ip, port, version_name, protocol, description, is_online_mode,
+                              requires_mods, created_at, updated_at, development_only)
+         VALUES (2, '127.0.0.1', 25566, 'Development fixture', 765, '{}', FALSE, FALSE, 10, 10, TRUE);
+         INSERT INTO players (id, server_id, name, last_seen_at, permission_only)
+         VALUES (2, 1, 'PermissionFixture', 10, TRUE), (3, 2, 'StandFixture', 10, TRUE);",
+    )
+    .unwrap();
     for migration_direction in [true, false] {
         if !migration_direction {
             conn.revert_last_migration(MIGRATIONS).unwrap();
@@ -917,5 +925,13 @@ fn advanced_migrations_preserve_existing_statuses_and_search() {
         )
         .unwrap();
         assert_eq!(count, 1);
+    }
+    for sql in ["count(*) FROM servers", "count(*) FROM players"] {
+        let count = diesel::RunQueryDsl::get_result::<i64>(
+            diesel::select(diesel::dsl::sql::<BigInt>(sql)),
+            &mut conn,
+        )
+        .unwrap();
+        assert_eq!(count, 1, "{sql}");
     }
 }
