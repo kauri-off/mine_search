@@ -19,7 +19,6 @@ const FAVICON_PREFIXES: [&str; 4] = [
     "data:image/webp;base64,",
 ];
 
-// See docs/adr/0009-store-and-render-untrusted-report-data.md
 pub fn clean_text(input: &str, max_chars: usize) -> String {
     input
         .chars()

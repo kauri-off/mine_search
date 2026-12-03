@@ -73,7 +73,6 @@ fn wait_secs(cfg: &RuntimeConfig, last_outcome: CycleOutcome) -> u64 {
     }
 }
 
-// See docs/adr/0004-worker-control-and-reporting.md#update-targets-and-discovery-filters
 async fn wait_for_initial_update(
     engine: &Engine,
     cfg_rx: &mut watch::Receiver<RuntimeConfig>,
@@ -147,7 +146,6 @@ pub(super) async fn update_loop(engine: Arc<Engine>) {
 
 async fn run_update_cycle(engine: &Arc<Engine>, trigger: UpdateTrigger) -> CycleOutcome {
     let mut ready_rx = engine.targets.ready_client();
-    // See docs/adr/0007-worker-target-admission.md
     let Some(client) = ready_rx.borrow_and_update().clone() else {
         debug!(target: "updater", "No backend session; deferring update cycle");
         return CycleOutcome::NoSession;

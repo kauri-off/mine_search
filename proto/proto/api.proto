@@ -4,8 +4,6 @@ package api;
 
 import "worker.proto";
 
-// See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#grpc-and-authentication
-
 service Api {
   rpc Login(LoginRequest) returns (LoginResponse);
   rpc Me(Empty) returns (Empty);
@@ -50,8 +48,6 @@ enum PlayerStatus {
   PLAYER_STATUS_ADMIN = 2;
 }
 
-// See docs/adr/0003-catalog-api-contract.md#operator-classifications
-
 enum JoinStatus {
   JOIN_STATUS_UNDETERMINED = 0;
   JOIN_STATUS_SPOOFABLE = 1;
@@ -60,8 +56,6 @@ enum JoinStatus {
   JOIN_STATUS_MODDED = 4;
   JOIN_STATUS_BROKEN = 5;
 }
-
-// See docs/adr/0003-catalog-api-contract.md#filtering-sorting-and-export
 
 enum ServerSort {
   SERVER_SORT_NEWEST = 0;
@@ -96,8 +90,6 @@ message StatsResponse {
   double favicon_size_mb = 12;
 }
 
-// See docs/adr/0003-catalog-api-contract.md#filtering-sorting-and-export
-
 message ServerListRequest {
   int64 limit = 1;
   optional int32 offset_id = 2;
@@ -116,8 +108,6 @@ message ServerListRequest {
   optional int64 max_ping = 15;
   optional string version = 16;
 }
-
-// See docs/adr/0003-catalog-api-contract.md#time-and-retention
 
 message ServerInfo {
   int32 id = 1;
@@ -157,8 +147,6 @@ message ServerSnapshotsRequest {
   int64 limit = 2;
 }
 
-// See docs/adr/0003-catalog-api-contract.md#time-and-retention
-
 message ServerSnapshot {
   int32 server_id = 1;
   int32 players_online = 2;
@@ -183,8 +171,6 @@ message ServerSummary {
   int64 known_players = 8;
   int64 admin_players = 9;
 }
-
-// See docs/adr/0003-catalog-api-contract.md#filtering-sorting-and-export
 
 message ExportServersRequest {
   ServerListRequest filters = 1;
@@ -234,8 +220,6 @@ message AddAddrRequest {
   string worker_id = 3;
 }
 
-// See docs/adr/0004-worker-control-and-reporting.md#worker-initiated-control
-
 message AddTargetListRequest {
   repeated AddAddrRequest targets = 1;
   string worker_id = 2;
@@ -244,8 +228,6 @@ message AddTargetListRequest {
 message PlayerListRequest {
   int32 server_id = 1;
 }
-
-// See docs/adr/0003-catalog-api-contract.md#time-and-retention
 
 message Player {
   int32 id = 1;
@@ -265,8 +247,6 @@ message PlayerSearchRequest {
   optional PlayerStatus status = 4;
   optional bool licensed = 5;
 }
-
-// See docs/adr/0003-catalog-api-contract.md#filtering-sorting-and-export
 
 message PlayerSearchResult {
   int32 id = 1;
@@ -290,8 +270,6 @@ message DeletePlayerRequest {
   int32 id = 1;
 }
 
-// See docs/adr/0004-worker-control-and-reporting.md#worker-initiated-control
-
 message WorkerInfo {
   string worker_id = 1;
   optional string name = 2;
@@ -313,8 +291,6 @@ message UpdateWorkerConfigRequest {
   string worker_id = 1;
   worker.WorkerConfig config = 2;
 }
-
-// See docs/adr/0004-worker-control-and-reporting.md#worker-initiated-control
 
 message SetWorkerNameRequest {
   string worker_id = 1;

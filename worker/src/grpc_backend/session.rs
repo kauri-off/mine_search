@@ -129,7 +129,6 @@ pub async fn run(ctx: &SessionContext) -> anyhow::Result<Infallible> {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    // See docs/adr/0004-worker-control-and-reporting.md#worker-initiated-control
     msg_tx
         .send(WorkerMessage {
             kind: Some(worker_message::Kind::Register(Register {
@@ -313,7 +312,6 @@ async fn replay_sweep(outbox: Outbox, tx: mpsc::Sender<WorkerMessage>) {
     }
 }
 
-// See docs/adr/0006-durable-worker-results.md#delivery-and-acknowledgment
 async fn replay(outbox: &Outbox, tx: &mpsc::Sender<WorkerMessage>, ids: Vec<String>) -> bool {
     for batch in ids.chunks(REPLAY_BATCH) {
         for id in batch {

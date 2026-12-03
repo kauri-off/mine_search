@@ -35,7 +35,6 @@ dist-ssr
 *.sln
 *.sw?
 
-# See docs/adr/0001-build-images-and-generate-shared-bindings.md#local-artifacts
 debug/
 target/
 

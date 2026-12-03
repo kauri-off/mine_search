@@ -289,7 +289,6 @@ impl Engine {
         let _guard = self.track_probe();
         match timeout(PROBE_BUDGET, probe(&ip, port, None, with_connection, false)).await {
             Ok(Ok(report)) => self.sink.updated(report).await,
-            // See docs/adr/0007-worker-target-admission.md
             Ok(Err(e)) if is_local_error(&e) => self.note_probe_error(&e),
             Ok(Err(e)) => {
                 self.note_probe_error(&e);

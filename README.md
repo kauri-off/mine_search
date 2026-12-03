@@ -87,10 +87,55 @@ publish that port externally. Use plaintext externally only on a trusted
 network. The bundled worker reaches `http://backend:3000` on the Compose
 network independently of either host bind address.
 
-For remote access, terminate HTTPS for the panel and TLS over HTTP/2 for native
-gRPC. See the [deployment ADR](docs/adr/0002-deployment-boundaries-and-grpc-transport.md#configure-remote-tls)
-for both paths.
 Scan only networks you have permission to scan.
+
+### HTTPS for the panel
+
+Put an HTTPS reverse proxy on the Compose host. Keep `APP_BIND` on loopback
+and forward the whole site to `http://127.0.0.1:8080` through the same HTTPS
+origin. Disable response buffering on `/api.Api/` for gRPC-Web streaming.
+
+Have the host proxy overwrite `X-Real-IP` with the address of the client it
+accepted. For host nginx, set `proxy_set_header X-Real-IP $remote_addr;` in the
+proxy location. In the bundled nginx HTTP server block, set
+`real_ip_header X-Real-IP;` and configure `set_real_ip_from` with the single
+trusted proxy peer address as seen by the container. Check the bundled nginx
+access log for that address, which can be the Docker bridge gateway. Keep the
+panel publication restricted to the host proxy so callers cannot choose their
+own login throttle key.
+[nginx real IP module](https://nginx.org/en/docs/http/ngx_http_realip_module.html)
+
+### TLS for native gRPC
+
+For remote workers, place the certificates under `certs/` and mount
+`./certs:/certs:ro` in the Compose nginx service. In the native gRPC server
+block of `nginx.conf`, replace `listen 50051;` with the TLS listener and add
+the certificate settings. Keep the existing HTTP/2 setting.
+
+```nginx
+listen 50051 ssl;
+ssl_certificate /certs/server.pem;
+ssl_certificate_key /certs/server.key;
+ssl_protocols TLSv1.2 TLSv1.3;
+```
+
+Give nginx's container user (UID 101) read access to the certificate and key
+and restrict access to the private key. Set `WORKER_GRPC_BIND` in `.env` to
+the host interface reachable by the workers. Apply the nginx changes with
+`docker compose up -d --no-deps nginx`.
+
+Set each remote worker's `backend_url` to `https://<host>:50051`, using the DNS
+name on the certificate. For a private certificate authority, make its CA
+bundle available inside the worker container and set `[worker].tls_ca` to its
+path. Set `[worker].name` if the deployment needs an initial display name.
+For the import CLI, pass `--endpoint https://<host>:50051` and use a certificate
+trusted by its WebPKI root store.
+
+Leave both `[backend].tls_cert` and `[backend].tls_key` unset with the bundled
+proxy and worker configuration. To enable TLS on the backend listener, set
+both paths and configure the worker and nginx to use TLS and trust the backend
+certificate. The backend requires both settings when either is set. Keep the
+backend listener private and route public native gRPC through the trusted proxy.
 
 ## Updates and maintenance
 
@@ -163,6 +208,10 @@ Backend integration tests use temporary SQLite databases and apply the embedded 
 ```bash
 cargo test -p backend --locked
 ```
+
+## Architecture
+
+[Architecture decision records](docs/adr/README.md)
 
 ## Screenshots
 

@@ -7,7 +7,6 @@ use diesel::{
     sqlite::{Sqlite, SqliteValue},
 };
 
-// See docs/adr/0003-catalog-api-contract.md#operator-classifications
 #[derive(AsExpression, FromSqlRow, Debug, Clone, Copy, PartialEq, Eq)]
 #[diesel(sql_type = Text)]
 pub enum JoinStatus {
@@ -92,7 +91,6 @@ pub struct ServerInsert<'a> {
     pub port: i32,
     pub version_name: &'a str,
     pub protocol: i32,
-    // See docs/adr/0003-catalog-api-contract.md#filtering-sorting-and-export
     pub description: &'a str,
     pub motd: &'a str,
     pub is_online_mode: bool,

@@ -36,7 +36,6 @@ export const UPDATE_FILTER_FIELDS: FilterFieldKey[] = [
   "join_status",
 ];
 
-// See docs/adr/0004-worker-control-and-reporting.md#update-targets-and-discovery-filters
 export const SEARCH_FILTER_FIELDS: FilterFieldKey[] = [
   "licensed",
   "requires_mods",

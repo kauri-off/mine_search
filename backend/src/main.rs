@@ -32,7 +32,6 @@ mod test_database;
 #[cfg(test)]
 mod tls_tests;
 
-// See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#grpc-and-authentication
 fn server_builder(config: &config::BackendConfig) -> Result<Server, Box<dyn std::error::Error>> {
     let mut builder = Server::builder()
         .concurrency_limit_per_connection(256)
@@ -64,7 +63,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .database
         .expect("Missing [database] section in config.toml");
 
-    // See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#database-and-stack-updates
     DatabaseWrapper::migrate(&database_cfg.path)
         .map_err(|error| format!("Failed to migrate SQLite database: {error}"))?;
     let db = Arc::new(DatabaseWrapper::establish(&database_cfg.path));
@@ -111,7 +109,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         events: Arc::new(crate::events::ServerEvents::default()),
     });
 
-    // See docs/adr/0006-durable-worker-results.md#delivery-and-acknowledgment
     {
         let state = state.clone();
         tokio::spawn(async move {
@@ -127,7 +124,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // See docs/adr/0002-deployment-boundaries-and-grpc-transport.md#grpc-and-authentication
     const MAX_DECODING: usize = 4 * 1024 * 1024;
     const MAX_ENCODING: usize = 16 * 1024 * 1024;
 

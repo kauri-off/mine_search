@@ -56,7 +56,6 @@ fn mc_color(name: &str) -> Option<&'static str> {
     Some(hex)
 }
 
-// See docs/adr/0009-store-and-render-untrusted-report-data.md
 fn resolve_color(name: &str) -> Option<String> {
     if let Some(hex) = mc_color(name) {
         return Some(hex.to_string());
@@ -122,7 +121,6 @@ fn push_span(html: &mut String, style: &Style, text: &str) {
     html.push_str(&format!("<span style=\"{}\">{}</span>", style.css(), text));
 }
 
-// See docs/adr/0009-store-and-render-untrusted-report-data.md
 fn legacy_to_html_with(input: &str, base: &Style, html: &mut String) {
     let start = html.len();
     let mut style = base.clone();

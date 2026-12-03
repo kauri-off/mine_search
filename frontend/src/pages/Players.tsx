@@ -46,7 +46,6 @@ const PlayerRows = ({
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // See docs/adr/0005-browser-deployment-and-protocol-adapter.md#adapt-generated-types-at-the-browser-api-boundary
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: players.length,

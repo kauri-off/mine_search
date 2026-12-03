@@ -178,7 +178,6 @@ impl WorkerRegistry {
 
         let registry = self.clone();
         let id = id.to_owned();
-        // See docs/adr/0004-worker-control-and-reporting.md#worker-initiated-control
         tokio::spawn(async move {
             let _guard = guard;
             edit.persist(&registry.db, &id).await?;

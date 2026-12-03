@@ -46,7 +46,6 @@ fn report(what: &str, path: &Path, result: anyhow::Result<()>) {
     }
 }
 
-// See docs/adr/0004-worker-control-and-reporting.md#worker-initiated-control
 fn edit_worker_table(path: &Path, apply: impl FnOnce(&mut Table)) -> anyhow::Result<()> {
     let existing = fs::read_to_string(path).context("reading config")?;
     let mut doc = existing.parse::<DocumentMut>().context("parsing config")?;

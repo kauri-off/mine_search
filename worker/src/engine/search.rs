@@ -89,7 +89,6 @@ async fn search_thread(engine: Arc<Engine>, mut pause_rx: watch::Receiver<bool>)
 
         match check_server(&ip, SEARCH_PORT).await {
             Ok(stream) => discover(&engine, ip, stream).await,
-            // See docs/adr/0007-worker-target-admission.md
             Err(e) if is_local_error(&e) => {
                 engine.note_probe_error(&e);
                 tokio::time::sleep(LOCAL_ERROR_BACKOFF).await;
@@ -102,7 +101,6 @@ async fn search_thread(engine: Arc<Engine>, mut pause_rx: watch::Receiver<bool>)
 async fn discover(engine: &Engine, ip: String, stream: TcpStream) {
     let _guard = engine.track_probe();
     debug!("Potential server found at {}:{}", ip, SEARCH_PORT);
-    // See docs/adr/0006-durable-worker-results.md#delivery-and-acknowledgment
     let probed = timeout(
         PROBE_BUDGET,
         probe(&ip, SEARCH_PORT, Some(stream), true, true),

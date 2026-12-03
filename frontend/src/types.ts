@@ -1,4 +1,3 @@
-// See docs/adr/0005-browser-deployment-and-protocol-adapter.md#adapt-generated-types-at-the-browser-api-boundary
 export type AuthBody = { password: string };
 
 export type PlayerStatus = "None" | "Regular" | "Admin";
@@ -36,7 +35,6 @@ export type PlayerSearchResponse = {
   licensed: boolean;
 };
 
-// See docs/adr/0003-catalog-api-contract.md#operator-classifications
 export type JoinStatus =
   | "Undetermined"
   | "Spoofable"
@@ -72,7 +70,6 @@ export type ServerInfoResponse = {
   ping: bigint | null;
 };
 
-// See docs/adr/0003-catalog-api-contract.md#filtering-sorting-and-export
 export type ServerListRequest = {
   limit: number;
   licensed: boolean | null;
