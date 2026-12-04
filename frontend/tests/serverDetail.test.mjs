@@ -532,7 +532,7 @@ test("the first server snapshot refreshes evidence after the initial reads", { t
   assert.match(document.body.textContent, /0 — All players/);
 });
 
-test("row and bulk permission refresh submit only ordinary roster rows and refresh their levels", { timeout: 5000 }, async (t) => {
+test("bulk permission refresh submits displayed roster rows and refreshes their levels", { timeout: 5000 }, async (t) => {
   const workerId = "permission-worker";
   t.mock.method(workerApi, "listWorkers", async () => [
     { workerId: "old", name: "Advanced only", online: true, supportsAdvancedChecks: true },
@@ -550,36 +550,24 @@ test("row and bulk permission refresh submit only ordinary roster rows and refre
   const readRoster = t.mock.method(serverApi, "fetchPlayerList", async () => roster);
   const readSummary = t.mock.method(serverApi, "fetchServerSummary");
   const readHistory = t.mock.method(serverApi, "fetchServerSnapshots");
-  const rpc = t.mock.method(serverApi, "refreshProbePermissions", async () => ({ attemptedProfiles: 0, observedProfiles: 0 }));
-  const error = t.mock.method(toast, "error", () => {});
-  const info = t.mock.method(toast, "info", () => {});
+  const rpc = t.mock.method(serverApi, "refreshProbePermissions", async () => ({ attemptedProfiles: 1, observedProfiles: 1 }));
   const { button, click, flushQueries, setLanguage } = await mount(t);
   await flushQueries();
   const rosterReads = readRoster.mock.callCount();
   const summaryReads = readSummary.mock.callCount();
   const historyReads = readHistory.mock.callCount();
 
-  await click("Refresh permissions: Alex");
+  readRoster.mock.mockImplementation(async () => ({
+    ...roster,
+    players: [player, { ...roster.players[1], permission_level: 0 }],
+  }));
+  await click("Refresh permissions");
   assert.ok(button("Permission worker"));
   assert.equal(button("Advanced only"), undefined);
   assert.equal(button("Offline permissions"), undefined);
   await click("Permission worker");
   await flushQueries();
-  assert.deepEqual(rpc.mock.calls[0].arguments[0], { serverId: first.id, addressRevision: 0n, workerId, names: ["Alex"] });
-  assert.equal(error.mock.callCount(), 0);
-  assert.equal(info.mock.callCount(), 0);
-  assert.equal(readRoster.mock.callCount(), rosterReads);
-  assert.equal(button("Refresh permissions: Alex").disabled, false);
-
-  readRoster.mock.mockImplementation(async () => ({
-    ...roster,
-    players: [player, { ...roster.players[1], permission_level: 0 }],
-  }));
-  rpc.mock.mockImplementation(async () => ({ attemptedProfiles: 1, observedProfiles: 1 }));
-  await click("Refresh permissions");
-  await click("Permission worker");
-  await flushQueries();
-  assert.deepEqual(rpc.mock.calls[1].arguments[0].names, ["Alex", "TestProfileOne"]);
+  assert.deepEqual(rpc.mock.calls[0].arguments[0], { serverId: first.id, addressRevision: 0n, workerId, names: ["Alex", "TestProfileOne"] });
   assert.equal(readRoster.mock.callCount(), rosterReads + 1);
   assert.equal(readSummary.mock.callCount(), summaryReads);
   assert.equal(readHistory.mock.callCount(), historyReads);

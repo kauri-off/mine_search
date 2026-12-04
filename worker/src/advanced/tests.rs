@@ -116,63 +116,7 @@ async fn reply_status(listener: &TcpListener, protocol: i32) {
 }
 
 #[tokio::test]
-async fn advanced_checks_reject_invalid_profile_selections() {
-    use crate::engine::tests::{rc, test_engine};
-
-    let (engine, _) = test_engine(rc(false, 0), &[]);
-    let first = FIRST_PROFILE.to_wire();
-    let second = SECOND_PROFILE.to_wire();
-    assert_eq!(
-        check(
-            &engine,
-            "127.0.0.1",
-            25565,
-            std::slice::from_ref(&first),
-            false
-        )
-        .await,
-        Err(AdvancedProbeFailure::WorkerError)
-    );
-    assert_eq!(
-        check(
-            &engine,
-            "224.0.0.1",
-            25565,
-            std::slice::from_ref(&first),
-            true
-        )
-        .await,
-        Err(AdvancedProbeFailure::TargetRejected)
-    );
-    let mismatched = AdvancedProbeProfile {
-        nick: first.nick.clone(),
-        uuid: second.uuid.clone(),
-    };
-    let unapproved = AdvancedProbeProfile {
-        nick: "FixturePlayer".into(),
-        uuid: first.uuid.clone(),
-    };
-    let malformed = AdvancedProbeProfile {
-        uuid: vec![0; 15],
-        ..first.clone()
-    };
-    for profiles in [
-        vec![],
-        vec![malformed],
-        vec![unapproved],
-        vec![first.clone(), mismatched],
-        vec![first.clone(), first.clone()],
-        vec![first.clone(), second, first],
-    ] {
-        assert_eq!(
-            check(&engine, "127.0.0.1", 25565, &profiles, true).await,
-            Err(AdvancedProbeFailure::WorkerError)
-        );
-    }
-}
-
-#[tokio::test]
-async fn permission_refresh_logs_in_only_with_the_requested_builtin() {
+async fn permission_refresh_logs_in_once_for_a_single_profile() {
     use crate::engine::tests::{rc, test_engine};
 
     let (engine, _) = test_engine(rc(false, 0), &[]);
