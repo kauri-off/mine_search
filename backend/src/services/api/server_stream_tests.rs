@@ -163,18 +163,21 @@ async fn runtime_detail_stream_ends_on_delete_even_if_address_is_recreated() {
 async fn runtime_detail_stream_subscribes_before_loading_its_initial_snapshot() {
     let (_database, state) = setup();
     let id = discover(&state, 25565, "detail-subscribe").await;
-    state.db.pool.resize(1);
-    let mut conn = state.db.conn().await.unwrap();
+    let pool_size = state.db.pool.status().max_size;
+    let mut connections = Vec::with_capacity(pool_size);
+    for _ in 0..pool_size {
+        connections.push(state.db.conn().await.unwrap());
+    }
     let mut open = pin!(servers::stream_info(state.clone(), id));
     assert!(poll!(open.as_mut()).is_pending());
 
     diesel::update(server_rows::table.find(id))
         .set(server_rows::version_name.eq("Changed during initial load"))
-        .execute(&mut conn)
+        .execute(&mut connections[0])
         .await
         .unwrap();
     state.events.notify(id);
-    drop(conn);
+    drop(connections);
 
     let mut stream = pin!(open.await.unwrap());
     let initial = stream.next().await.unwrap().unwrap();
