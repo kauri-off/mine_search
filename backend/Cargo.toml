@@ -19,7 +19,6 @@ diesel = { version = "2.4.0", features = ["sqlite", "returning_clauses_for_sqlit
 diesel-async = { version = "0.10.0", features = ["sqlite", "deadpool"] }
 diesel_migrations = "2.4.0"
 libsqlite3-sys = { version = "0.40.0", features = ["bundled"] }
-md-5 = "0.11"
 sha2 = "0.11.3"
 toml = "1.2.3"
 

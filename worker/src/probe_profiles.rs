@@ -1,3 +1,4 @@
+use md5::{Digest, Md5};
 use proto::worker::ProbeProfileIdentity;
 use uuid::Uuid;
 
@@ -13,6 +14,13 @@ impl MinecraftProfile {
             name: name.into(),
             uuid,
         }
+    }
+
+    pub fn from_offline_name(name: impl Into<String>) -> Self {
+        let name = name.into();
+        let digest = Md5::digest(format!("OfflinePlayer:{name}"));
+        let uuid = uuid::Builder::from_md5_bytes(digest.into()).into_uuid();
+        Self::new(name, uuid)
     }
 
     pub fn from_uuid_str(name: impl Into<String>, uuid: &str) -> Result<Self, uuid::Error> {

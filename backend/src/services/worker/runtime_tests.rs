@@ -869,7 +869,6 @@ fn permissions_request(
         worker_id: worker_id.into(),
         address_revision,
         names: names.iter().map(|name| (*name).into()).collect(),
-        profiles: Vec::new(),
     })
 }
 

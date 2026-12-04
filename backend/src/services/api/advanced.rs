@@ -9,7 +9,6 @@ use diesel::{
     sql_types::{BigInt, Integer, Nullable, Text},
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
-use md5::{Digest, Md5};
 use proto::{
     api::{
         AdvancedLoginOutcome as Outcome, AdvancedPingEvidence,
@@ -241,12 +240,8 @@ pub async fn ping(state: &AppState, server_id: i32, worker_id: &str) -> Result<(
             .map_err(|error| db_err("load last seen player", error))?
     };
 
-    let known = match name.as_deref() {
-        Some(name) => {
-            let digest = Md5::digest(format!("OfflinePlayer:{name}"));
-            let uuid = uuid::Builder::from_md5_bytes(digest.into()).into_uuid();
-            MinecraftProfile::new(name, uuid)
-        }
+    let known = match name {
+        Some(name) => MinecraftProfile::from_offline_name(name),
         None => MinecraftProfile::new(
             "MineSearchKnown",
             Uuid::from_u128(0x1553e2f8_8d66_3c59_9297_b9c9b45c8d06),
@@ -277,11 +272,10 @@ pub async fn refresh_permissions(
             "select an online worker for permission refresh",
         ));
     }
-    if request.names.len() + request.profiles.len() > MAX_SERVER_PLAYERS as usize
+    if request.names.len() > MAX_SERVER_PLAYERS as usize
         || request
             .names
             .iter()
-            .chain(request.profiles.iter().map(|profile| &profile.nick))
             .any(|name| name.chars().count() > MAX_PLAYER_NAME_CHARS)
     {
         return Err(Status::invalid_argument(
@@ -292,38 +286,19 @@ pub async fn refresh_permissions(
     if target.address_revision != request.address_revision {
         return Err(address_changed());
     }
-    let mut requested_profiles = request
-        .profiles
-        .iter()
-        .map(MinecraftProfile::from_wire)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| Status::invalid_argument("profile UUID must contain 16 bytes"))?;
-    requested_profiles.extend(request.names.into_iter().map(|name| {
-        let digest = Md5::digest(format!("OfflinePlayer:{name}"));
-        let uuid = uuid::Builder::from_md5_bytes(digest.into()).into_uuid();
-        MinecraftProfile::new(name, uuid)
-    }));
-    let mut identities: HashMap<_, _> = requested_profiles
-        .into_iter()
-        .map(|profile| (profile.name, profile.uuid))
-        .collect();
-    if identities.is_empty() {
+    if request.names.is_empty() {
         return Ok(RefreshProbePermissionsResponse::default());
     }
     let roster = players::table
         .filter(players::server_id.eq(target.server_id))
-        .filter(players::name.eq_any(identities.keys().map(String::as_str)))
+        .filter(players::name.eq_any(request.names))
         .select(players::name)
         .load::<String>(&mut conn(&state.db).await?)
         .await
         .map_err(|error| db_err("load permission refresh roster", error))?;
     let profiles: Vec<_> = roster
         .into_iter()
-        .filter_map(|name| {
-            identities
-                .remove(&name)
-                .map(|uuid| MinecraftProfile::new(name, uuid))
-        })
+        .map(MinecraftProfile::from_offline_name)
         .collect();
     if profiles.is_empty() {
         return Ok(RefreshProbePermissionsResponse::default());

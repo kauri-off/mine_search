@@ -258,7 +258,8 @@ message RefreshProbePermissionsRequest {
   string worker_id = 2;
   repeated string names = 3;
   int64 address_revision = 4;
-  repeated worker.ProbeProfileIdentity profiles = 5;
+  reserved 5;
+  reserved "profiles";
 }
 
 message RefreshProbePermissionsResponse {

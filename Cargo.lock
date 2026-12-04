@@ -149,7 +149,6 @@ dependencies = [
  "jsonwebtoken",
  "lazy_static",
  "libsqlite3-sys",
- "md-5",
  "prost",
  "proto",
  "rand",
@@ -2854,6 +2853,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "mc_protocol",
+ "md-5",
  "prost",
  "proto",
  "rand",
