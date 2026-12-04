@@ -20,14 +20,13 @@ use std::{pin::Pin, sync::Arc, time::Duration};
 
 use futures::Stream;
 use proto::api::{
-    AddAddrRequest, AddTargetListRequest, AdvancedPermissionRequest, AdvancedPlayerList,
-    AdvancedQueue, AdvancedRunRequest, AdvancedRunResponse, AdvancedServerRequest,
-    AdvancedStandRequest, ControlWorkerRequest, DeletePlayerRequest, Empty, ExportChunk,
-    ExportServersRequest, GetWorkerRequest, LoginRequest, LoginResponse, OverwriteServerRequest,
-    PingServerRequest, PlayerListRequest, PlayerListResponse, PlayerSearchRequest,
-    PlayerSearchResponse, ServerDeleteRequest, ServerInfo, ServerInfoRequest, ServerListRequest,
-    ServerListResponse, ServerSnapshotsRequest, ServerSnapshotsResponse, ServerSummary,
-    ServerSummaryRequest, SetWorkerNameRequest, StatsResponse, UpdatePlayerRequest,
+    AddAddrRequest, AddTargetListRequest, AdvancedPingRequest, ControlWorkerRequest,
+    DeletePlayerRequest, Empty, ExportChunk, ExportServersRequest, GetWorkerRequest, LoginRequest,
+    LoginResponse, OverwriteServerRequest, PingServerRequest, PlayerListRequest,
+    PlayerListResponse, PlayerSearchRequest, PlayerSearchResponse, RefreshProbePermissionsRequest,
+    RefreshProbePermissionsResponse, ServerDeleteRequest, ServerInfo, ServerInfoRequest,
+    ServerListRequest, ServerListResponse, ServerSnapshotsRequest, ServerSnapshotsResponse,
+    ServerSummary, ServerSummaryRequest, SetWorkerNameRequest, StatsResponse, UpdatePlayerRequest,
     UpdateServerRequest, UpdateWorkerConfigRequest, WorkerInfo, WorkerList, api_server::Api,
 };
 use tonic::{Request, Response, Status};
@@ -183,6 +182,23 @@ impl Api for ApiService {
         empty()
     }
 
+    async fn ping_server_advanced(&self, request: Request<AdvancedPingRequest>) -> Reply<Empty> {
+        auth::require_session(&request)?;
+        let body = request.into_inner();
+        advanced::ping(&self.state, body.server_id, &body.worker_id).await?;
+        empty()
+    }
+
+    async fn refresh_probe_permissions(
+        &self,
+        request: Request<RefreshProbePermissionsRequest>,
+    ) -> Reply<RefreshProbePermissionsResponse> {
+        auth::require_session(&request)?;
+        advanced::refresh_permissions(&self.state, request.into_inner())
+            .await
+            .map(Response::new)
+    }
+
     async fn add_target(&self, request: Request<AddAddrRequest>) -> Reply<Empty> {
         auth::require_session(&request)?;
         workers::add_target(&self.state, request.into_inner()).await?;
@@ -192,61 +208,6 @@ impl Api for ApiService {
     async fn add_target_list(&self, request: Request<AddTargetListRequest>) -> Reply<Empty> {
         auth::require_session(&request)?;
         workers::add_target_list(&self.state, request.into_inner()).await?;
-        empty()
-    }
-
-    async fn list_advanced(&self, request: Request<Empty>) -> Reply<AdvancedQueue> {
-        auth::require_session(&request)?;
-        advanced::list(&self.state).await.map(Response::new)
-    }
-
-    async fn promote_to_advanced(&self, request: Request<AdvancedServerRequest>) -> Reply<Empty> {
-        auth::require_session(&request)?;
-        advanced::promote(&self.state.db, request.into_inner().server_id).await?;
-        empty()
-    }
-
-    async fn remove_from_advanced(&self, request: Request<AdvancedServerRequest>) -> Reply<Empty> {
-        auth::require_session(&request)?;
-        advanced::remove(&self.state.db, request.into_inner().server_id).await?;
-        empty()
-    }
-
-    async fn register_advanced_stand(
-        &self,
-        request: Request<AdvancedStandRequest>,
-    ) -> Reply<Empty> {
-        auth::require_session(&request)?;
-        advanced::register_stand(&self.state, request.into_inner().port).await?;
-        empty()
-    }
-
-    async fn run_advanced_checks(
-        &self,
-        request: Request<AdvancedRunRequest>,
-    ) -> Reply<AdvancedRunResponse> {
-        auth::require_session(&request)?;
-        advanced::run(&self.state, request.into_inner().server_ids)
-            .await
-            .map(Response::new)
-    }
-
-    async fn list_advanced_players(
-        &self,
-        request: Request<AdvancedServerRequest>,
-    ) -> Reply<AdvancedPlayerList> {
-        auth::require_session(&request)?;
-        advanced::list_players(&self.state.db, request.into_inner().server_id)
-            .await
-            .map(Response::new)
-    }
-
-    async fn set_advanced_player_permission(
-        &self,
-        request: Request<AdvancedPermissionRequest>,
-    ) -> Reply<Empty> {
-        auth::require_session(&request)?;
-        advanced::set_permission(&self.state.db, request.into_inner()).await?;
         empty()
     }
 

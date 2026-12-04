@@ -1,12 +1,4 @@
-import type { PlayerStatus, JoinStatus } from "@/types";
-
-export const PLAYER_STATUSES: PlayerStatus[] = ["None", "Regular", "Admin"];
-
-export const PLAYER_STATUS_COLOR: Record<PlayerStatus, string> = {
-  None: "gray",
-  Regular: "blue",
-  Admin: "amber",
-};
+import type { JoinStatus } from "@/types";
 
 export const SERVER_FLAG_FIELDS = ["is_checked", "is_crashed"] as const;
 export type ServerFlagField = (typeof SERVER_FLAG_FIELDS)[number];

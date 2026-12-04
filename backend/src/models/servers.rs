@@ -70,6 +70,7 @@ pub struct ServerModel {
     pub ping: Option<i64>,
     pub players_online: i32,
     pub players_max: i32,
+    pub address_revision: i64,
 }
 
 #[derive(Queryable, Selectable, Identifiable, Clone)]

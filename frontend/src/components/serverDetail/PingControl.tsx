@@ -1,71 +1,42 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Link2, Radio, Server, Wifi } from "lucide-react";
-import { workerApi } from "@/api/client";
+import { Activity, Link2, Radio, Wifi } from "lucide-react";
 import { useTranslation } from "@/i18n";
+import { PingWorkerPicker, pingOptionClass } from "./PingWorkerPicker";
 
 interface PingControlProps {
   isPinging: boolean;
+  isAdvancedPinging: boolean;
   onPing: (workerId: string, withConnection: boolean) => void;
+  onAdvancedPing: (workerId: string) => void;
 }
 
-type Step = { name: "idle" } | { name: "worker" } | { name: "type"; workerId: string };
+type Step = { name: "idle" } | { name: "worker"; advanced: boolean } | { name: "type"; workerId: string };
 
-const option =
-  "w-full py-2 px-3 rounded-lg text-sm font-medium bg-surface hover:bg-indigo-600/20 text-slate-400 hover:text-indigo-300 border border-border hover:border-indigo-600/30 flex items-center justify-center gap-2";
-
-export const PingControl = ({ isPinging, onPing }: PingControlProps) => {
+export const PingControl = ({ isPinging, isAdvancedPinging, onPing, onAdvancedPing }: PingControlProps) => {
   const { t } = useTranslation();
   const [step, setStep] = useState<Step>({ name: "idle" });
-
-  const { data: workers } = useQuery({
-    queryKey: ["workers"],
-    queryFn: workerApi.listWorkers,
-    enabled: step.name === "worker",
-    refetchInterval: step.name === "worker" ? 3000 : false,
-  });
-  const online = (workers ?? []).filter((w) => w.online);
 
   const send = (workerId: string, withConnection: boolean) => {
     setStep({ name: "idle" });
     onPing(workerId, withConnection);
   };
 
-  const cancel = (
-    <button type="button" onClick={() => setStep({ name: "idle" })} className="w-full py-1 text-xs text-faint hover:text-slate-300">
-      {t.feedback.pingCancel}
-    </button>
-  );
-
-  if (isPinging) {
-    return (
-      <button
-        type="button"
-        disabled
-        className="w-full py-2 px-3 rounded-lg text-sm bg-indigo-950/40 text-indigo-400 border border-indigo-900/30 flex items-center justify-center gap-2 cursor-not-allowed"
-      >
-        <Radio className="w-4 h-4 animate-pulse" />
-        {t.serverInfo.pinging}
-      </button>
-    );
-  }
+  const cancel = () => setStep({ name: "idle" });
 
   if (step.name === "worker") {
     return (
-      <div className="enter space-y-2">
-        <p className="text-xs text-muted text-center">{t.serverInfo.chooseWorker}</p>
-        {online.length === 0 ? (
-          <p className="text-xs text-faint text-center py-2">{t.serverInfo.noWorkersOnline}</p>
-        ) : (
-          online.map((w) => (
-            <button key={w.workerId} type="button" onClick={() => setStep({ name: "type", workerId: w.workerId })} className={option}>
-              <Server className="w-4 h-4 shrink-0" />
-              <span className="truncate">{w.name || w.workerId}</span>
-            </button>
-          ))
-        )}
-        {cancel}
-      </div>
+      <PingWorkerPicker
+        capability={step.advanced ? "advanced" : undefined}
+        onCancel={cancel}
+        onSelect={(workerId) => {
+          if (step.advanced) {
+            cancel();
+            onAdvancedPing(workerId);
+          } else {
+            setStep({ name: "type", workerId });
+          }
+        }}
+      />
     );
   }
 
@@ -73,23 +44,32 @@ export const PingControl = ({ isPinging, onPing }: PingControlProps) => {
     return (
       <div className="enter space-y-2">
         <p className="text-xs text-muted text-center">{t.serverInfo.choosePingType}</p>
-        <button type="button" onClick={() => send(step.workerId, true)} className={option}>
+        <button type="button" onClick={() => send(step.workerId, true)} className={pingOptionClass}>
           <Link2 className="w-4 h-4" />
           {t.serverInfo.withConnection}
         </button>
-        <button type="button" onClick={() => send(step.workerId, false)} className={option}>
+        <button type="button" onClick={() => send(step.workerId, false)} className={pingOptionClass}>
           <Wifi className="w-4 h-4" />
           {t.serverInfo.withoutConnection}
         </button>
-        {cancel}
+        <button type="button" onClick={cancel} className="w-full py-1 text-xs text-faint hover:text-slate-300">
+          {t.feedback.pingCancel}
+        </button>
       </div>
     );
   }
 
+  const disabled = isPinging || isAdvancedPinging;
   return (
-    <button type="button" onClick={() => setStep({ name: "worker" })} className={option}>
-      <Radio className="w-4 h-4" />
-      {t.serverInfo.pingServer}
-    </button>
+    <div className="space-y-2">
+      <button type="button" disabled={disabled} onClick={() => setStep({ name: "worker", advanced: false })} className={pingOptionClass}>
+        <Radio className={isPinging ? "w-4 h-4 animate-pulse" : "w-4 h-4"} />
+        {isPinging ? t.serverInfo.pinging : t.serverInfo.pingServer}
+      </button>
+      <button type="button" disabled={disabled} onClick={() => setStep({ name: "worker", advanced: true })} className={pingOptionClass}>
+        <Activity className={isAdvancedPinging ? "w-4 h-4 animate-pulse" : "w-4 h-4"} />
+        {isAdvancedPinging ? t.advancedPing.pending : t.advancedPing.action}
+      </button>
+    </div>
   );
 };

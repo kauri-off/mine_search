@@ -33,13 +33,14 @@ pub fn proto_status(s: DbStatus) -> i32 {
     }
 }
 
-pub fn player_info(player: PlayerModel) -> Player {
+pub fn player_info(player: PlayerModel, permission_level: Option<i32>) -> Player {
     Player {
         id: player.id,
         server_id: player.server_id,
         name: player.name,
         status: proto_status(player.status),
         last_seen_at: timestamp(player.last_seen_at),
+        permission_level: permission_level.map(|level| level as u32),
     }
 }
 
@@ -105,6 +106,9 @@ pub fn server_info((server, favicon): (ServerModel, Option<String>)) -> ServerIn
         is_crashed: server.is_crashed,
         requires_mods: server.requires_mods,
         loader_evidence: server.loader_evidence,
+        address_revision: server.address_revision,
+        advanced_ping_update: false,
+        probe_permissions_update: false,
         favicon,
         ping: server.ping,
         created: timestamp(server.created_at),

@@ -1,6 +1,6 @@
 use std::{
     convert::Infallible,
-    future::pending,
+    future::{Future, pending},
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError, atomic::Ordering},
     time::Duration,
@@ -8,7 +8,9 @@ use std::{
 
 use anyhow::anyhow;
 use proto::worker::{
-    Control, Heartbeat, Register, ServerCommand, WorkerMessage, WorkerMetrics, server_command,
+    ADVANCED_PROBE_VERSION, AdvancedProbeFailure, AdvancedProbeResult, Control, Heartbeat,
+    Register, ServerCommand, WorkerMessage, WorkerMetrics,
+    advanced_probe_result::Result as ProbeResult, server_command,
     worker_control_client::WorkerControlClient, worker_message,
 };
 use tokio::{
@@ -26,6 +28,7 @@ use super::{
     link::{AuthInterceptor, SessionLink, new_parts},
 };
 use crate::{
+    advanced,
     config::WorkerConfig,
     config_store,
     engine::{Engine, RuntimeConfig},
@@ -135,6 +138,8 @@ pub async fn run(ctx: &SessionContext) -> anyhow::Result<Infallible> {
                 worker_id: ctx.worker_id.clone(),
                 name,
                 config: Some(runtime_to_proto(&ctx.engine.config())),
+                advanced_probe_version: ADVANCED_PROBE_VERSION,
+                supports_permission_refresh: true,
             })),
         })
         .await?;
@@ -185,13 +190,22 @@ pub async fn run(ctx: &SessionContext) -> anyhow::Result<Infallible> {
             }
         };
         while cmd_tasks.try_join_next().is_some() {}
-        handle_command(ctx, cmd, &limiter, &mut cmd_tasks, &mut config_retry_at).await;
+        handle_command(
+            ctx,
+            cmd,
+            &msg_tx,
+            &limiter,
+            &mut cmd_tasks,
+            &mut config_retry_at,
+        )
+        .await;
     }
 }
 
 async fn handle_command(
     ctx: &SessionContext,
     cmd: ServerCommand,
+    msg_tx: &mpsc::Sender<WorkerMessage>,
     limiter: &Arc<Semaphore>,
     cmd_tasks: &mut JoinSet<()>,
     config_retry_at: &mut Option<Instant>,
@@ -230,6 +244,33 @@ async fn handle_command(
                 engine.scan(s.ip, port).await;
             });
         }
+        Some(server_command::Cmd::AdvancedProbe(task)) => {
+            let engine = ctx.engine.clone();
+            run_probe(msg_tx, limiter, cmd_tasks, task.request_id, async move {
+                let (Some(known), Some(fresh)) = (&task.known_profile, &task.fresh_profile) else {
+                    return ProbeResult::Failure(AdvancedProbeFailure::WorkerError as i32);
+                };
+                advanced::check(&engine, &task.ip, task.port, [known, fresh])
+                    .await
+                    .map_or_else(
+                        |failure| ProbeResult::Failure(failure as i32),
+                        ProbeResult::Completed,
+                    )
+            })
+            .await;
+        }
+        Some(server_command::Cmd::RefreshProbePermissions(task)) => {
+            let engine = ctx.engine.clone();
+            run_probe(msg_tx, limiter, cmd_tasks, task.request_id, async move {
+                advanced::refresh_permissions(&engine, &task.ip, task.port, &task.profiles)
+                    .await
+                    .map_or_else(
+                        |failure| ProbeResult::Failure(failure as i32),
+                        ProbeResult::Permissions,
+                    )
+            })
+            .await;
+        }
         Some(server_command::Cmd::Control(ctrl)) => {
             match Control::try_from(ctrl).unwrap_or(Control::Unspecified) {
                 Control::PauseSearch => ctx.engine.set_paused(true),
@@ -240,6 +281,35 @@ async fn handle_command(
             }
         }
         None => {}
+    }
+}
+
+async fn run_probe(
+    msg_tx: &mpsc::Sender<WorkerMessage>,
+    limiter: &Arc<Semaphore>,
+    cmd_tasks: &mut JoinSet<()>,
+    request_id: String,
+    operation: impl Future<Output = ProbeResult> + Send + 'static,
+) {
+    let Ok(permit) = limiter.clone().try_acquire_owned() else {
+        let result = ProbeResult::Failure(AdvancedProbeFailure::Busy as i32);
+        let _ = msg_tx.send(advanced_reply(request_id, result)).await;
+        return;
+    };
+    let msg_tx = msg_tx.clone();
+    cmd_tasks.spawn(async move {
+        let _permit = permit;
+        let result = operation.await;
+        let _ = msg_tx.send(advanced_reply(request_id, result)).await;
+    });
+}
+
+fn advanced_reply(request_id: String, result: ProbeResult) -> WorkerMessage {
+    WorkerMessage {
+        kind: Some(worker_message::Kind::AdvancedResult(AdvancedProbeResult {
+            request_id,
+            result: Some(result),
+        })),
     }
 }
 

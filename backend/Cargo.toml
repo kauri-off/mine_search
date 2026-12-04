@@ -5,7 +5,8 @@ edition.workspace = true
 
 [dependencies]
 proto = { path = "../proto" }
-worker = { path = "../worker", features = ["local-probe"] }
+worker = { path = "../worker" }
+uuid = { version = "1.29.3", features = ["v4"] }
 prost = "0.14.6"
 tokio = { workspace = true }
 tokio-stream = { workspace = true }

@@ -68,7 +68,11 @@ impl WorkerControl for WorkerService {
             let writer = tokio::spawn(writer_task(state.clone(), cmd_tx.clone(), result_rx));
 
             loop {
-                match inbound.message().await {
+                let message = tokio::select! {
+                    _ = cmd_tx.closed() => break,
+                    message = inbound.message() => message,
+                };
+                match message {
                     Ok(Some(msg)) => match msg.kind {
                         Some(worker_message::Kind::Register(reg)) => {
                             if let Err(status) =
@@ -81,12 +85,8 @@ impl WorkerControl for WorkerService {
                             if let Some(previous) = worker_id.as_ref().filter(|p| **p != id) {
                                 state.registry.mark_offline(previous, &cmd_tx).await;
                             }
-                            let config = reg.config.unwrap_or_default();
                             worker_id = Some(id.clone());
-                            if let Err(status) = state
-                                .registry
-                                .register(id.clone(), reg.name, config, cmd_tx.clone())
-                                .await
+                            if let Err(status) = state.registry.register(reg, cmd_tx.clone()).await
                             {
                                 tracing::debug!(worker = %id, "worker registration stream error: {status}");
                                 let _ = cmd_tx.try_send(Err(status));
@@ -112,6 +112,11 @@ impl WorkerControl for WorkerService {
                                 );
                             }
                         }
+                        Some(worker_message::Kind::AdvancedResult(result)) => {
+                            if let Some(id) = &worker_id {
+                                state.registry.complete_advanced(id, &cmd_tx, result).await;
+                            }
+                        }
                         None => {}
                     },
                     Ok(None) => break,
@@ -122,13 +127,12 @@ impl WorkerControl for WorkerService {
                 }
             }
 
-            drop(result_tx);
-            let _ = writer.await;
-
             if let Some(id) = worker_id {
                 tracing::info!(worker = %id, "worker disconnected");
                 state.registry.mark_offline(&id, &cmd_tx).await;
             }
+            drop(result_tx);
+            let _ = writer.await;
         });
 
         Ok(Response::new(Box::pin(ReceiverStream::new(cmd_rx))))

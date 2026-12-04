@@ -1,42 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { replaceEqualDeep, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Code } from "@connectrpc/connect";
-import { errorCode, serverApi, type advancedApi } from "@/api/client";
-import type { PlayerResponse, ServerInfoResponse, UpdatePlayerRequest } from "@/types";
+import { errorCode, serverApi } from "@/api/client";
+import type { ServerInfoResponse } from "@/types";
 
 const PING_FALLBACK_MS = 15_000;
 const RECONNECT_MS = 2000;
 
 export const serverUpdateKey = (serverId: number) => ["server-update", serverId];
 export const serverSummaryKey = (serverId: number | undefined) => ["serverSummary", serverId];
-export const playerWriteKey = (serverId: number) => ["serverPlayerWrite", serverId];
 
-export async function invalidateServerSummary(queryClient: QueryClient, serverId: number) {
-  const queryKey = serverSummaryKey(serverId);
+async function refreshServerQuery(queryClient: QueryClient, queryKey: readonly unknown[]) {
   await queryClient.cancelQueries({ queryKey });
   await queryClient.invalidateQueries({ queryKey });
 }
 
-export async function refreshPlayerQueries(
-  queryClient: QueryClient,
-  serverId: number,
-  confirmedRole?: UpdatePlayerRequest,
-) {
-  const rosterKey = ["playerList", serverId];
-  const advancedRosterKey = ["advancedPlayers", serverId];
-  const keys = [rosterKey, advancedRosterKey, ["players"]];
-  await Promise.all(keys.map((queryKey) => queryClient.cancelQueries({ queryKey })));
-  if (confirmedRole) {
-    const updateRole = (player: PlayerResponse) =>
-      player.id === confirmedRole.id ? { ...player, status: confirmedRole.status } : player;
-    queryClient.setQueryData<PlayerResponse[]>(rosterKey, (players) => players?.map(updateRole));
-    queryClient.setQueryData<Awaited<ReturnType<typeof advancedApi.listPlayers>>>(advancedRosterKey, (players) =>
-      players?.map((row) => ({ ...row, player: updateRole(row.player) })),
-    );
-  }
-  await Promise.all([
-    ...keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-    invalidateServerSummary(queryClient, serverId),
+function refreshProbeEvidence(queryClient: QueryClient, serverId: number) {
+  return Promise.all([
+    refreshServerQuery(queryClient, serverSummaryKey(serverId)),
+    refreshServerQuery(queryClient, ["playerList", serverId]),
+  ]);
+}
+
+export function refreshPlayerPermissions(queryClient: QueryClient, serverId: number) {
+  return Promise.all([
+    refreshServerQuery(queryClient, ["playerList", serverId]),
+    refreshServerQuery(queryClient, ["players"]),
+  ]);
+}
+
+export function refreshPlayerQueries(queryClient: QueryClient, serverId: number) {
+  return Promise.all([
+    refreshPlayerPermissions(queryClient, serverId),
+    refreshServerQuery(queryClient, serverSummaryKey(serverId)),
   ]);
 }
 
@@ -67,21 +63,33 @@ export function useServerStream(serverId: number) {
       while (!signal.aborted) {
         try {
           let isSnapshot = true;
-          for await (const info of serverApi.streamServerInfo(serverId, signal)) {
+          for await (const { advancedPingUpdate, probePermissionsUpdate, ...info } of serverApi.streamServerInfo(serverId, signal)) {
             if (signal.aborted) return;
             const isUpdate = lastInfo !== undefined &&
               (!isSnapshot || replaceEqualDeep(lastInfo, info) !== lastInfo);
+            const previous = lastInfo ?? queryClient.getQueryData<ServerInfoResponse>(["server", serverId]);
+            const addressChanged = previous !== undefined && (previous.ip !== info.ip ||
+              previous.port !== info.port || previous.address_revision !== info.address_revision);
             isSnapshot = false;
             lastInfo = info;
 
             if (queryClient.isMutating({ mutationKey: serverUpdateKey(serverId) }) === 0) {
               queryClient.setQueryData<ServerInfoResponse>(["server", serverId], info);
             }
-            if (!isUpdate) continue;
-            queryClient.invalidateQueries({ queryKey: ["serverData", info.id] });
-            queryClient.invalidateQueries({ queryKey: ["playerList", info.id] });
-            void invalidateServerSummary(queryClient, info.id);
-            stopPing();
+            if (addressChanged || (isUpdate && !advancedPingUpdate && !probePermissionsUpdate)) {
+              void queryClient.invalidateQueries({ queryKey: ["serverData", info.id] });
+              stopPing();
+            }
+            if (addressChanged) {
+              void queryClient.resetQueries({ queryKey: ["playerList", info.id] });
+              void queryClient.resetQueries({ queryKey: serverSummaryKey(info.id) });
+            } else if (advancedPingUpdate) {
+              void refreshPlayerQueries(queryClient, info.id);
+            } else if (probePermissionsUpdate) {
+              void refreshPlayerPermissions(queryClient, info.id);
+            } else {
+              void refreshProbeEvidence(queryClient, info.id);
+            }
           }
         } catch (e) {
           if (signal.aborted) return;

@@ -81,6 +81,8 @@ Run these steps from the existing deployment directory. Recreating the container
    docker compose --profile worker up -d --wait
    ```
 
+Workers accept explicitly supplied private and loopback IPv4 targets, subject to their configured exclusions. For a containerized worker, `127.0.0.1` refers to the worker container itself. See [worker target admission](docs/adr/0007-worker-target-admission.md) for the discovery rules.
+
 ## Screenshots
 
 ![MineSearch dashboard](dashboard.png)

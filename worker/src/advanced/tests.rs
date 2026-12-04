@@ -7,8 +7,23 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
 };
+use uuid::Uuid;
 
 use super::*;
+
+fn known_profile() -> MinecraftProfile {
+    MinecraftProfile::new(
+        "MineSearchKnown",
+        Uuid::from_u128(0x1553e2f8_8d66_3c59_9297_b9c9b45c8d06),
+    )
+}
+
+fn fresh_profile() -> MinecraftProfile {
+    MinecraftProfile::new(
+        "MineSearchFresh",
+        Uuid::from_u128(0x31ac7755_b384_3286_84f4_524147335052),
+    )
+}
 
 async fn read_packet(stream: &mut TcpStream, threshold: Option<i32>, id: i32) -> Vec<u8> {
     let packet = RawPacket::read_async(stream)
@@ -20,13 +35,13 @@ async fn read_packet(stream: &mut TcpStream, threshold: Option<i32>, id: i32) ->
     packet.payload
 }
 
-async fn accept_login(listener: &TcpListener, profile: SyntheticProfile) -> TcpStream {
+async fn accept_login(listener: &TcpListener, profile: &MinecraftProfile) -> TcpStream {
     accept_login_for_version(listener, profile, 765).await
 }
 
 async fn accept_login_for_version(
     listener: &TcpListener,
-    profile: SyntheticProfile,
+    profile: &MinecraftProfile,
     protocol: i32,
 ) -> TcpStream {
     let (mut stream, _) = listener.accept().await.unwrap();
@@ -81,7 +96,11 @@ async fn send_join_and_entity_event(
     stream.write_all(&frames).await.unwrap();
 }
 
-async fn accept_profile(stream: &mut TcpStream, threshold: Option<i32>, profile: SyntheticProfile) {
+async fn accept_profile(
+    stream: &mut TcpStream,
+    threshold: Option<i32>,
+    profile: &MinecraftProfile,
+) {
     let mut payload = profile.uuid.as_bytes().to_vec();
     profile.name.serialize(&mut payload).unwrap();
     payload.push(0);
@@ -97,14 +116,71 @@ async fn listen() -> (TcpListener, SocketAddrV4) {
     (listener, target)
 }
 
+async fn reply_status(listener: &TcpListener, protocol: i32) {
+    let (mut stream, _) = listener.accept().await.unwrap();
+    let _ = read_packet(&mut stream, None, 0).await;
+    assert!(read_packet(&mut stream, None, 0).await.is_empty());
+    let mut status = Vec::new();
+    format!(r#"{{"version":{{"name":"Fixture","protocol":{protocol}}}}}"#)
+        .serialize(&mut status)
+        .unwrap();
+    send_packet(&mut stream, None, 0, status).await.unwrap();
+    let ping = read_packet(&mut stream, None, 1).await;
+    assert_eq!(ping.len(), 8);
+    send_packet(&mut stream, None, 1, ping).await.unwrap();
+}
+
+#[tokio::test]
+async fn permission_refresh_logs_in_once_for_a_single_profile() {
+    use crate::engine::tests::{rc, test_engine};
+
+    let (engine, _) = test_engine(rc(false, 0), &[]);
+    for profile in &[known_profile(), fresh_profile()] {
+        let (listener, target) = listen().await;
+        let fixture = async {
+            reply_status(&listener, 765).await;
+            let mut stream = accept_login(&listener, profile).await;
+            accept_profile(&mut stream, None, profile).await;
+            finish_configuration(&mut stream, None).await;
+            send_packet(&mut stream, None, 0x29, PLAY_LOGIN_1_20_4.to_vec())
+                .await
+                .unwrap();
+            send_packet(&mut stream, None, 0x1d, vec![0, 0, 0, 42, 24])
+                .await
+                .unwrap();
+            assert!(
+                timeout(Duration::from_millis(100), listener.accept())
+                    .await
+                    .is_err()
+            );
+        };
+        let ip = target.ip().to_string();
+        let profiles = [profile.to_wire()];
+        let (result, server) = tokio::join!(
+            refresh_permissions(&engine, &ip, target.port().into(), &profiles),
+            timeout(ATTEMPT_TIMEOUT, fixture),
+        );
+        server.unwrap();
+        let result = result.unwrap();
+        assert_eq!(
+            result.observations,
+            [ProbePermission {
+                profile: Some(profile.to_wire()),
+                permission_level: Some(0),
+            }]
+        );
+    }
+}
+
 #[tokio::test]
 async fn only_the_joined_entity_supplies_a_permission_level() {
+    let test_profile = &known_profile();
     let (listener, target) = listen().await;
     let fixture = async {
-        let mut stream = accept_login(&listener, KNOWN_PROFILE).await;
+        let mut stream = accept_login(&listener, test_profile).await;
         send_packet(&mut stream, None, 3, vec![0]).await.unwrap();
         let compression = Some(0);
-        accept_profile(&mut stream, compression, KNOWN_PROFILE).await;
+        accept_profile(&mut stream, compression, test_profile).await;
 
         send_packet(&mut stream, compression, 2, vec![])
             .await
@@ -126,68 +202,71 @@ async fn only_the_joined_entity_supplies_a_permission_level() {
     };
     let protocol = Protocol::for_number(765).unwrap();
     let (result, server) = tokio::join!(
-        probe_profile(target, &protocol, KNOWN_PROFILE),
+        probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
         timeout(ATTEMPT_TIMEOUT, fixture)
     );
     server.unwrap();
-    assert_eq!(result.outcome, LocalProbeOutcome::EnteredPlay);
+    assert_eq!(result.outcome, ProbeOutcome::EnteredPlay);
     assert_eq!(result.permission_level, Some(0));
 }
 
 #[tokio::test]
 async fn profile_and_configuration_without_play_provide_no_join_evidence() {
+    let test_profile = &known_profile();
     let (listener, target) = listen().await;
     let fixture = async {
-        let mut stream = accept_login(&listener, KNOWN_PROFILE).await;
-        accept_profile(&mut stream, None, KNOWN_PROFILE).await;
+        let mut stream = accept_login(&listener, test_profile).await;
+        accept_profile(&mut stream, None, test_profile).await;
         send_packet(&mut stream, None, 2, vec![]).await.unwrap();
         assert!(read_packet(&mut stream, None, 2).await.is_empty());
     };
     let protocol = Protocol::for_number(765).unwrap();
     let (result, server) = tokio::join!(
-        probe_profile(target, &protocol, KNOWN_PROFILE),
+        probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
         timeout(ATTEMPT_TIMEOUT, fixture)
     );
     server.unwrap();
-    assert_eq!(result.outcome, LocalProbeOutcome::ProfileOnly);
+    assert_eq!(result.outcome, ProbeOutcome::ProfileOnly);
     assert_eq!(result.permission_level, None);
 }
 
 #[tokio::test]
 async fn unsupported_configuration_ends_without_play() {
+    let test_profile = &fresh_profile();
     let (listener, target) = listen().await;
     let fixture = async {
-        let mut stream = accept_login(&listener, FRESH_PROFILE).await;
-        accept_profile(&mut stream, None, FRESH_PROFILE).await;
+        let mut stream = accept_login(&listener, test_profile).await;
+        accept_profile(&mut stream, None, test_profile).await;
         send_packet(&mut stream, None, 0x7f, vec![]).await.unwrap();
         assert_eq!(stream.read(&mut [0]).await.unwrap(), 0);
     };
     let protocol = Protocol::for_number(765).unwrap();
     let (result, server) = tokio::join!(
-        probe_profile(target, &protocol, FRESH_PROFILE),
+        probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
         timeout(ATTEMPT_TIMEOUT, fixture)
     );
     server.unwrap();
-    assert_eq!(result.outcome, LocalProbeOutcome::Unsupported);
+    assert_eq!(result.outcome, ProbeOutcome::Unsupported);
     assert_eq!(result.permission_level, None);
 }
 
 #[tokio::test]
 async fn encryption_request_ends_without_a_response() {
+    let test_profile = &fresh_profile();
     let (listener, target) = listen().await;
     let fixture = async {
-        let mut stream = accept_login(&listener, FRESH_PROFILE).await;
+        let mut stream = accept_login(&listener, test_profile).await;
         let request = vec![0, 3, 1, 2, 3, 4, 1, 2, 3, 4];
         send_packet(&mut stream, None, 1, request).await.unwrap();
         assert_eq!(stream.read(&mut [0]).await.unwrap(), 0);
     };
     let protocol = Protocol::for_number(765).unwrap();
     let (result, server) = tokio::join!(
-        probe_profile(target, &protocol, FRESH_PROFILE),
+        probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
         timeout(ATTEMPT_TIMEOUT, fixture)
     );
     server.unwrap();
-    assert_eq!(result.outcome, LocalProbeOutcome::AuthenticationRequired);
+    assert_eq!(result.outcome, ProbeOutcome::AuthenticationRequired);
     assert_eq!(result.permission_level, None);
 }
 
@@ -196,12 +275,12 @@ fn encrypted_login_without_authentication_is_unsupported() {
     let mut request = vec![0, 3, 1, 2, 3, 4, 1, 2, 3, 4, 0];
     assert_eq!(
         encryption_outcome(766, &request).unwrap(),
-        LocalProbeOutcome::Unsupported
+        ProbeOutcome::Unsupported
     );
     *request.last_mut().unwrap() = 1;
     assert_eq!(
         encryption_outcome(766, &request).unwrap(),
-        LocalProbeOutcome::AuthenticationRequired
+        ProbeOutcome::AuthenticationRequired
     );
     request.pop();
     assert!(encryption_outcome(766, &request).is_err());
@@ -230,35 +309,26 @@ fn configuration_resource_pack_offers_are_unsupported() {
 #[tokio::test]
 async fn unsupported_version_ends_after_status_and_pong() {
     let (listener, target) = listen().await;
-    let fixture = async {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let _ = read_packet(&mut stream, None, 0).await;
-        assert!(read_packet(&mut stream, None, 0).await.is_empty());
-        let mut status = Vec::new();
-        r#"{"version":{"name":"Fixture","protocol":99999}}"#
-            .serialize(&mut status)
-            .unwrap();
-        send_packet(&mut stream, None, 0, status).await.unwrap();
-        let ping = read_packet(&mut stream, None, 1).await;
-        assert_eq!(ping.len(), 8);
-        send_packet(&mut stream, None, 1, ping).await.unwrap();
-    };
+    let profiles = [&known_profile(), &fresh_profile()];
     let (result, server) = tokio::join!(
-        probe_local(target.port()),
-        timeout(ATTEMPT_TIMEOUT, fixture)
+        probe_target(target, || true, &profiles, ProbeGoal::Entry),
+        timeout(ATTEMPT_TIMEOUT, reply_status(&listener, 99999))
     );
     server.unwrap();
     let result = result.unwrap();
-    assert_eq!(result.version, "Fixture");
-    assert_eq!(result.protocol, 99999);
-    for attempt in [result.known_profile, result.fresh_profile] {
-        assert_eq!(attempt.outcome, LocalProbeOutcome::Unsupported);
+    let status = result.status.unwrap();
+    assert_eq!(status.name, "Fixture");
+    assert_eq!(status.protocol, 99999);
+    assert_eq!(result.attempts.len(), 2);
+    for (_, attempt) in result.attempts {
+        assert_eq!(attempt.outcome, ProbeOutcome::Unsupported);
         assert_eq!(attempt.permission_level, None);
     }
 }
 
 #[tokio::test]
 async fn malformed_play_login_cannot_assign_permissions() {
+    let test_profile = &known_profile();
     let mut overlong = PLAY_LOGIN_1_20_4.to_vec();
     overlong.push(0);
     let mut invalid_identifier = PLAY_LOGIN_1_20_4.to_vec();
@@ -271,18 +341,18 @@ async fn malformed_play_login_cannot_assign_permissions() {
     ] {
         let (listener, target) = listen().await;
         let fixture = async {
-            let mut stream = accept_login(&listener, KNOWN_PROFILE).await;
-            accept_profile(&mut stream, None, KNOWN_PROFILE).await;
+            let mut stream = accept_login(&listener, test_profile).await;
+            accept_profile(&mut stream, None, test_profile).await;
             finish_configuration(&mut stream, None).await;
             send_join_and_entity_event(&mut stream, None, 0x29, login, 0x1d).await;
         };
         let protocol = Protocol::for_number(765).unwrap();
         let (result, server) = tokio::join!(
-            probe_profile(target, &protocol, KNOWN_PROFILE),
+            probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
             timeout(ATTEMPT_TIMEOUT, fixture)
         );
         server.unwrap();
-        assert_eq!(result.outcome, LocalProbeOutcome::ProfileOnly);
+        assert_eq!(result.outcome, ProbeOutcome::ProfileOnly);
         assert_eq!(result.permission_level, None);
     }
 }
@@ -317,11 +387,12 @@ fn dot_dot_namespace_is_rejected_from_26_1_2() {
 
 #[tokio::test]
 async fn truncated_disconnect_cannot_confirm_refusal() {
+    let test_profile = &fresh_profile();
     for (entered_configuration, disconnect_id) in [(false, 0x01), (true, 0x1b)] {
         let (listener, target) = listen().await;
         let fixture = async {
-            let mut stream = accept_login(&listener, FRESH_PROFILE).await;
-            accept_profile(&mut stream, None, FRESH_PROFILE).await;
+            let mut stream = accept_login(&listener, test_profile).await;
+            accept_profile(&mut stream, None, test_profile).await;
             if entered_configuration {
                 finish_configuration(&mut stream, None).await;
             }
@@ -331,16 +402,17 @@ async fn truncated_disconnect_cannot_confirm_refusal() {
         };
         let protocol = Protocol::for_number(765).unwrap();
         let (result, server) = tokio::join!(
-            probe_profile(target, &protocol, FRESH_PROFILE),
+            probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
             timeout(ATTEMPT_TIMEOUT, fixture)
         );
         server.unwrap();
-        assert_eq!(result.outcome, LocalProbeOutcome::ProfileOnly);
+        assert_eq!(result.outcome, ProbeOutcome::ProfileOnly);
     }
 }
 
 #[tokio::test]
 async fn registry_and_optional_death_location_must_be_complete() {
+    let test_profile = &known_profile();
     let mut login = vec![0, 0, 0, 42, 0, 0, 255, 1];
     let level = "minecraft:overworld";
     level.serialize(&mut login).unwrap();
@@ -354,22 +426,22 @@ async fn registry_and_optional_death_location_must_be_complete() {
     login.extend_from_slice(&[0; 8]);
 
     for (length, outcome, permission_level) in [
-        (registry_start + 13, LocalProbeOutcome::ProfileOnly, None),
-        (login.len() - 1, LocalProbeOutcome::ProfileOnly, None),
-        (login.len(), LocalProbeOutcome::EnteredPlay, Some(3)),
+        (registry_start + 13, ProbeOutcome::ProfileOnly, None),
+        (login.len() - 1, ProbeOutcome::ProfileOnly, None),
+        (login.len(), ProbeOutcome::EnteredPlay, Some(3)),
     ] {
         let (listener, target) = listen().await;
         let fixture = async {
-            let mut stream = accept_login_for_version(&listener, KNOWN_PROFILE, 759).await;
-            let mut profile = KNOWN_PROFILE.uuid.as_bytes().to_vec();
-            KNOWN_PROFILE.name.serialize(&mut profile).unwrap();
+            let mut stream = accept_login_for_version(&listener, test_profile, 759).await;
+            let mut profile = test_profile.uuid.as_bytes().to_vec();
+            test_profile.name.serialize(&mut profile).unwrap();
             profile.push(0);
             send_packet(&mut stream, None, 2, profile).await.unwrap();
             send_join_and_entity_event(&mut stream, None, 0x23, &login[..length], 0x18).await;
         };
         let protocol = Protocol::for_number(759).unwrap();
         let (result, server) = tokio::join!(
-            probe_profile(target, &protocol, KNOWN_PROFILE),
+            probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
             timeout(ATTEMPT_TIMEOUT, fixture)
         );
         server.unwrap();
@@ -380,34 +452,36 @@ async fn registry_and_optional_death_location_must_be_complete() {
 
 #[tokio::test]
 async fn configuration_rejects_a_four_byte_frame_length_before_reading_the_body() {
+    let test_profile = &known_profile();
     let (listener, target) = listen().await;
     let fixture = async {
-        let mut stream = accept_login(&listener, KNOWN_PROFILE).await;
-        accept_profile(&mut stream, None, KNOWN_PROFILE).await;
+        let mut stream = accept_login(&listener, test_profile).await;
+        accept_profile(&mut stream, None, test_profile).await;
         stream.write_all(&[0x80; 3]).await.unwrap();
         assert_eq!(stream.read(&mut [0]).await.unwrap(), 0);
     };
     let protocol = Protocol::for_number(765).unwrap();
     let (result, server) = tokio::join!(
-        probe_profile(target, &protocol, KNOWN_PROFILE),
+        probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
         timeout(Duration::from_secs(2), fixture)
     );
     server.unwrap();
-    assert_eq!(result.outcome, LocalProbeOutcome::ProfileOnly);
+    assert_eq!(result.outcome, ProbeOutcome::ProfileOnly);
     assert_eq!(result.permission_level, None);
 }
 
 #[tokio::test]
 async fn advanced_frames_accept_vanilla_limits_and_reject_oversized_play_inflation() {
+    let test_profile = &known_profile();
     let (listener, target) = listen().await;
     let fixture = async {
-        let mut stream = accept_login(&listener, KNOWN_PROFILE).await;
+        let mut stream = accept_login(&listener, test_profile).await;
         let threshold = 1 << 22;
         let compression = Some(threshold);
         let mut payload = Vec::new();
         VarInt(threshold).write_sync(&mut payload).unwrap();
         send_packet(&mut stream, None, 3, payload).await.unwrap();
-        accept_profile(&mut stream, compression, KNOWN_PROFILE).await;
+        accept_profile(&mut stream, compression, test_profile).await;
 
         let mut at_wire_limit = vec![0; (1 << 21) - 1];
         at_wire_limit[1] = 5;
@@ -430,28 +504,29 @@ async fn advanced_frames_accept_vanilla_limits_and_reject_oversized_play_inflati
     };
     let protocol = Protocol::for_number(765).unwrap();
     let (result, server) = tokio::join!(
-        probe_profile(target, &protocol, KNOWN_PROFILE),
+        probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
         timeout(ATTEMPT_TIMEOUT, fixture)
     );
     server.unwrap();
-    assert_eq!(result.outcome, LocalProbeOutcome::ProfileOnly);
+    assert_eq!(result.outcome, ProbeOutcome::ProfileOnly);
     assert_eq!(result.permission_level, None);
 }
 
 #[tokio::test]
 async fn legacy_play_rejects_inflation_above_two_mib() {
+    let test_profile = &known_profile();
     let (listener, target) = listen().await;
     let fixture = async {
-        let mut stream = accept_login_for_version(&listener, KNOWN_PROFILE, 340).await;
+        let mut stream = accept_login_for_version(&listener, test_profile, 340).await;
         send_packet(&mut stream, None, 3, vec![0]).await.unwrap();
         let compression = Some(0);
         let mut profile = Vec::new();
-        KNOWN_PROFILE
+        test_profile
             .uuid
             .to_string()
             .serialize(&mut profile)
             .unwrap();
-        KNOWN_PROFILE.name.serialize(&mut profile).unwrap();
+        test_profile.name.serialize(&mut profile).unwrap();
         send_packet(&mut stream, compression, 2, profile)
             .await
             .unwrap();
@@ -467,11 +542,11 @@ async fn legacy_play_rejects_inflation_above_two_mib() {
     };
     let protocol = Protocol::for_number(340).unwrap();
     let (result, server) = tokio::join!(
-        probe_profile(target, &protocol, KNOWN_PROFILE),
+        probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
         timeout(ATTEMPT_TIMEOUT, fixture)
     );
     server.unwrap();
-    assert_eq!(result.outcome, LocalProbeOutcome::ProfileOnly);
+    assert_eq!(result.outcome, ProbeOutcome::ProfileOnly);
     assert_eq!(result.permission_level, None);
 }
 
@@ -482,4 +557,75 @@ fn oversized_compressed_packet(size: i32) -> Vec<u8> {
     let mut frame = Vec::new();
     RawPacket::new(body).write_sync(&mut frame).unwrap();
     frame
+}
+#[tokio::test]
+async fn advanced_checks_reuse_worker_address_port_and_exclusion_admission() {
+    use crate::engine::tests::{rc, test_engine};
+
+    let (engine, _) = test_engine(rc(false, 0), &["127.0.0.0/8"]);
+    let [known, fresh] = [known_profile().to_wire(), fresh_profile().to_wire()];
+    for (ip, port) in [
+        ("127.0.0.1", 25565),
+        ("224.0.0.1", 25565),
+        ("192.168.1.2", 0),
+        ("fixture.invalid", 25565),
+    ] {
+        assert_eq!(
+            check(&engine, ip, port, [&known, &fresh]).await,
+            Err(AdvancedProbeFailure::TargetRejected)
+        );
+    }
+}
+
+#[tokio::test]
+async fn advanced_logins_remain_sequential_after_a_reset_or_timeout() {
+    use crate::engine::tests::{rc, test_engine};
+
+    let (engine, _) = test_engine(rc(false, 0), &[]);
+    let known = known_profile();
+    let fresh = fresh_profile();
+    for [first_profile, second_profile] in [[&known, &fresh], [&fresh, &known]] {
+        for reset in [true, false] {
+            let (listener, target) = listen().await;
+            let fixture = async {
+                reply_status(&listener, 765).await;
+
+                let mut known = accept_login(&listener, first_profile).await;
+                assert!(
+                    timeout(Duration::from_millis(100), listener.accept())
+                        .await
+                        .is_err()
+                );
+                if reset {
+                    known.set_zero_linger().unwrap();
+                } else {
+                    assert_eq!(known.read(&mut [0]).await.unwrap(), 0);
+                }
+                drop(known);
+
+                let mut fresh = accept_login(&listener, second_profile).await;
+                accept_profile(&mut fresh, None, second_profile).await;
+                finish_configuration(&mut fresh, None).await;
+                send_packet(&mut fresh, None, 0x29, PLAY_LOGIN_1_20_4.to_vec())
+                    .await
+                    .unwrap();
+                assert!(
+                    timeout(Duration::from_millis(100), listener.accept())
+                        .await
+                        .is_err()
+                );
+            };
+            let ip = target.ip().to_string();
+            let first = first_profile.to_wire();
+            let second = second_profile.to_wire();
+            let (result, server) = tokio::join!(
+                check(&engine, &ip, target.port().into(), [&first, &second]),
+                timeout(STATUS_TIMEOUT + ATTEMPT_TIMEOUT * 2, fixture)
+            );
+            server.unwrap();
+            let result = result.unwrap();
+            assert_eq!(result.known_outcome(), ProbeOutcome::Unavailable);
+            assert_eq!(result.fresh_outcome(), ProbeOutcome::EnteredPlay);
+        }
+    }
 }

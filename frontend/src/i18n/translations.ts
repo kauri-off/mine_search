@@ -34,64 +34,26 @@ export interface Translations {
     cracked: string;
     copyAddress: string;
   };
-  advanced: {
-    title: string;
-    queue: string;
-    emptyQueue: string;
-    queueError: string;
-    refresh: string;
-    updatingQueue: string;
-    promote: string;
-    inQueue: string;
-    promoting: string;
-    promoted: string;
-    promoteError: string;
-    panelUnsupported: string;
-    selectTarget: string;
-    selectRunnable: string;
-    clearSelection: string;
-    runnable: string;
-    viewOnly: string;
-    runSelected: (count: number) => string;
-    running: string;
-    runFinished: string;
-    runPartial: string;
-    runUnavailable: string;
-    runBusy: string;
-    runError: string;
-    runUncertain: string;
-    runUnsent: string;
-    remove: string;
-    removing: string;
-    removeError: string;
-    developmentPort: string;
-    registerStand: string;
-    registering: string;
-    standError: string;
-    recentChecks: string;
-    noChecks: string;
-    checkedAt: string;
-    availability: string;
-    responded: string;
-    partiallyUnavailable: string;
-    unavailable: string;
-    knownProfile: string;
-    freshProfile: string;
+  advancedPing: {
+    action: string;
+    pending: string;
+    error: string;
+    permissionLevels: readonly [string, string, string, string, string];
+    permissionUnknown: string;
+    noCapableWorkers: string;
     vanilla: string;
-    vanillaCompatible: string;
     whitelist: string;
-    possibleWhitelist: string;
-    freshEntered: string;
+    differentProfileOutcomes: string;
+    secondProfileEntered: string;
     unknown: string;
     outcomes: Record<AdvancedLoginOutcome, string>;
-    serverPlayers: string;
-    manualRole: string;
-    observedPermission: string;
-    manualPermission: string;
-    effectivePermission: string;
-    noOverride: string;
-    savingPlayer: string;
-    permissionLevels: readonly [string, string, string, string, string];
+  };
+  permissionRefresh: {
+    action: string;
+    rowActions: string;
+    error: string;
+    incomplete: string;
+    noCapableWorkers: string;
   };
   toolbar: {
     copyLink: string;
@@ -111,7 +73,6 @@ export interface Translations {
     pingCancel: string;
     updateError: string;
     deleteError: string;
-    playerUpdateError: string;
     playerDeleteError: string;
     loadError: string;
     historyError: string;
@@ -195,14 +156,6 @@ export interface Translations {
       Password: string;
       Modded: string;
       Broken: string;
-    };
-  };
-  playerStatus: {
-    label: string;
-    values: {
-      None: string;
-      Regular: string;
-      Admin: string;
     };
   };
   workerSelect: {
@@ -296,7 +249,7 @@ export interface Translations {
   playersTable: {
     title: string;
     name: string;
-    status: string;
+    permissionLevel: string;
     empty: string;
     deletePlayer: string;
     deleteConfirm: string;
@@ -336,7 +289,7 @@ export interface Translations {
   players: {
     title: string;
     searchPlaceholder: string;
-    statusAll: string;
+    permissionAll: string;
     licensed: string;
     cracked: string;
     licenseAll: string;

@@ -4,7 +4,6 @@ import { SearchX } from "lucide-react";
 import type { ServerInfoResponse } from "@/types";
 import { useTranslation } from "@/i18n";
 import { ErrorState, Spinner } from "@/components";
-import { useAdvancedMembership } from "@/hooks/useAdvancedQueue";
 import { useColumns } from "@/hooks/useColumns";
 import type { Density } from "@/hooks/useDensity";
 import { cn } from "@/cn";
@@ -55,7 +54,6 @@ const VirtualGrid = ({
   onEndReached,
 }: VirtualGridProps) => {
   const { t } = useTranslation();
-  const membership = useAdvancedMembership();
   const scrollRef = useRef<HTMLDivElement>(null);
   const cols = useColumns();
   const rowCount = Math.ceil(servers.length / cols);
@@ -109,7 +107,7 @@ const VirtualGrid = ({
               }}
             >
               {servers.slice(start, start + cols).map((server) => (
-                <ServerCard key={server.id} server={server} density={density} membership={membership(server.id)} />
+                <ServerCard key={server.id} server={server} density={density} />
               ))}
             </div>
           );

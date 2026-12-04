@@ -10,13 +10,18 @@ use diesel::{prelude::*, sql_query};
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 use futures::poll;
 use proto::api::{
-    GetWorkerRequest, SetWorkerNameRequest, UpdateWorkerConfigRequest, api_client::ApiClient,
-    api_server::ApiServer,
+    AdvancedPingRequest, AdvancedWhitelistEvidence, GetWorkerRequest, OverwriteServerRequest,
+    PlayerListRequest, PlayerSearchRequest, PlayerStatus, RefreshProbePermissionsRequest,
+    ServerDeleteRequest, ServerInfoRequest, ServerSummaryRequest, SetWorkerNameRequest,
+    UpdateWorkerConfigRequest, api_client::ApiClient, api_server::ApiServer,
 };
 use proto::worker::{
-    Ack, Register, ScanResult, ServerCommand, ServerReport, SetName, WorkerConfig, WorkerMessage,
-    scan_result, server_command::Cmd, worker_control_client::WorkerControlClient,
-    worker_control_server::WorkerControlServer, worker_message::Kind,
+    ADVANCED_PROBE_VERSION, Ack, AdvancedProbeCompleted, AdvancedProbeOutcome, AdvancedProbeResult,
+    AdvancedProbeTask, ProbePermission, ProbePermissionsCompleted, ProbeProfileIdentity,
+    RefreshProbePermissionsTask, Register, ScanResult, ServerCommand, ServerReport, SetName,
+    WorkerConfig, WorkerMessage, advanced_probe_result, scan_result, server_command::Cmd,
+    worker_control_client::WorkerControlClient, worker_control_server::WorkerControlServer,
+    worker_message::Kind,
 };
 use tokio::{
     net::TcpListener,
@@ -26,11 +31,14 @@ use tokio::{
 };
 use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
 use tonic::{Code, Request, Streaming, transport::Server};
+use uuid::Uuid;
+use worker::probe_profiles::MinecraftProfile;
 
 use super::WorkerService;
 use crate::{
     auth,
     database::DatabaseWrapper,
+    events::ServerEventKind,
     registry::WorkerRegistry,
     schema::{player_count_snapshots, processed_results, servers},
     services::api::ApiService,
@@ -41,6 +49,15 @@ use crate::{
 const WORKER_ID: &str = "runtime-worker";
 const WORKER_TOKEN: &str = "synthetic-runtime-worker-token";
 const SERVER_IP: &str = "192.0.2.42";
+fn worker_registration(config: Option<WorkerConfig>, advanced_probe_version: u32) -> Register {
+    Register {
+        worker_id: WORKER_ID.into(),
+        config,
+        advanced_probe_version,
+        ..Default::default()
+    }
+}
+
 const PLAYERS_ONLINE: i32 = 73;
 const PLAYERS_MAX: i32 = 100;
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -74,7 +91,6 @@ impl Runtime {
             registry: Arc::new(WorkerRegistry::new(db.clone())),
             db,
             events: Default::default(),
-            advanced: Default::default(),
         });
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
             .await
@@ -248,6 +264,7 @@ impl Session {
             worker_id: WORKER_ID.into(),
             name: name.map(str::to_owned),
             config: Some(config),
+            ..Default::default()
         }))
         .await;
     }
@@ -408,7 +425,7 @@ async fn runtime_blank_result_ids_are_dropped_without_closing_session() {
     let server_id = runtime.stored_result(valid_id).await.assert_committed();
     assert!(!runtime.stored_result("").await.claimed);
     assert!(!runtime.stored_result(blank_id).await.claimed);
-    assert_eq!(events.try_recv(), Ok(server_id));
+    assert_eq!(events.try_recv().unwrap().server_id, server_id);
     assert_eq!(events.try_recv(), Err(TryRecvError::Empty));
 }
 
@@ -431,7 +448,8 @@ async fn runtime_lost_ack_replays_once() {
         .await
         .unwrap();
     let original = runtime.stored_result(result_id).await;
-    assert_eq!(event, original.assert_committed());
+    assert_eq!(event.server_id, original.assert_committed());
+    assert_eq!(event.kind, ServerEventKind::Catalog);
 
     let mut replacement = runtime.session(None).await;
     replacement.result(result_id).await;
@@ -474,7 +492,7 @@ async fn runtime_failed_write_rolls_back_claim() {
     replacement.result(result_id).await;
     replacement.ack(result_id).await;
     let id = runtime.stored_result(result_id).await.assert_committed();
-    assert_eq!(events.try_recv(), Ok(id));
+    assert_eq!(events.try_recv().unwrap().server_id, id);
     replacement.finish().await;
 }
 
@@ -601,7 +619,7 @@ async fn runtime_reconnect_replays_the_concurrent_retune_after_commit() {
     };
     let (tx, mut rx) = mpsc::channel(2);
     let mut retune = pin!(registry.set_config(WORKER_ID, next.clone()));
-    let mut reconnect = pin!(registry.register(WORKER_ID.into(), None, original.clone(), tx));
+    let mut reconnect = pin!(registry.register(worker_registration(Some(original.clone()), 0), tx));
     runtime
         .while_writes_blocked(async {
             assert!(poll!(&mut retune).is_pending());
@@ -705,8 +723,7 @@ async fn runtime_live_edits_follow_backpressured_replay_on_the_new_session() {
         cmd: Some(Cmd::Control(1)),
     };
     tx.try_send(Ok(queued.clone())).unwrap();
-    let mut reconnect =
-        pin!(registry.register(WORKER_ID.into(), None, WorkerConfig::default(), tx));
+    let mut reconnect = pin!(registry.register(worker_registration(None, 0), tx));
     assert!(poll!(&mut reconnect).is_pending());
     let mut rename = pin!(registry.set_name(WORKER_ID, None));
     assert!(poll!(&mut rename).is_pending());
@@ -745,7 +762,7 @@ async fn runtime_live_edits_follow_backpressured_replay_on_the_new_session() {
 
     let (tx, mut rx) = mpsc::channel(2);
     registry
-        .register(WORKER_ID.into(), None, WorkerConfig::default(), tx)
+        .register(worker_registration(None, 0), tx)
         .await
         .unwrap();
     assert_eq!(
@@ -811,4 +828,563 @@ async fn runtime_failed_storage_does_not_publish_edits_or_replay_bootstrap() {
         Some("Recovered local name")
     );
     replacement.finish().await;
+}
+
+async fn advanced_target(runtime: &Runtime, ip: &str, port: i32) -> i32 {
+    let report = ServerReport {
+        ip: ip.into(),
+        port,
+        description_json: "{}".into(),
+        protocol: 767,
+        version_name: "Synthetic status version".into(),
+        loader_evidence: Some(proto::worker::LoaderEvidence::Advertised as i32),
+        player_names: vec!["MineSearchKnown".into()],
+        ..Default::default()
+    };
+    crate::persistence::persist_discovered(
+        &runtime.state.db,
+        report,
+        &uuid::Uuid::new_v4().to_string(),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+}
+
+fn advanced_request(server_id: i32, worker_id: &str) -> Request<AdvancedPingRequest> {
+    api_request(AdvancedPingRequest {
+        server_id,
+        worker_id: worker_id.into(),
+    })
+}
+
+fn permissions_request(
+    server_id: i32,
+    worker_id: &str,
+    address_revision: i64,
+    names: &[&str],
+) -> Request<RefreshProbePermissionsRequest> {
+    api_request(RefreshProbePermissionsRequest {
+        server_id,
+        worker_id: worker_id.into(),
+        address_revision,
+        names: names.iter().map(|name| (*name).into()).collect(),
+    })
+}
+
+impl Session {
+    async fn register_advanced(&mut self, worker_id: &str) {
+        self.register_probe_worker(worker_id, false).await;
+    }
+
+    async fn register_probe_worker(&mut self, worker_id: &str, supports_permission_refresh: bool) {
+        self.send(Kind::Register(Register {
+            worker_id: worker_id.into(),
+            advanced_probe_version: ADVANCED_PROBE_VERSION,
+            supports_permission_refresh,
+            ..Default::default()
+        }))
+        .await;
+        assert!(matches!(self.command().await, Cmd::SetConfig(_)));
+    }
+
+    async fn reply_to_probe(&mut self, result: advanced_probe_result::Result) -> AdvancedProbeTask {
+        let task = self.advanced_task().await;
+        self.advanced_reply(task.request_id.clone(), result).await;
+        task
+    }
+
+    async fn advanced_task(&mut self) -> AdvancedProbeTask {
+        let Cmd::AdvancedProbe(task) = self.command().await else {
+            panic!("expected Advanced probe command");
+        };
+        task
+    }
+
+    async fn permissions_task(&mut self) -> RefreshProbePermissionsTask {
+        let Cmd::RefreshProbePermissions(task) = self.command().await else {
+            panic!("expected permission refresh command");
+        };
+        task
+    }
+
+    async fn reply_to_permissions(
+        &mut self,
+        observations: Vec<ProbePermission>,
+    ) -> RefreshProbePermissionsTask {
+        let task = self.permissions_task().await;
+        self.advanced_reply(task.request_id.clone(), permissions_result(observations))
+            .await;
+        task
+    }
+
+    async fn advanced_reply(&self, request_id: String, result: advanced_probe_result::Result) {
+        self.send(Kind::AdvancedResult(AdvancedProbeResult {
+            request_id,
+            result: Some(result),
+        }))
+        .await;
+    }
+}
+
+fn permissions_result(observations: Vec<ProbePermission>) -> advanced_probe_result::Result {
+    advanced_probe_result::Result::Permissions(ProbePermissionsCompleted { observations })
+}
+
+fn probe(
+    known: AdvancedProbeOutcome,
+    fresh: AdvancedProbeOutcome,
+) -> advanced_probe_result::Result {
+    advanced_probe_result::Result::Completed(AdvancedProbeCompleted {
+        protocol: Some(765),
+        version_name: Some("Synthetic Advanced version".into()),
+        known_outcome: known as i32,
+        fresh_outcome: fresh as i32,
+    })
+}
+
+fn permission(profile: ProbeProfileIdentity, level: u32) -> ProbePermission {
+    ProbePermission {
+        profile: Some(profile),
+        permission_level: Some(level),
+    }
+}
+
+fn permission_test_profiles() -> [MinecraftProfile; 2] {
+    [
+        MinecraftProfile::new(
+            "MineSearchKnown",
+            Uuid::from_u128(0x1553e2f8_8d66_3c59_9297_b9c9b45c8d06),
+        ),
+        MinecraftProfile::new(
+            "MineSearchFresh",
+            Uuid::from_u128(0x31ac7755_b384_3286_84f4_524147335052),
+        ),
+    ]
+}
+
+fn completed_probe() -> advanced_probe_result::Result {
+    probe(
+        AdvancedProbeOutcome::EnteredPlay,
+        AdvancedProbeOutcome::Refused,
+    )
+}
+
+#[tokio::test]
+async fn advanced_ping_ignores_stale_sessions_address_changes_and_deletions() {
+    let runtime = Runtime::start().await;
+    let mut api = ApiClient::connect(runtime.endpoint.clone()).await.unwrap();
+    let mut editor = api.clone();
+    let id = advanced_target(&runtime, "192.0.1.2", 25565).await;
+    let mut old = runtime.open_session().await;
+    old.register_advanced(WORKER_ID).await;
+    let mut worker = runtime.open_session().await;
+    let (run, stale_task) = tokio::join!(
+        api.ping_server_advanced(advanced_request(id, WORKER_ID)),
+        async {
+            let task = old.advanced_task().await;
+            worker.register_advanced(WORKER_ID).await;
+            old.advanced_reply(task.request_id.clone(), completed_probe())
+                .await;
+            task
+        }
+    );
+    assert_eq!(run.unwrap_err().code(), Code::Unavailable);
+
+    let (run, ()) = tokio::join!(
+        api.ping_server_advanced(advanced_request(id, WORKER_ID)),
+        async {
+            let task = worker.advanced_task().await;
+            worker
+                .advanced_reply(stale_task.request_id, completed_probe())
+                .await;
+            old.advanced_reply(task.request_id.clone(), completed_probe())
+                .await;
+            for port in [25568, 25565] {
+                editor
+                    .overwrite_server(api_request(OverwriteServerRequest {
+                        server_id: id,
+                        port: Some(port),
+                        ..Default::default()
+                    }))
+                    .await
+                    .unwrap();
+            }
+            worker
+                .advanced_reply(task.request_id, completed_probe())
+                .await;
+        }
+    );
+    assert_eq!(run.unwrap_err().code(), Code::Aborted);
+    let summary = api
+        .get_server_summary(api_request(ServerSummaryRequest { server_id: id }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(summary.advanced_ping.is_none());
+
+    let (run, ()) = tokio::join!(
+        api.ping_server_advanced(advanced_request(id, WORKER_ID)),
+        async {
+            let task = worker.advanced_task().await;
+            editor
+                .delete_server(api_request(ServerDeleteRequest { id }))
+                .await
+                .unwrap();
+            let replacement = advanced_target(&runtime, "192.0.1.2", 25565).await;
+            assert_ne!(replacement, id);
+            worker
+                .advanced_reply(task.request_id, completed_probe())
+                .await;
+        }
+    );
+    assert_eq!(run.unwrap_err().code(), Code::Aborted);
+    let mut conn = runtime.state.db.conn().await.unwrap();
+    use crate::schema::{server_probe_checks, server_probe_profiles};
+    assert_eq!(
+        server_probe_checks::table
+            .count()
+            .get_result::<i64>(&mut conn)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        server_probe_profiles::table
+            .count()
+            .get_result::<i64>(&mut conn)
+            .await
+            .unwrap(),
+        0
+    );
+
+    let replacement = advanced_target(&runtime, "192.0.1.2", 25566).await;
+    worker.finish().await;
+    assert_eq!(
+        api.ping_server_advanced(advanced_request(replacement, WORKER_ID))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::Unavailable
+    );
+}
+
+#[tokio::test]
+async fn advanced_pings_on_separate_workers_can_overlap_without_late_results_superseding_newer_evidence()
+ {
+    let runtime = Runtime::start().await;
+    let mut first_api = ApiClient::connect(runtime.endpoint.clone()).await.unwrap();
+    let mut second_api = first_api.clone();
+    let id = advanced_target(&runtime, "192.0.1.2", 25565).await;
+    let mut first_worker = runtime.open_session().await;
+    first_worker.register_advanced(WORKER_ID).await;
+    let second_worker_id = "parallel-worker";
+    let mut second_worker = runtime.open_session().await;
+    second_worker.register_advanced(second_worker_id).await;
+    let first_run = first_api.ping_server_advanced(advanced_request(id, WORKER_ID));
+    let second_run = async {
+        let first = first_worker.advanced_task().await;
+        assert_eq!(
+            second_api
+                .ping_server_advanced(advanced_request(id, WORKER_ID))
+                .await
+                .unwrap_err()
+                .code(),
+            Code::ResourceExhausted,
+        );
+        let newer = probe(
+            AdvancedProbeOutcome::EnteredPlay,
+            AdvancedProbeOutcome::EnteredPlay,
+        );
+        let (run, second) = tokio::join!(
+            second_api.ping_server_advanced(advanced_request(id, second_worker_id)),
+            second_worker.reply_to_probe(newer),
+        );
+        run.unwrap();
+        assert_ne!(first.request_id, second.request_id);
+        first_worker
+            .advanced_reply(first.request_id, completed_probe())
+            .await;
+    };
+    let (run, ()) = tokio::join!(first_run, second_run);
+    run.unwrap();
+    let summary = first_api
+        .get_server_summary(api_request(ServerSummaryRequest { server_id: id }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        summary.advanced_ping.unwrap().whitelist_evidence(),
+        AdvancedWhitelistEvidence::FreshProfileEntered
+    );
+}
+
+#[tokio::test]
+async fn permission_refresh_persists_observed_levels_and_preserves_advanced_evidence() {
+    let runtime = Runtime::start().await;
+    let mut api = ApiClient::connect(runtime.endpoint.clone()).await.unwrap();
+    let id = advanced_target(&runtime, "192.168.1.2", 25565).await;
+    let mut legacy = runtime.open_session().await;
+    legacy.register_advanced("legacy").await;
+    let mut worker = runtime.open_session().await;
+    worker.register_probe_worker(WORKER_ID, true).await;
+    for (worker_id, supports_permissions) in [("legacy", false), (WORKER_ID, true)] {
+        let info = api
+            .get_worker(api_request(GetWorkerRequest {
+                worker_id: worker_id.into(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(info.supports_advanced_checks);
+        assert_eq!(info.supports_permission_refresh, supports_permissions);
+    }
+    let legacy_request = permissions_request(id, "legacy", 0, &["MineSearchKnown"]);
+    assert_eq!(
+        api.refresh_probe_permissions(legacy_request)
+            .await
+            .unwrap_err()
+            .code(),
+        Code::FailedPrecondition
+    );
+    assert!(
+        timeout(Duration::from_millis(50), legacy.incoming.message())
+            .await
+            .is_err()
+    );
+
+    let prior = completed_probe();
+    let (run, _) = tokio::join!(
+        api.ping_server_advanced(advanced_request(id, "legacy")),
+        legacy.reply_to_probe(prior),
+    );
+    run.unwrap();
+    let mut summary = api
+        .get_server_summary(api_request(ServerSummaryRequest { server_id: id }))
+        .await
+        .unwrap()
+        .into_inner();
+    let before = api
+        .list_players(api_request(PlayerListRequest { server_id: id }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(before.players[0].name, "MineSearchKnown");
+    assert_eq!(before.players[0].status(), PlayerStatus::None);
+    let mut events = runtime.state.events.subscribe();
+    let mut stream = api
+        .stream_server_info(api_request(ServerInfoRequest { server_id: id }))
+        .await
+        .unwrap()
+        .into_inner();
+    let initial = bounded("initial details", stream.message())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let selected = ["MineSearchKnown"];
+    let [known_identity, fresh_identity] =
+        permission_test_profiles().map(|profile| profile.to_wire());
+    let (run, task) = tokio::join!(
+        api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &selected)),
+        worker.reply_to_permissions(vec![permission(known_identity.clone(), 0)]),
+    );
+    let result = run.unwrap().into_inner();
+    assert_eq!(task.profiles, std::slice::from_ref(&known_identity));
+    assert_eq!((task.ip.as_str(), task.port), ("192.168.1.2", 25565));
+    assert_eq!(
+        (result.attempted_profiles, result.observed_profiles),
+        (1, 1)
+    );
+    assert_eq!(
+        events.try_recv().unwrap().kind,
+        ServerEventKind::ProbePermissions
+    );
+    let mut update = bounded("permission details refresh", stream.message())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(update.probe_permissions_update);
+    update.probe_permissions_update = false;
+    assert_eq!(update, initial);
+
+    let with_zero = api
+        .list_players(api_request(PlayerListRequest { server_id: id }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(with_zero.players[0].id, before.players[0].id);
+    assert_eq!(with_zero.players[0].permission_level, Some(0));
+    assert_eq!(with_zero.probe_profiles.len(), 1);
+    assert_eq!(with_zero.probe_profiles[0].permission_level, Some(0));
+
+    use crate::schema::players;
+    let mut conn = runtime.state.db.conn().await.unwrap();
+    diesel::insert_into(players::table)
+        .values((
+            players::server_id.eq(id),
+            players::name.eq("MineSearchFresh"),
+            players::last_seen_at.eq(0),
+        ))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    drop(conn);
+    summary.known_players += 1;
+
+    let both = ["MineSearchKnown", "MineSearchFresh"];
+    let (run, _) = tokio::join!(
+        api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &both)),
+        worker.reply_to_permissions(vec![permission(fresh_identity, 2)]),
+    );
+    let result = run.unwrap().into_inner();
+    assert_eq!(
+        (result.attempted_profiles, result.observed_profiles),
+        (2, 1)
+    );
+    let roster = api
+        .list_players(api_request(PlayerListRequest { server_id: id }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(roster.players.len(), 2);
+    for (name, level) in [("MineSearchKnown", Some(0)), ("MineSearchFresh", Some(2))] {
+        assert_eq!(
+            roster
+                .players
+                .iter()
+                .find(|player| player.name == name)
+                .unwrap()
+                .permission_level,
+            level
+        );
+    }
+    let search = api
+        .search_players(api_request(PlayerSearchRequest {
+            permission_level: Some(0),
+            ..Default::default()
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(search.players.len(), 1);
+    assert_eq!(
+        (
+            search.players[0].server_id,
+            search.players[0].permission_level
+        ),
+        (id, Some(0))
+    );
+    assert_eq!(roster.probe_profiles.len(), 2);
+    assert_eq!(roster.probe_profiles[0].permission_level, Some(2));
+    assert_eq!(roster.probe_profiles[1], with_zero.probe_profiles[0]);
+
+    assert_eq!(
+        api.get_server_summary(api_request(ServerSummaryRequest { server_id: id }))
+            .await
+            .unwrap()
+            .into_inner(),
+        summary
+    );
+    let mut conn = runtime.state.db.conn().await.unwrap();
+    assert_eq!(
+        crate::schema::server_probe_checks::table
+            .count()
+            .get_result::<i64>(&mut conn)
+            .await
+            .unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn permission_refresh_ignores_stale_revisions_and_late_results() {
+    let runtime = Runtime::start().await;
+    let mut api = ApiClient::connect(runtime.endpoint.clone()).await.unwrap();
+    let mut editor = api.clone();
+    let id = advanced_target(&runtime, "192.0.1.2", 25565).await;
+    let mut first = runtime.open_session().await;
+    first.register_probe_worker(WORKER_ID, true).await;
+    let mut second = runtime.open_session().await;
+    second.register_probe_worker("second", true).await;
+    let known = ["MineSearchKnown"];
+    let [known_profile, _] = permission_test_profiles();
+    let level = |level| vec![permission(known_profile.to_wire(), level)];
+
+    let (run, ()) = tokio::join!(
+        api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &known)),
+        async {
+            let task = first.permissions_task().await;
+            assert_eq!(
+                editor
+                    .ping_server_advanced(advanced_request(id, WORKER_ID))
+                    .await
+                    .unwrap_err()
+                    .code(),
+                Code::ResourceExhausted
+            );
+            let (newer, _) = tokio::join!(
+                editor.refresh_probe_permissions(permissions_request(id, "second", 0, &known)),
+                second.reply_to_permissions(level(4)),
+            );
+            newer.unwrap();
+            first
+                .advanced_reply(task.request_id, permissions_result(level(2)))
+                .await;
+        },
+    );
+    run.unwrap();
+    let roster = api
+        .list_players(api_request(PlayerListRequest { server_id: id }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(roster.probe_profiles[0].permission_level, Some(4));
+
+    let (run, ()) = tokio::join!(
+        api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &known)),
+        async {
+            let task = first.permissions_task().await;
+            for port in [25568, 25565] {
+                editor
+                    .overwrite_server(api_request(OverwriteServerRequest {
+                        server_id: id,
+                        port: Some(port),
+                        ..Default::default()
+                    }))
+                    .await
+                    .unwrap();
+            }
+            first
+                .advanced_reply(task.request_id, permissions_result(level(0)))
+                .await;
+        },
+    );
+    assert_eq!(run.unwrap_err().code(), Code::Aborted);
+    assert_eq!(
+        api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &known))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::Aborted
+    );
+    assert!(
+        timeout(Duration::from_millis(50), first.incoming.message())
+            .await
+            .is_err()
+    );
+    let roster = api
+        .list_players(api_request(PlayerListRequest { server_id: id }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(roster.probe_profiles.is_empty());
+    assert!(
+        api.get_server_summary(api_request(ServerSummaryRequest { server_id: id }))
+            .await
+            .unwrap()
+            .into_inner()
+            .advanced_ping
+            .is_none()
+    );
 }

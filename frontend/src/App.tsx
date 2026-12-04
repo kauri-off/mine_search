@@ -14,7 +14,6 @@ const ServerDetail = lazy(() => import("./pages/ServerDetail").then((m) => ({ de
 const Stats = lazy(() => import("./pages/Stats").then((m) => ({ default: m.Stats })));
 const Players = lazy(() => import("./pages/Players").then((m) => ({ default: m.Players })));
 const Workers = lazy(() => import("./pages/Workers").then((m) => ({ default: m.Workers })));
-const Advanced = lazy(() => import("./pages/Advanced").then((m) => ({ default: m.Advanced })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -55,7 +54,6 @@ const ShellRoutes = () => {
             <Route path="/stats" element={<Stats />} />
             <Route path="/players" element={<Players />} />
             <Route path="/workers" element={<Workers />} />
-            <Route path="/advanced" element={<Advanced />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>

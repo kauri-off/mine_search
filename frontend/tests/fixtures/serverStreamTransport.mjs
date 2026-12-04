@@ -9,6 +9,7 @@ export const first = {
   id: 1,
   ip: "192.0.2.1",
   port: 25565,
+  address_revision: 0n,
   online: 2,
   max: 10,
   version_name: "1.21",
@@ -56,22 +57,17 @@ async function unexpectedMutation() {
   assert.fail("unexpected mutation");
 }
 
-export const advancedApi = {
-  list: async () => ({ entries: [], developmentPorts: [] }),
-  promote: unexpectedMutation,
-  listPlayers: async () => [],
-  setPermission: unexpectedMutation,
-};
-
 export const serverApi = {
   fetchServerInfo: async (serverId) => [first, second].find((server) => server.id === serverId),
   fetchServerSnapshots: async () => [],
   fetchServerSummary: async (id) => id === first.id ? firstSummary : emptySummary,
-  fetchPlayerList: async () => [],
-  updatePlayer: unexpectedMutation,
+  fetchPlayerList: async () => ({ players: [] }),
+  updateServer: unexpectedMutation,
   deletePlayer: unexpectedMutation,
   deleteServer: unexpectedMutation,
   pingServer: unexpectedMutation,
+  pingServerAdvanced: unexpectedMutation,
+  refreshProbePermissions: unexpectedMutation,
   streamServerInfo(serverId, signal) {
     let read;
 

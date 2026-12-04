@@ -3,9 +3,7 @@ import { Pencil } from "lucide-react";
 import { cn } from "@/cn";
 import type { ServerInfoResponse, OverwriteServerRequest, JoinStatus } from "@/types";
 import { CopyButton, ToggleButton, StatusBlock } from "@/components";
-import { PromoteToAdvanced } from "@/components/advanced/PromoteToAdvanced";
 import { ServerFavicon } from "@/components/ServerFavicon";
-import { useAdvancedMembership } from "@/hooks/useAdvancedQueue";
 import type { ServerFlagField } from "@/constants/serverDetail";
 import { JOIN_STATUSES, JOIN_STATUS_COLOR } from "@/constants/serverDetail";
 import { useTranslation } from "@/i18n";
@@ -36,6 +34,7 @@ function InfoRow({ label, children }: { label: string; children: React.ReactNode
 interface ServerInfoCardProps {
   server: ServerInfoResponse;
   isPinging: boolean;
+  isAdvancedPinging: boolean;
   isDeletePending: boolean;
   isEditing: boolean;
   isEditPending: boolean;
@@ -43,6 +42,7 @@ interface ServerInfoCardProps {
   onFlagToggle: (field: ServerFlagField) => void;
   onJoinStatusChange: (status: JoinStatus) => void;
   onPing: (workerId: string, withConnection: boolean) => void;
+  onAdvancedPing: (workerId: string) => void;
   onDeleteConfirm: () => void;
   onEditStart: () => void;
   onEditSave: (data: OverwriteServerRequest) => void;
@@ -52,6 +52,7 @@ interface ServerInfoCardProps {
 export const ServerInfoCard = ({
   server,
   isPinging,
+  isAdvancedPinging,
   isDeletePending,
   isEditing,
   isEditPending,
@@ -59,13 +60,13 @@ export const ServerInfoCard = ({
   onFlagToggle,
   onJoinStatusChange,
   onPing,
+  onAdvancedPing,
   onDeleteConfirm,
   onEditStart,
   onEditSave,
   onEditCancel,
 }: ServerInfoCardProps) => {
   const { t } = useTranslation();
-  const membership = useAdvancedMembership();
   const address = formatAddress(server.ip, server.port);
   const loader = loaderHint(server);
 
@@ -90,7 +91,6 @@ export const ServerInfoCard = ({
             {server.was_online ? t.serverInfo.statusOnline : t.serverInfo.statusOffline}
           </span>
         </div>
-        <PromoteToAdvanced serverId={server.id} address={address} membership={membership(server.id)} />
         {!isEditing && (
           <button
             type="button"
@@ -122,12 +122,9 @@ export const ServerInfoCard = ({
               </InfoRow>
               <InfoRow label={t.serverInfo.loaderEvidence}>
                 <span className={loader === "loaderNone" ? "text-faint" : "text-purple-400"}>
-                  {t.card[loader]}
-                </span>
-              </InfoRow>
-              <InfoRow label={t.serverInfo.modsRequired}>
-                <span className={server.requires_mods ? "text-purple-400" : "text-faint"}>
-                  {server.requires_mods ? t.serverInfo.yes : t.serverInfo.no}
+                  {loader === "loaderNone" && server.loader_evidence === undefined
+                    ? t.common.notAvailable
+                    : t.card[loader]}
                 </span>
               </InfoRow>
               <InfoRow label={t.serverInfo.lastSeen}>
@@ -166,7 +163,13 @@ export const ServerInfoCard = ({
           </div>
 
           <div className="border-t border-border pt-3">
-            <PingControl isPinging={isPinging} onPing={onPing} />
+            <PingControl
+              key={`${address}/${server.address_revision}`}
+              isPinging={isPinging}
+              isAdvancedPinging={isAdvancedPinging}
+              onPing={onPing}
+              onAdvancedPing={onAdvancedPing}
+            />
           </div>
           <div className="border-t border-border pt-3">
             <DeleteControl ip={address} isPending={isDeletePending} onConfirm={onDeleteConfirm} />

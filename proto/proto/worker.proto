@@ -42,6 +42,7 @@ message WorkerMessage {
     Register register = 1;
     Heartbeat heartbeat = 2;
     ScanResult result = 3;
+    AdvancedProbeResult advanced_result = 4;
   }
 }
 
@@ -49,6 +50,8 @@ message Register {
   string worker_id = 1;
   optional string name = 2;
   WorkerConfig config = 3;
+  uint32 advanced_probe_version = 4;
+  bool supports_permission_refresh = 5;
 }
 
 message Heartbeat {
@@ -116,6 +119,8 @@ message ServerCommand {
     Control control = 4;
     SetName set_name = 5;
     Ack ack = 6;
+    AdvancedProbeTask advanced_probe = 7;
+    RefreshProbePermissionsTask refresh_probe_permissions = 8;
   }
 }
 
@@ -136,6 +141,76 @@ message PingTask {
 message ScanTask {
   string ip = 1;
   int32 port = 2;
+}
+
+message AdvancedProbeTask {
+  string request_id = 1;
+  string ip = 2;
+  int32 port = 3;
+  reserved 4, 5;
+  reserved "profiles";
+  ProbeProfileIdentity known_profile = 6;
+  ProbeProfileIdentity fresh_profile = 7;
+}
+
+message RefreshProbePermissionsTask {
+  reserved 1, 2;
+  reserved "target", "names";
+  string request_id = 3;
+  string ip = 4;
+  int32 port = 5;
+  repeated ProbeProfileIdentity profiles = 6;
+}
+
+message AdvancedProbeResult {
+  string request_id = 1;
+  oneof result {
+    AdvancedProbeCompleted completed = 2;
+    AdvancedProbeFailure failure = 3;
+    ProbePermissionsCompleted permissions = 4;
+  }
+}
+
+message AdvancedProbeCompleted {
+  optional string version_name = 1;
+  optional int32 protocol = 2;
+  reserved 3, 4, 5;
+  reserved "known_profile", "fresh_profile", "attempts";
+  AdvancedProbeOutcome known_outcome = 6;
+  AdvancedProbeOutcome fresh_outcome = 7;
+}
+
+message ProbePermissionsCompleted {
+  reserved 1, 2, 3;
+  reserved "known_profile", "fresh_profile", "attempts";
+  repeated ProbePermission observations = 4;
+}
+
+message ProbePermission {
+  ProbeProfileIdentity profile = 1;
+  optional uint32 permission_level = 2;
+}
+
+message ProbeProfileIdentity {
+  string nick = 1;
+  bytes uuid = 2;
+}
+
+enum AdvancedProbeOutcome {
+  ADVANCED_PROBE_OUTCOME_UNSPECIFIED = 0;
+  ADVANCED_PROBE_OUTCOME_ENTERED_PLAY = 1;
+  ADVANCED_PROBE_OUTCOME_REFUSED = 2;
+  ADVANCED_PROBE_OUTCOME_AUTHENTICATION_REQUIRED = 3;
+  ADVANCED_PROBE_OUTCOME_PROFILE_ONLY = 4;
+  ADVANCED_PROBE_OUTCOME_UNAVAILABLE = 5;
+  ADVANCED_PROBE_OUTCOME_UNSUPPORTED = 6;
+}
+
+enum AdvancedProbeFailure {
+  ADVANCED_PROBE_FAILURE_UNSPECIFIED = 0;
+  ADVANCED_PROBE_FAILURE_TARGET_REJECTED = 1;
+  ADVANCED_PROBE_FAILURE_BUSY = 2;
+  ADVANCED_PROBE_FAILURE_WORKER_ERROR = 3;
 }
 
 enum Control {

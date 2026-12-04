@@ -61,5 +61,6 @@ test("the shell links to operator update instructions", { timeout: 5000 }, async
   const link = [...document.querySelectorAll("a")].find((item) => item.textContent.trim() === "Update instructions");
   assert.equal(link?.href, "https://github.com/kauri-off/mine_search#updates-and-maintenance");
   assert.doesNotMatch(document.body.textContent, /Update stack/);
+  assert.equal(document.querySelector('nav a[href="/advanced"]'), null);
   await act(async () => root.unmount());
 });

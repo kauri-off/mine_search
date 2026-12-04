@@ -4,7 +4,7 @@
 
 import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
-import type { Control, LoaderEvidence, WorkerConfig, WorkerMetrics } from "./worker_pb";
+import type { Control, LoaderEvidence, ProbePermission, WorkerConfig, WorkerMetrics } from "./worker_pb";
 import { file_worker } from "./worker_pb";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file api.proto.
  */
 export const file_api: GenFile = /*@__PURE__*/
-  fileDesc("CglhcGkucHJvdG8SA2FwaSIHCgVFbXB0eSIgCgxMb2dpblJlcXVlc3QSEAoIcGFzc3dvcmQYASABKAkiHgoNTG9naW5SZXNwb25zZRINCgV0b2tlbhgBIAEoCSItCgtWZXJzaW9uU3RhdBIPCgd2ZXJzaW9uGAEgASgJEg0KBWNvdW50GAIgASgDItgCCg1TdGF0c1Jlc3BvbnNlEhUKDXRvdGFsX3NlcnZlcnMYASABKAMSFwoPY3JhY2tlZF9zZXJ2ZXJzGAIgASgDEhYKDm9ubGluZV9zZXJ2ZXJzGAMgASgDEhcKD2NyYXNoZWRfc2VydmVycxgEIAEoAxIcChRtb2RfcmVxdWlyZWRfc2VydmVycxgFIAEoAxIZChFzcG9vZmFibGVfc2VydmVycxgGIAEoAxIVCg10b3RhbF9wbGF5ZXJzGAcgASgDEhUKDWFkbWluX3BsYXllcnMYCCABKAMSFQoIYXZnX3BpbmcYCSABKAFIAIgBARIuChR2ZXJzaW9uX2Rpc3RyaWJ1dGlvbhgKIAMoCzIQLmFwaS5WZXJzaW9uU3RhdBISCgpkYl9zaXplX21iGAsgASgBEhcKD2Zhdmljb25fc2l6ZV9tYhgMIAEoAUILCglfYXZnX3Bpbmci8gQKEVNlcnZlckxpc3RSZXF1ZXN0Eg0KBWxpbWl0GAEgASgDEhYKCW9mZnNldF9pZBgCIAEoBUgAiAEBEhUKCGxpY2Vuc2VkGAMgASgISAGIAQESFAoHY2hlY2tlZBgEIAEoCEgCiAEBEikKC2pvaW5fc3RhdHVzGAUgASgOMg8uYXBpLkpvaW5TdGF0dXNIA4gBARIUCgdjcmFzaGVkGAYgASgISASIAQESGAoLaGFzX3BsYXllcnMYByABKAhIBYgBARITCgZvbmxpbmUYCCABKAhIBogBARIaCg1yZXF1aXJlc19tb2RzGAkgASgISAeIAQESHQoQaGFzX25vbmVfcGxheWVycxgKIAEoCEgIiAEBEhIKBXF1ZXJ5GAsgASgJSAmIAQESIgoEc29ydBgMIAEoDjIPLmFwaS5TZXJ2ZXJTb3J0SAqIAQESEwoGY3Vyc29yGA0gASgJSAuIAQESGAoLbWluX3BsYXllcnMYDiABKAVIDIgBARIVCghtYXhfcGluZxgPIAEoA0gNiAEBEhQKB3ZlcnNpb24YECABKAlIDogBAUIMCgpfb2Zmc2V0X2lkQgsKCV9saWNlbnNlZEIKCghfY2hlY2tlZEIOCgxfam9pbl9zdGF0dXNCCgoIX2NyYXNoZWRCDgoMX2hhc19wbGF5ZXJzQgkKB19vbmxpbmVCEAoOX3JlcXVpcmVzX21vZHNCEwoRX2hhc19ub25lX3BsYXllcnNCCAoGX3F1ZXJ5QgcKBV9zb3J0QgkKB19jdXJzb3JCDgoMX21pbl9wbGF5ZXJzQgsKCV9tYXhfcGluZ0IKCghfdmVyc2lvbiKFBAoKU2VydmVySW5mbxIKCgJpZBgBIAEoBRIKCgJpcBgCIAEoCRIOCgZvbmxpbmUYAyABKAUSCwoDbWF4GAQgASgFEhQKDHZlcnNpb25fbmFtZRgFIAEoCRIQCghwcm90b2NvbBgGIAEoBRIPCgdsaWNlbnNlGAcgASgIEiMKFmRpc2Nvbm5lY3RfcmVhc29uX2h0bWwYCCABKAlIAIgBARIPCgd1cGRhdGVkGAkgASgJEhgKEGRlc2NyaXB0aW9uX2h0bWwYCiABKAkSEgoKd2FzX29ubGluZRgLIAEoCBISCgppc19jaGVja2VkGAwgASgIEiQKC2pvaW5fc3RhdHVzGA0gASgOMg8uYXBpLkpvaW5TdGF0dXMSEgoKaXNfY3Jhc2hlZBgOIAEoCBIVCg1yZXF1aXJlc19tb2RzGA8gASgIEhQKB2Zhdmljb24YECABKAlIAYgBARIRCgRwaW5nGBEgASgDSAKIAQESDwoHY3JlYXRlZBgSIAEoCRIMCgRwb3J0GBMgASgFEjQKD2xvYWRlcl9ldmlkZW5jZRgUIAEoDjIWLndvcmtlci5Mb2FkZXJFdmlkZW5jZUgDiAEBQhkKF19kaXNjb25uZWN0X3JlYXNvbl9odG1sQgoKCF9mYXZpY29uQgcKBV9waW5nQhIKEF9sb2FkZXJfZXZpZGVuY2UiYAoSU2VydmVyTGlzdFJlc3BvbnNlEiAKB3NlcnZlcnMYASADKAsyDy5hcGkuU2VydmVySW5mbxIYCgtuZXh0X2N1cnNvchgCIAEoCUgAiAEBQg4KDF9uZXh0X2N1cnNvciIwChFTZXJ2ZXJJbmZvUmVxdWVzdBIRCglzZXJ2ZXJfaWQYAiABKAVKBAgBEAJSAmlwIjoKFlNlcnZlclNuYXBzaG90c1JlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgFEg0KBWxpbWl0GAIgASgDImUKDlNlcnZlclNuYXBzaG90EhEKCXNlcnZlcl9pZBgBIAEoBRIWCg5wbGF5ZXJzX29ubGluZRgCIAEoBRITCgtwbGF5ZXJzX21heBgDIAEoBRITCgtyZWNvcmRlZF9hdBgEIAEoCSJBChdTZXJ2ZXJTbmFwc2hvdHNSZXNwb25zZRImCglzbmFwc2hvdHMYASADKAsyEy5hcGkuU2VydmVyU25hcHNob3QiKQoUU2VydmVyU3VtbWFyeVJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgFIoACCg1TZXJ2ZXJTdW1tYXJ5EhEKCXNlcnZlcl9pZBgBIAEoBRISCgpmaXJzdF9zZWVuGAIgASgJEhMKC3BlYWtfb25saW5lGAMgASgFEhIKCmF2Z19vbmxpbmUYBCABKAESDwoHc2FtcGxlcxgFIAEoAxIcCg9maXJzdF9zYW1wbGVfYXQYBiABKAlIAIgBARIbCg5sYXN0X3NhbXBsZV9hdBgHIAEoCUgBiAEBEhUKDWtub3duX3BsYXllcnMYCCABKAMSFQoNYWRtaW5fcGxheWVycxgJIAEoA0ISChBfZmlyc3Rfc2FtcGxlX2F0QhEKD19sYXN0X3NhbXBsZV9hdCJjChRFeHBvcnRTZXJ2ZXJzUmVxdWVzdBInCgdmaWx0ZXJzGAEgASgLMhYuYXBpLlNlcnZlckxpc3RSZXF1ZXN0EhUKCG1heF9yb3dzGAIgASgDSACIAQFCCwoJX21heF9yb3dzIhoKC0V4cG9ydENodW5rEgsKA2NzdhgBIAEoCSLEAQoTVXBkYXRlU2VydmVyUmVxdWVzdBIRCglzZXJ2ZXJfaWQYBSABKAUSFwoKaXNfY2hlY2tlZBgCIAEoCEgAiAEBEikKC2pvaW5fc3RhdHVzGAMgASgOMg8uYXBpLkpvaW5TdGF0dXNIAYgBARIXCgppc19jcmFzaGVkGAQgASgISAKIAQFCDQoLX2lzX2NoZWNrZWRCDgoMX2pvaW5fc3RhdHVzQg0KC19pc19jcmFzaGVkSgQIARACUglzZXJ2ZXJfaXAi5AMKFk92ZXJ3cml0ZVNlcnZlclJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgFEhEKBHBvcnQYAiABKAVIAIgBARIZCgx2ZXJzaW9uX25hbWUYAyABKAlIAYgBARIVCghwcm90b2NvbBgEIAEoBUgCiAEBEhsKDmlzX29ubGluZV9tb2RlGAUgASgISAOIAQESGgoNcmVxdWlyZXNfbW9kcxgGIAEoCEgEiAEBEhYKCWlzX29ubGluZRgHIAEoCEgFiAEBEhEKBHBpbmcYCCABKANIBogBARIUCgdmYXZpY29uGAkgASgJSAeIAQESFwoKaXNfY2hlY2tlZBgKIAEoCEgIiAEBEikKC2pvaW5fc3RhdHVzGAsgASgOMg8uYXBpLkpvaW5TdGF0dXNICYgBARIXCgppc19jcmFzaGVkGAwgASgISAqIAQFCBwoFX3BvcnRCDwoNX3ZlcnNpb25fbmFtZUILCglfcHJvdG9jb2xCEQoPX2lzX29ubGluZV9tb2RlQhAKDl9yZXF1aXJlc19tb2RzQgwKCl9pc19vbmxpbmVCBwoFX3BpbmdCCgoIX2Zhdmljb25CDQoLX2lzX2NoZWNrZWRCDgoMX2pvaW5fc3RhdHVzQg0KC19pc19jcmFzaGVkIiEKE1NlcnZlckRlbGV0ZVJlcXVlc3QSCgoCaWQYASABKAUiUgoRUGluZ1NlcnZlclJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgFEhcKD3dpdGhfY29ubmVjdGlvbhgCIAEoCBIRCgl3b3JrZXJfaWQYAyABKAkiQAoOQWRkQWRkclJlcXVlc3QSDAoEYWRkchgBIAEoCRINCgVxdWljaxgCIAEoCBIRCgl3b3JrZXJfaWQYAyABKAkiTwoUQWRkVGFyZ2V0TGlzdFJlcXVlc3QSJAoHdGFyZ2V0cxgBIAMoCzITLmFwaS5BZGRBZGRyUmVxdWVzdBIRCgl3b3JrZXJfaWQYAiABKAkiTwoNQWR2YW5jZWRRdWV1ZRIjCgdlbnRyaWVzGAEgAygLMhIuYXBpLkFkdmFuY2VkRW50cnkSGQoRZGV2ZWxvcG1lbnRfcG9ydHMYAiADKA0ioQEKDUFkdmFuY2VkRW50cnkSEQoJc2VydmVyX2lkGAEgASgFEgoKAmlwGAIgASgJEgwKBHBvcnQYAyABKAUSFAoMdmVyc2lvbl9uYW1lGAQgASgJEg8KB2Nhbl9ydW4YBSABKAgSIgoGY2hlY2tzGAYgAygLMhIuYXBpLkFkdmFuY2VkQ2hlY2sSGAoQZGV2ZWxvcG1lbnRfb25seRgHIAEoCCLnAQoNQWR2YW5jZWRDaGVjaxISCgpjaGVja2VkX2F0GAEgASgJEhUKCHByb3RvY29sGAIgASgFSACIAQESMAoNa25vd25fcHJvZmlsZRgDIAEoDjIZLmFwaS5BZHZhbmNlZExvZ2luT3V0Y29tZRIwCg1mcmVzaF9wcm9maWxlGAQgASgOMhkuYXBpLkFkdmFuY2VkTG9naW5PdXRjb21lEjoKEndoaXRlbGlzdF9ldmlkZW5jZRgFIAEoDjIeLmFwaS5BZHZhbmNlZFdoaXRlbGlzdEV2aWRlbmNlQgsKCV9wcm90b2NvbCIqChVBZHZhbmNlZFNlcnZlclJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgFIiQKFEFkdmFuY2VkU3RhbmRSZXF1ZXN0EgwKBHBvcnQYASABKA0iKAoSQWR2YW5jZWRSdW5SZXF1ZXN0EhIKCnNlcnZlcl9pZHMYASADKAUiYwoTQWR2YW5jZWRSdW5SZXNwb25zZRIhCgVxdWV1ZRgBIAEoCzISLmFwaS5BZHZhbmNlZFF1ZXVlEikKCGZhaWx1cmVzGAIgAygLMhcuYXBpLkFkdmFuY2VkUnVuRmFpbHVyZSI4ChJBZHZhbmNlZFJ1bkZhaWx1cmUSEQoJc2VydmVyX2lkGAEgASgFEg8KB21lc3NhZ2UYAiABKAkiOgoSQWR2YW5jZWRQbGF5ZXJMaXN0EiQKB3BsYXllcnMYASADKAsyEy5hcGkuQWR2YW5jZWRQbGF5ZXIipwIKDkFkdmFuY2VkUGxheWVyEhsKBnBsYXllchgBIAEoCzILLmFwaS5QbGF5ZXISJAoXbWFudWFsX3Blcm1pc3Npb25fbGV2ZWwYAiABKA1IAIgBARImChlvYnNlcnZlZF9wZXJtaXNzaW9uX2xldmVsGAMgASgNSAGIAQESGAoLb2JzZXJ2ZWRfYXQYBCABKAlIAogBARInChplZmZlY3RpdmVfcGVybWlzc2lvbl9sZXZlbBgFIAEoDUgDiAEBQhoKGF9tYW51YWxfcGVybWlzc2lvbl9sZXZlbEIcChpfb2JzZXJ2ZWRfcGVybWlzc2lvbl9sZXZlbEIOCgxfb2JzZXJ2ZWRfYXRCHQobX2VmZmVjdGl2ZV9wZXJtaXNzaW9uX2xldmVsIoMBChlBZHZhbmNlZFBlcm1pc3Npb25SZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoBRIRCglwbGF5ZXJfaWQYAiABKAUSJAoXbWFudWFsX3Blcm1pc3Npb25fbGV2ZWwYAyABKA1IAIgBAUIaChhfbWFudWFsX3Blcm1pc3Npb25fbGV2ZWwiJgoRUGxheWVyTGlzdFJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgFIm4KBlBsYXllchIKCgJpZBgBIAEoBRIRCglzZXJ2ZXJfaWQYAiABKAUSDAoEbmFtZRgDIAEoCRIhCgZzdGF0dXMYBCABKA4yES5hcGkuUGxheWVyU3RhdHVzEhQKDGxhc3Rfc2Vlbl9hdBgFIAEoCSIyChJQbGF5ZXJMaXN0UmVzcG9uc2USHAoHcGxheWVycxgBIAMoCzILLmFwaS5QbGF5ZXIizwEKE1BsYXllclNlYXJjaFJlcXVlc3QSDQoFbGltaXQYASABKAMSFgoJb2Zmc2V0X2lkGAIgASgFSACIAQESGgoNbmFtZV9jb250YWlucxgDIAEoCUgBiAEBEiYKBnN0YXR1cxgEIAEoDjIRLmFwaS5QbGF5ZXJTdGF0dXNIAogBARIVCghsaWNlbnNlZBgFIAEoCEgDiAEBQgwKCl9vZmZzZXRfaWRCEAoOX25hbWVfY29udGFpbnNCCQoHX3N0YXR1c0ILCglfbGljZW5zZWQitAEKElBsYXllclNlYXJjaFJlc3VsdBIKCgJpZBgBIAEoBRIRCglzZXJ2ZXJfaWQYAiABKAUSEQoJc2VydmVyX2lwGAMgASgJEgwKBG5hbWUYBCABKAkSIQoGc3RhdHVzGAUgASgOMhEuYXBpLlBsYXllclN0YXR1cxIUCgxsYXN0X3NlZW5fYXQYBiABKAkSEAoIbGljZW5zZWQYByABKAgSEwoLc2VydmVyX3BvcnQYCCABKAUiQAoUUGxheWVyU2VhcmNoUmVzcG9uc2USKAoHcGxheWVycxgBIAMoCzIXLmFwaS5QbGF5ZXJTZWFyY2hSZXN1bHQiRAoTVXBkYXRlUGxheWVyUmVxdWVzdBIKCgJpZBgBIAEoBRIhCgZzdGF0dXMYAiABKA4yES5hcGkuUGxheWVyU3RhdHVzIiEKE0RlbGV0ZVBsYXllclJlcXVlc3QSCgoCaWQYASABKAUisQEKCldvcmtlckluZm8SEQoJd29ya2VyX2lkGAEgASgJEhEKBG5hbWUYAiABKAlIAIgBARIOCgZvbmxpbmUYAyABKAgSFgoObGFzdF9zZWVuX3VuaXgYBCABKAMSJAoGY29uZmlnGAUgASgLMhQud29ya2VyLldvcmtlckNvbmZpZxImCgdtZXRyaWNzGAYgASgLMhUud29ya2VyLldvcmtlck1ldHJpY3NCBwoFX25hbWUiLgoKV29ya2VyTGlzdBIgCgd3b3JrZXJzGAEgAygLMg8uYXBpLldvcmtlckluZm8iJQoQR2V0V29ya2VyUmVxdWVzdBIRCgl3b3JrZXJfaWQYASABKAkiVAoZVXBkYXRlV29ya2VyQ29uZmlnUmVxdWVzdBIRCgl3b3JrZXJfaWQYASABKAkSJAoGY29uZmlnGAIgASgLMhQud29ya2VyLldvcmtlckNvbmZpZyJFChRTZXRXb3JrZXJOYW1lUmVxdWVzdBIRCgl3b3JrZXJfaWQYASABKAkSEQoEbmFtZRgCIAEoCUgAiAEBQgcKBV9uYW1lIksKFENvbnRyb2xXb3JrZXJSZXF1ZXN0EhEKCXdvcmtlcl9pZBgBIAEoCRIgCgdjb250cm9sGAIgASgOMg8ud29ya2VyLkNvbnRyb2wqWgoMUGxheWVyU3RhdHVzEhYKElBMQVlFUl9TVEFUVVNfTk9ORRAAEhkKFVBMQVlFUl9TVEFUVVNfUkVHVUxBUhABEhcKE1BMQVlFUl9TVEFUVVNfQURNSU4QAiqqAQoKSm9pblN0YXR1cxIcChhKT0lOX1NUQVRVU19VTkRFVEVSTUlORUQQABIZChVKT0lOX1NUQVRVU19TUE9PRkFCTEUQARIZChVKT0lOX1NUQVRVU19XSElURUxJU1QQAhIYChRKT0lOX1NUQVRVU19QQVNTV09SRBADEhYKEkpPSU5fU1RBVFVTX01PRERFRBAEEhYKEkpPSU5fU1RBVFVTX0JST0tFThAFKn4KClNlcnZlclNvcnQSFgoSU0VSVkVSX1NPUlRfTkVXRVNUEAASHAoYU0VSVkVSX1NPUlRfUExBWUVSU19ERVNDEAESGAoUU0VSVkVSX1NPUlRfUElOR19BU0MQAhIgChxTRVJWRVJfU09SVF9SRUNFTlRMWV9VUERBVEVEEAMqtAIKFEFkdmFuY2VkTG9naW5PdXRjb21lEiIKHkFEVkFOQ0VEX0xPR0lOX09VVENPTUVfVU5LTk9XThAAEicKI0FEVkFOQ0VEX0xPR0lOX09VVENPTUVfRU5URVJFRF9QTEFZEAESIgoeQURWQU5DRURfTE9HSU5fT1VUQ09NRV9SRUZVU0VEEAISMgouQURWQU5DRURfTE9HSU5fT1VUQ09NRV9BVVRIRU5USUNBVElPTl9SRVFVSVJFRBADEicKI0FEVkFOQ0VEX0xPR0lOX09VVENPTUVfUFJPRklMRV9PTkxZEAQSJgoiQURWQU5DRURfTE9HSU5fT1VUQ09NRV9VTkFWQUlMQUJMRRAFEiYKIkFEVkFOQ0VEX0xPR0lOX09VVENPTUVfVU5TVVBQT1JURUQQBiq4AQoZQWR2YW5jZWRXaGl0ZWxpc3RFdmlkZW5jZRInCiNBRFZBTkNFRF9XSElURUxJU1RfRVZJREVOQ0VfVU5LTk9XThAAEjsKN0FEVkFOQ0VEX1dISVRFTElTVF9FVklERU5DRV9LTk9XTl9FTlRFUkVEX0ZSRVNIX1JFRlVTRUQQARI1CjFBRFZBTkNFRF9XSElURUxJU1RfRVZJREVOQ0VfRlJFU0hfUFJPRklMRV9FTlRFUkVEEAIy+Q4KA0FwaRIuCgVMb2dpbhIRLmFwaS5Mb2dpblJlcXVlc3QaEi5hcGkuTG9naW5SZXNwb25zZRIcCgJNZRIKLmFwaS5FbXB0eRoKLmFwaS5FbXB0eRIqCghHZXRTdGF0cxIKLmFwaS5FbXB0eRoSLmFwaS5TdGF0c1Jlc3BvbnNlEiwKDVRyaWdnZXJVcGRhdGUSCi5hcGkuRW1wdHkaCi5hcGkuRW1wdHkiA4gCARI+CgtMaXN0U2VydmVycxIWLmFwaS5TZXJ2ZXJMaXN0UmVxdWVzdBoXLmFwaS5TZXJ2ZXJMaXN0UmVzcG9uc2USOAoNR2V0U2VydmVySW5mbxIWLmFwaS5TZXJ2ZXJJbmZvUmVxdWVzdBoPLmFwaS5TZXJ2ZXJJbmZvEj0KEFN0cmVhbVNlcnZlckluZm8SFi5hcGkuU2VydmVySW5mb1JlcXVlc3QaDy5hcGkuU2VydmVySW5mbzABEk8KEkdldFNlcnZlclNuYXBzaG90cxIbLmFwaS5TZXJ2ZXJTbmFwc2hvdHNSZXF1ZXN0GhwuYXBpLlNlcnZlclNuYXBzaG90c1Jlc3BvbnNlEjQKDFVwZGF0ZVNlcnZlchIYLmFwaS5VcGRhdGVTZXJ2ZXJSZXF1ZXN0GgouYXBpLkVtcHR5EjoKD092ZXJ3cml0ZVNlcnZlchIbLmFwaS5PdmVyd3JpdGVTZXJ2ZXJSZXF1ZXN0GgouYXBpLkVtcHR5EjQKDERlbGV0ZVNlcnZlchIYLmFwaS5TZXJ2ZXJEZWxldGVSZXF1ZXN0GgouYXBpLkVtcHR5EjAKClBpbmdTZXJ2ZXISFi5hcGkuUGluZ1NlcnZlclJlcXVlc3QaCi5hcGkuRW1wdHkSLAoJQWRkVGFyZ2V0EhMuYXBpLkFkZEFkZHJSZXF1ZXN0GgouYXBpLkVtcHR5EjYKDUFkZFRhcmdldExpc3QSGS5hcGkuQWRkVGFyZ2V0TGlzdFJlcXVlc3QaCi5hcGkuRW1wdHkSQQoQR2V0U2VydmVyU3VtbWFyeRIZLmFwaS5TZXJ2ZXJTdW1tYXJ5UmVxdWVzdBoSLmFwaS5TZXJ2ZXJTdW1tYXJ5Ej4KDUV4cG9ydFNlcnZlcnMSGS5hcGkuRXhwb3J0U2VydmVyc1JlcXVlc3QaEC5hcGkuRXhwb3J0Q2h1bmswARIuCgxMaXN0QWR2YW5jZWQSCi5hcGkuRW1wdHkaEi5hcGkuQWR2YW5jZWRRdWV1ZRI7ChFQcm9tb3RlVG9BZHZhbmNlZBIaLmFwaS5BZHZhbmNlZFNlcnZlclJlcXVlc3QaCi5hcGkuRW1wdHkSPAoSUmVtb3ZlRnJvbUFkdmFuY2VkEhouYXBpLkFkdmFuY2VkU2VydmVyUmVxdWVzdBoKLmFwaS5FbXB0eRI+ChVSZWdpc3RlckFkdmFuY2VkU3RhbmQSGS5hcGkuQWR2YW5jZWRTdGFuZFJlcXVlc3QaCi5hcGkuRW1wdHkSRgoRUnVuQWR2YW5jZWRDaGVja3MSFy5hcGkuQWR2YW5jZWRSdW5SZXF1ZXN0GhguYXBpLkFkdmFuY2VkUnVuUmVzcG9uc2USSgoTTGlzdEFkdmFuY2VkUGxheWVycxIaLmFwaS5BZHZhbmNlZFNlcnZlclJlcXVlc3QaFy5hcGkuQWR2YW5jZWRQbGF5ZXJMaXN0EkkKG1NldEFkdmFuY2VkUGxheWVyUGVybWlzc2lvbhIeLmFwaS5BZHZhbmNlZFBlcm1pc3Npb25SZXF1ZXN0GgouYXBpLkVtcHR5Ej4KC0xpc3RQbGF5ZXJzEhYuYXBpLlBsYXllckxpc3RSZXF1ZXN0GhcuYXBpLlBsYXllckxpc3RSZXNwb25zZRJECg1TZWFyY2hQbGF5ZXJzEhguYXBpLlBsYXllclNlYXJjaFJlcXVlc3QaGS5hcGkuUGxheWVyU2VhcmNoUmVzcG9uc2USNAoMVXBkYXRlUGxheWVyEhguYXBpLlVwZGF0ZVBsYXllclJlcXVlc3QaCi5hcGkuRW1wdHkSNAoMRGVsZXRlUGxheWVyEhguYXBpLkRlbGV0ZVBsYXllclJlcXVlc3QaCi5hcGkuRW1wdHkSKgoLTGlzdFdvcmtlcnMSCi5hcGkuRW1wdHkaDy5hcGkuV29ya2VyTGlzdBIuCg1TdHJlYW1Xb3JrZXJzEgouYXBpLkVtcHR5Gg8uYXBpLldvcmtlckxpc3QwARIzCglHZXRXb3JrZXISFS5hcGkuR2V0V29ya2VyUmVxdWVzdBoPLmFwaS5Xb3JrZXJJbmZvEkAKElVwZGF0ZVdvcmtlckNvbmZpZxIeLmFwaS5VcGRhdGVXb3JrZXJDb25maWdSZXF1ZXN0GgouYXBpLkVtcHR5EjYKDVNldFdvcmtlck5hbWUSGS5hcGkuU2V0V29ya2VyTmFtZVJlcXVlc3QaCi5hcGkuRW1wdHkSNgoNQ29udHJvbFdvcmtlchIZLmFwaS5Db250cm9sV29ya2VyUmVxdWVzdBoKLmFwaS5FbXB0eWIGcHJvdG8z", [file_worker]);
+  fileDesc("CglhcGkucHJvdG8SA2FwaSIHCgVFbXB0eSIgCgxMb2dpblJlcXVlc3QSEAoIcGFzc3dvcmQYASABKAkiHgoNTG9naW5SZXNwb25zZRINCgV0b2tlbhgBIAEoCSItCgtWZXJzaW9uU3RhdBIPCgd2ZXJzaW9uGAEgASgJEg0KBWNvdW50GAIgASgDItgCCg1TdGF0c1Jlc3BvbnNlEhUKDXRvdGFsX3NlcnZlcnMYASABKAMSFwoPY3JhY2tlZF9zZXJ2ZXJzGAIgASgDEhYKDm9ubGluZV9zZXJ2ZXJzGAMgASgDEhcKD2NyYXNoZWRfc2VydmVycxgEIAEoAxIcChRtb2RfcmVxdWlyZWRfc2VydmVycxgFIAEoAxIZChFzcG9vZmFibGVfc2VydmVycxgGIAEoAxIVCg10b3RhbF9wbGF5ZXJzGAcgASgDEhUKDWFkbWluX3BsYXllcnMYCCABKAMSFQoIYXZnX3BpbmcYCSABKAFIAIgBARIuChR2ZXJzaW9uX2Rpc3RyaWJ1dGlvbhgKIAMoCzIQLmFwaS5WZXJzaW9uU3RhdBISCgpkYl9zaXplX21iGAsgASgBEhcKD2Zhdmljb25fc2l6ZV9tYhgMIAEoAUILCglfYXZnX3Bpbmci8gQKEVNlcnZlckxpc3RSZXF1ZXN0Eg0KBWxpbWl0GAEgASgDEhYKCW9mZnNldF9pZBgCIAEoBUgAiAEBEhUKCGxpY2Vuc2VkGAMgASgISAGIAQESFAoHY2hlY2tlZBgEIAEoCEgCiAEBEikKC2pvaW5fc3RhdHVzGAUgASgOMg8uYXBpLkpvaW5TdGF0dXNIA4gBARIUCgdjcmFzaGVkGAYgASgISASIAQESGAoLaGFzX3BsYXllcnMYByABKAhIBYgBARITCgZvbmxpbmUYCCABKAhIBogBARIaCg1yZXF1aXJlc19tb2RzGAkgASgISAeIAQESHQoQaGFzX25vbmVfcGxheWVycxgKIAEoCEgIiAEBEhIKBXF1ZXJ5GAsgASgJSAmIAQESIgoEc29ydBgMIAEoDjIPLmFwaS5TZXJ2ZXJTb3J0SAqIAQESEwoGY3Vyc29yGA0gASgJSAuIAQESGAoLbWluX3BsYXllcnMYDiABKAVIDIgBARIVCghtYXhfcGluZxgPIAEoA0gNiAEBEhQKB3ZlcnNpb24YECABKAlIDogBAUIMCgpfb2Zmc2V0X2lkQgsKCV9saWNlbnNlZEIKCghfY2hlY2tlZEIOCgxfam9pbl9zdGF0dXNCCgoIX2NyYXNoZWRCDgoMX2hhc19wbGF5ZXJzQgkKB19vbmxpbmVCEAoOX3JlcXVpcmVzX21vZHNCEwoRX2hhc19ub25lX3BsYXllcnNCCAoGX3F1ZXJ5QgcKBV9zb3J0QgkKB19jdXJzb3JCDgoMX21pbl9wbGF5ZXJzQgsKCV9tYXhfcGluZ0IKCghfdmVyc2lvbiLfBAoKU2VydmVySW5mbxIKCgJpZBgBIAEoBRIKCgJpcBgCIAEoCRIOCgZvbmxpbmUYAyABKAUSCwoDbWF4GAQgASgFEhQKDHZlcnNpb25fbmFtZRgFIAEoCRIQCghwcm90b2NvbBgGIAEoBRIPCgdsaWNlbnNlGAcgASgIEiMKFmRpc2Nvbm5lY3RfcmVhc29uX2h0bWwYCCABKAlIAIgBARIPCgd1cGRhdGVkGAkgASgJEhgKEGRlc2NyaXB0aW9uX2h0bWwYCiABKAkSEgoKd2FzX29ubGluZRgLIAEoCBISCgppc19jaGVja2VkGAwgASgIEiQKC2pvaW5fc3RhdHVzGA0gASgOMg8uYXBpLkpvaW5TdGF0dXMSEgoKaXNfY3Jhc2hlZBgOIAEoCBIVCg1yZXF1aXJlc19tb2RzGA8gASgIEhQKB2Zhdmljb24YECABKAlIAYgBARIRCgRwaW5nGBEgASgDSAKIAQESDwoHY3JlYXRlZBgSIAEoCRIMCgRwb3J0GBMgASgFEjQKD2xvYWRlcl9ldmlkZW5jZRgUIAEoDjIWLndvcmtlci5Mb2FkZXJFdmlkZW5jZUgDiAEBEhgKEGFkZHJlc3NfcmV2aXNpb24YFSABKAMSHAoUYWR2YW5jZWRfcGluZ191cGRhdGUYFiABKAgSIAoYcHJvYmVfcGVybWlzc2lvbnNfdXBkYXRlGBcgASgIQhkKF19kaXNjb25uZWN0X3JlYXNvbl9odG1sQgoKCF9mYXZpY29uQgcKBV9waW5nQhIKEF9sb2FkZXJfZXZpZGVuY2UiYAoSU2VydmVyTGlzdFJlc3BvbnNlEiAKB3NlcnZlcnMYASADKAsyDy5hcGkuU2VydmVySW5mbxIYCgtuZXh0X2N1cnNvchgCIAEoCUgAiAEBQg4KDF9uZXh0X2N1cnNvciIwChFTZXJ2ZXJJbmZvUmVxdWVzdBIRCglzZXJ2ZXJfaWQYAiABKAVKBAgBEAJSAmlwIjoKFlNlcnZlclNuYXBzaG90c1JlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgFEg0KBWxpbWl0GAIgASgDImUKDlNlcnZlclNuYXBzaG90EhEKCXNlcnZlcl9pZBgBIAEoBRIWCg5wbGF5ZXJzX29ubGluZRgCIAEoBRITCgtwbGF5ZXJzX21heBgDIAEoBRITCgtyZWNvcmRlZF9hdBgEIAEoCSJBChdTZXJ2ZXJTbmFwc2hvdHNSZXNwb25zZRImCglzbmFwc2hvdHMYASADKAsyEy5hcGkuU2VydmVyU25hcHNob3QiKQoUU2VydmVyU3VtbWFyeVJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgFIrICCg1TZXJ2ZXJTdW1tYXJ5EhEKCXNlcnZlcl9pZBgBIAEoBRISCgpmaXJzdF9zZWVuGAIgASgJEhMKC3BlYWtfb25saW5lGAMgASgFEhIKCmF2Z19vbmxpbmUYBCABKAESDwoHc2FtcGxlcxgFIAEoAxIcCg9maXJzdF9zYW1wbGVfYXQYBiABKAlIAIgBARIbCg5sYXN0X3NhbXBsZV9hdBgHIAEoCUgBiAEBEhUKDWtub3duX3BsYXllcnMYCCABKAMSFQoNYWRtaW5fcGxheWVycxgJIAEoAxIwCg1hZHZhbmNlZF9waW5nGAogASgLMhkuYXBpLkFkdmFuY2VkUGluZ0V2aWRlbmNlQhIKEF9maXJzdF9zYW1wbGVfYXRCEQoPX2xhc3Rfc2FtcGxlX2F0ImMKFEV4cG9ydFNlcnZlcnNSZXF1ZXN0EicKB2ZpbHRlcnMYASABKAsyFi5hcGkuU2VydmVyTGlzdFJlcXVlc3QSFQoIbWF4X3Jvd3MYAiABKANIAIgBAUILCglfbWF4X3Jvd3MiGgoLRXhwb3J0Q2h1bmsSCwoDY3N2GAEgASgJIsQBChNVcGRhdGVTZXJ2ZXJSZXF1ZXN0EhEKCXNlcnZlcl9pZBgFIAEoBRIXCgppc19jaGVja2VkGAIgASgISACIAQESKQoLam9pbl9zdGF0dXMYAyABKA4yDy5hcGkuSm9pblN0YXR1c0gBiAEBEhcKCmlzX2NyYXNoZWQYBCABKAhIAogBAUINCgtfaXNfY2hlY2tlZEIOCgxfam9pbl9zdGF0dXNCDQoLX2lzX2NyYXNoZWRKBAgBEAJSCXNlcnZlcl9pcCLkAwoWT3ZlcndyaXRlU2VydmVyUmVxdWVzdBIRCglzZXJ2ZXJfaWQYASABKAUSEQoEcG9ydBgCIAEoBUgAiAEBEhkKDHZlcnNpb25fbmFtZRgDIAEoCUgBiAEBEhUKCHByb3RvY29sGAQgASgFSAKIAQESGwoOaXNfb25saW5lX21vZGUYBSABKAhIA4gBARIaCg1yZXF1aXJlc19tb2RzGAYgASgISASIAQESFgoJaXNfb25saW5lGAcgASgISAWIAQESEQoEcGluZxgIIAEoA0gGiAEBEhQKB2Zhdmljb24YCSABKAlIB4gBARIXCgppc19jaGVja2VkGAogASgISAiIAQESKQoLam9pbl9zdGF0dXMYCyABKA4yDy5hcGkuSm9pblN0YXR1c0gJiAEBEhcKCmlzX2NyYXNoZWQYDCABKAhICogBAUIHCgVfcG9ydEIPCg1fdmVyc2lvbl9uYW1lQgsKCV9wcm90b2NvbEIRCg9faXNfb25saW5lX21vZGVCEAoOX3JlcXVpcmVzX21vZHNCDAoKX2lzX29ubGluZUIHCgVfcGluZ0IKCghfZmF2aWNvbkINCgtfaXNfY2hlY2tlZEIOCgxfam9pbl9zdGF0dXNCDQoLX2lzX2NyYXNoZWQiIQoTU2VydmVyRGVsZXRlUmVxdWVzdBIKCgJpZBgBIAEoBSJSChFQaW5nU2VydmVyUmVxdWVzdBIRCglzZXJ2ZXJfaWQYASABKAUSFwoPd2l0aF9jb25uZWN0aW9uGAIgASgIEhEKCXdvcmtlcl9pZBgDIAEoCSJACg5BZGRBZGRyUmVxdWVzdBIMCgRhZGRyGAEgASgJEg0KBXF1aWNrGAIgASgIEhEKCXdvcmtlcl9pZBgDIAEoCSJPChRBZGRUYXJnZXRMaXN0UmVxdWVzdBIkCgd0YXJnZXRzGAEgAygLMhMuYXBpLkFkZEFkZHJSZXF1ZXN0EhEKCXdvcmtlcl9pZBgCIAEoCSI7ChNBZHZhbmNlZFBpbmdSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoBRIRCgl3b3JrZXJfaWQYAiABKAkifwoeUmVmcmVzaFByb2JlUGVybWlzc2lvbnNSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoBRIRCgl3b3JrZXJfaWQYAiABKAkSDQoFbmFtZXMYAyADKAkSGAoQYWRkcmVzc19yZXZpc2lvbhgEIAEoA0oECAUQBlIIcHJvZmlsZXMihwEKH1JlZnJlc2hQcm9iZVBlcm1pc3Npb25zUmVzcG9uc2USGQoRb2JzZXJ2ZWRfcHJvZmlsZXMYASABKA0SGgoSYXR0ZW1wdGVkX3Byb2ZpbGVzGAIgASgNEi0KDG9ic2VydmF0aW9ucxgDIAMoCzIXLndvcmtlci5Qcm9iZVBlcm1pc3Npb24ihAEKFEFkdmFuY2VkUGluZ0V2aWRlbmNlEjAKDXZhbmlsbGFfZW50cnkYASABKA4yGS5hcGkuQWR2YW5jZWRMb2dpbk91dGNvbWUSOgoSd2hpdGVsaXN0X2V2aWRlbmNlGAIgASgOMh4uYXBpLkFkdmFuY2VkV2hpdGVsaXN0RXZpZGVuY2UiJgoRUGxheWVyTGlzdFJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgFIqIBCgZQbGF5ZXISCgoCaWQYASABKAUSEQoJc2VydmVyX2lkGAIgASgFEgwKBG5hbWUYAyABKAkSIQoGc3RhdHVzGAQgASgOMhEuYXBpLlBsYXllclN0YXR1cxIUCgxsYXN0X3NlZW5fYXQYBSABKAkSHQoQcGVybWlzc2lvbl9sZXZlbBgGIAEoDUgAiAEBQhMKEV9wZXJtaXNzaW9uX2xldmVsImUKDFByb2JlUHJvZmlsZRIMCgRuYW1lGAEgASgJEh0KEHBlcm1pc3Npb25fbGV2ZWwYAiABKA1IAIgBARITCgtvYnNlcnZlZF9hdBgDIAEoCUITChFfcGVybWlzc2lvbl9sZXZlbCJdChJQbGF5ZXJMaXN0UmVzcG9uc2USHAoHcGxheWVycxgBIAMoCzILLmFwaS5QbGF5ZXISKQoOcHJvYmVfcHJvZmlsZXMYAiADKAsyES5hcGkuUHJvYmVQcm9maWxlIoMCChNQbGF5ZXJTZWFyY2hSZXF1ZXN0Eg0KBWxpbWl0GAEgASgDEhYKCW9mZnNldF9pZBgCIAEoBUgAiAEBEhoKDW5hbWVfY29udGFpbnMYAyABKAlIAYgBARImCgZzdGF0dXMYBCABKA4yES5hcGkuUGxheWVyU3RhdHVzSAKIAQESFQoIbGljZW5zZWQYBSABKAhIA4gBARIdChBwZXJtaXNzaW9uX2xldmVsGAYgASgNSASIAQFCDAoKX29mZnNldF9pZEIQCg5fbmFtZV9jb250YWluc0IJCgdfc3RhdHVzQgsKCV9saWNlbnNlZEITChFfcGVybWlzc2lvbl9sZXZlbCLoAQoSUGxheWVyU2VhcmNoUmVzdWx0EgoKAmlkGAEgASgFEhEKCXNlcnZlcl9pZBgCIAEoBRIRCglzZXJ2ZXJfaXAYAyABKAkSDAoEbmFtZRgEIAEoCRIhCgZzdGF0dXMYBSABKA4yES5hcGkuUGxheWVyU3RhdHVzEhQKDGxhc3Rfc2Vlbl9hdBgGIAEoCRIQCghsaWNlbnNlZBgHIAEoCBITCgtzZXJ2ZXJfcG9ydBgIIAEoBRIdChBwZXJtaXNzaW9uX2xldmVsGAkgASgNSACIAQFCEwoRX3Blcm1pc3Npb25fbGV2ZWwiQAoUUGxheWVyU2VhcmNoUmVzcG9uc2USKAoHcGxheWVycxgBIAMoCzIXLmFwaS5QbGF5ZXJTZWFyY2hSZXN1bHQiRAoTVXBkYXRlUGxheWVyUmVxdWVzdBIKCgJpZBgBIAEoBRIhCgZzdGF0dXMYAiABKA4yES5hcGkuUGxheWVyU3RhdHVzIiEKE0RlbGV0ZVBsYXllclJlcXVlc3QSCgoCaWQYASABKAUi+AEKCldvcmtlckluZm8SEQoJd29ya2VyX2lkGAEgASgJEhEKBG5hbWUYAiABKAlIAIgBARIOCgZvbmxpbmUYAyABKAgSFgoObGFzdF9zZWVuX3VuaXgYBCABKAMSJAoGY29uZmlnGAUgASgLMhQud29ya2VyLldvcmtlckNvbmZpZxImCgdtZXRyaWNzGAYgASgLMhUud29ya2VyLldvcmtlck1ldHJpY3MSIAoYc3VwcG9ydHNfYWR2YW5jZWRfY2hlY2tzGAcgASgIEiMKG3N1cHBvcnRzX3Blcm1pc3Npb25fcmVmcmVzaBgIIAEoCEIHCgVfbmFtZSIuCgpXb3JrZXJMaXN0EiAKB3dvcmtlcnMYASADKAsyDy5hcGkuV29ya2VySW5mbyIlChBHZXRXb3JrZXJSZXF1ZXN0EhEKCXdvcmtlcl9pZBgBIAEoCSJUChlVcGRhdGVXb3JrZXJDb25maWdSZXF1ZXN0EhEKCXdvcmtlcl9pZBgBIAEoCRIkCgZjb25maWcYAiABKAsyFC53b3JrZXIuV29ya2VyQ29uZmlnIkUKFFNldFdvcmtlck5hbWVSZXF1ZXN0EhEKCXdvcmtlcl9pZBgBIAEoCRIRCgRuYW1lGAIgASgJSACIAQFCBwoFX25hbWUiSwoUQ29udHJvbFdvcmtlclJlcXVlc3QSEQoJd29ya2VyX2lkGAEgASgJEiAKB2NvbnRyb2wYAiABKA4yDy53b3JrZXIuQ29udHJvbCpaCgxQbGF5ZXJTdGF0dXMSFgoSUExBWUVSX1NUQVRVU19OT05FEAASGQoVUExBWUVSX1NUQVRVU19SRUdVTEFSEAESFwoTUExBWUVSX1NUQVRVU19BRE1JThACKqoBCgpKb2luU3RhdHVzEhwKGEpPSU5fU1RBVFVTX1VOREVURVJNSU5FRBAAEhkKFUpPSU5fU1RBVFVTX1NQT09GQUJMRRABEhkKFUpPSU5fU1RBVFVTX1dISVRFTElTVBACEhgKFEpPSU5fU1RBVFVTX1BBU1NXT1JEEAMSFgoSSk9JTl9TVEFUVVNfTU9EREVEEAQSFgoSSk9JTl9TVEFUVVNfQlJPS0VOEAUqfgoKU2VydmVyU29ydBIWChJTRVJWRVJfU09SVF9ORVdFU1QQABIcChhTRVJWRVJfU09SVF9QTEFZRVJTX0RFU0MQARIYChRTRVJWRVJfU09SVF9QSU5HX0FTQxACEiAKHFNFUlZFUl9TT1JUX1JFQ0VOVExZX1VQREFURUQQAyq0AgoUQWR2YW5jZWRMb2dpbk91dGNvbWUSIgoeQURWQU5DRURfTE9HSU5fT1VUQ09NRV9VTktOT1dOEAASJwojQURWQU5DRURfTE9HSU5fT1VUQ09NRV9FTlRFUkVEX1BMQVkQARIiCh5BRFZBTkNFRF9MT0dJTl9PVVRDT01FX1JFRlVTRUQQAhIyCi5BRFZBTkNFRF9MT0dJTl9PVVRDT01FX0FVVEhFTlRJQ0FUSU9OX1JFUVVJUkVEEAMSJwojQURWQU5DRURfTE9HSU5fT1VUQ09NRV9QUk9GSUxFX09OTFkQBBImCiJBRFZBTkNFRF9MT0dJTl9PVVRDT01FX1VOQVZBSUxBQkxFEAUSJgoiQURWQU5DRURfTE9HSU5fT1VUQ09NRV9VTlNVUFBPUlRFRBAGKrgBChlBZHZhbmNlZFdoaXRlbGlzdEV2aWRlbmNlEicKI0FEVkFOQ0VEX1dISVRFTElTVF9FVklERU5DRV9VTktOT1dOEAASOwo3QURWQU5DRURfV0hJVEVMSVNUX0VWSURFTkNFX0tOT1dOX0VOVEVSRURfRlJFU0hfUkVGVVNFRBABEjUKMUFEVkFOQ0VEX1dISVRFTElTVF9FVklERU5DRV9GUkVTSF9QUk9GSUxFX0VOVEVSRUQQAjLRDAoDQXBpEi4KBUxvZ2luEhEuYXBpLkxvZ2luUmVxdWVzdBoSLmFwaS5Mb2dpblJlc3BvbnNlEhwKAk1lEgouYXBpLkVtcHR5GgouYXBpLkVtcHR5EioKCEdldFN0YXRzEgouYXBpLkVtcHR5GhIuYXBpLlN0YXRzUmVzcG9uc2USLAoNVHJpZ2dlclVwZGF0ZRIKLmFwaS5FbXB0eRoKLmFwaS5FbXB0eSIDiAIBEj4KC0xpc3RTZXJ2ZXJzEhYuYXBpLlNlcnZlckxpc3RSZXF1ZXN0GhcuYXBpLlNlcnZlckxpc3RSZXNwb25zZRI4Cg1HZXRTZXJ2ZXJJbmZvEhYuYXBpLlNlcnZlckluZm9SZXF1ZXN0Gg8uYXBpLlNlcnZlckluZm8SPQoQU3RyZWFtU2VydmVySW5mbxIWLmFwaS5TZXJ2ZXJJbmZvUmVxdWVzdBoPLmFwaS5TZXJ2ZXJJbmZvMAESTwoSR2V0U2VydmVyU25hcHNob3RzEhsuYXBpLlNlcnZlclNuYXBzaG90c1JlcXVlc3QaHC5hcGkuU2VydmVyU25hcHNob3RzUmVzcG9uc2USNAoMVXBkYXRlU2VydmVyEhguYXBpLlVwZGF0ZVNlcnZlclJlcXVlc3QaCi5hcGkuRW1wdHkSOgoPT3ZlcndyaXRlU2VydmVyEhsuYXBpLk92ZXJ3cml0ZVNlcnZlclJlcXVlc3QaCi5hcGkuRW1wdHkSNAoMRGVsZXRlU2VydmVyEhguYXBpLlNlcnZlckRlbGV0ZVJlcXVlc3QaCi5hcGkuRW1wdHkSMAoKUGluZ1NlcnZlchIWLmFwaS5QaW5nU2VydmVyUmVxdWVzdBoKLmFwaS5FbXB0eRI6ChJQaW5nU2VydmVyQWR2YW5jZWQSGC5hcGkuQWR2YW5jZWRQaW5nUmVxdWVzdBoKLmFwaS5FbXB0eRJkChdSZWZyZXNoUHJvYmVQZXJtaXNzaW9ucxIjLmFwaS5SZWZyZXNoUHJvYmVQZXJtaXNzaW9uc1JlcXVlc3QaJC5hcGkuUmVmcmVzaFByb2JlUGVybWlzc2lvbnNSZXNwb25zZRIsCglBZGRUYXJnZXQSEy5hcGkuQWRkQWRkclJlcXVlc3QaCi5hcGkuRW1wdHkSNgoNQWRkVGFyZ2V0TGlzdBIZLmFwaS5BZGRUYXJnZXRMaXN0UmVxdWVzdBoKLmFwaS5FbXB0eRJBChBHZXRTZXJ2ZXJTdW1tYXJ5EhkuYXBpLlNlcnZlclN1bW1hcnlSZXF1ZXN0GhIuYXBpLlNlcnZlclN1bW1hcnkSPgoNRXhwb3J0U2VydmVycxIZLmFwaS5FeHBvcnRTZXJ2ZXJzUmVxdWVzdBoQLmFwaS5FeHBvcnRDaHVuazABEj4KC0xpc3RQbGF5ZXJzEhYuYXBpLlBsYXllckxpc3RSZXF1ZXN0GhcuYXBpLlBsYXllckxpc3RSZXNwb25zZRJECg1TZWFyY2hQbGF5ZXJzEhguYXBpLlBsYXllclNlYXJjaFJlcXVlc3QaGS5hcGkuUGxheWVyU2VhcmNoUmVzcG9uc2USNAoMVXBkYXRlUGxheWVyEhguYXBpLlVwZGF0ZVBsYXllclJlcXVlc3QaCi5hcGkuRW1wdHkSNAoMRGVsZXRlUGxheWVyEhguYXBpLkRlbGV0ZVBsYXllclJlcXVlc3QaCi5hcGkuRW1wdHkSKgoLTGlzdFdvcmtlcnMSCi5hcGkuRW1wdHkaDy5hcGkuV29ya2VyTGlzdBIuCg1TdHJlYW1Xb3JrZXJzEgouYXBpLkVtcHR5Gg8uYXBpLldvcmtlckxpc3QwARIzCglHZXRXb3JrZXISFS5hcGkuR2V0V29ya2VyUmVxdWVzdBoPLmFwaS5Xb3JrZXJJbmZvEkAKElVwZGF0ZVdvcmtlckNvbmZpZxIeLmFwaS5VcGRhdGVXb3JrZXJDb25maWdSZXF1ZXN0GgouYXBpLkVtcHR5EjYKDVNldFdvcmtlck5hbWUSGS5hcGkuU2V0V29ya2VyTmFtZVJlcXVlc3QaCi5hcGkuRW1wdHkSNgoNQ29udHJvbFdvcmtlchIZLmFwaS5Db250cm9sV29ya2VyUmVxdWVzdBoKLmFwaS5FbXB0eWIGcHJvdG8z", [file_worker]);
 
 /**
  * @generated from message api.Empty
@@ -350,6 +350,21 @@ export type ServerInfo = Message<"api.ServerInfo"> & {
    * @generated from field: optional worker.LoaderEvidence loader_evidence = 20;
    */
   loaderEvidence?: LoaderEvidence | undefined;
+
+  /**
+   * @generated from field: int64 address_revision = 21;
+   */
+  addressRevision: bigint;
+
+  /**
+   * @generated from field: bool advanced_ping_update = 22;
+   */
+  advancedPingUpdate: boolean;
+
+  /**
+   * @generated from field: bool probe_permissions_update = 23;
+   */
+  probePermissionsUpdate: boolean;
 };
 
 /**
@@ -534,6 +549,11 @@ export type ServerSummary = Message<"api.ServerSummary"> & {
    * @generated from field: int64 admin_players = 9;
    */
   adminPlayers: bigint;
+
+  /**
+   * @generated from field: api.AdvancedPingEvidence advanced_ping = 10;
+   */
+  advancedPing?: AdvancedPingEvidence | undefined;
 };
 
 /**
@@ -780,286 +800,107 @@ export const AddTargetListRequestSchema: GenMessage<AddTargetListRequest> = /*@_
   messageDesc(file_api, 21);
 
 /**
- * @generated from message api.AdvancedQueue
+ * @generated from message api.AdvancedPingRequest
  */
-export type AdvancedQueue = Message<"api.AdvancedQueue"> & {
-  /**
-   * @generated from field: repeated api.AdvancedEntry entries = 1;
-   */
-  entries: AdvancedEntry[];
-
-  /**
-   * @generated from field: repeated uint32 development_ports = 2;
-   */
-  developmentPorts: number[];
-};
-
-/**
- * Describes the message api.AdvancedQueue.
- * Use `create(AdvancedQueueSchema)` to create a new message.
- */
-export const AdvancedQueueSchema: GenMessage<AdvancedQueue> = /*@__PURE__*/
-  messageDesc(file_api, 22);
-
-/**
- * @generated from message api.AdvancedEntry
- */
-export type AdvancedEntry = Message<"api.AdvancedEntry"> & {
+export type AdvancedPingRequest = Message<"api.AdvancedPingRequest"> & {
   /**
    * @generated from field: int32 server_id = 1;
    */
   serverId: number;
 
   /**
-   * @generated from field: string ip = 2;
+   * @generated from field: string worker_id = 2;
    */
-  ip: string;
-
-  /**
-   * @generated from field: int32 port = 3;
-   */
-  port: number;
-
-  /**
-   * @generated from field: string version_name = 4;
-   */
-  versionName: string;
-
-  /**
-   * @generated from field: bool can_run = 5;
-   */
-  canRun: boolean;
-
-  /**
-   * @generated from field: repeated api.AdvancedCheck checks = 6;
-   */
-  checks: AdvancedCheck[];
-
-  /**
-   * @generated from field: bool development_only = 7;
-   */
-  developmentOnly: boolean;
+  workerId: string;
 };
 
 /**
- * Describes the message api.AdvancedEntry.
- * Use `create(AdvancedEntrySchema)` to create a new message.
+ * Describes the message api.AdvancedPingRequest.
+ * Use `create(AdvancedPingRequestSchema)` to create a new message.
  */
-export const AdvancedEntrySchema: GenMessage<AdvancedEntry> = /*@__PURE__*/
+export const AdvancedPingRequestSchema: GenMessage<AdvancedPingRequest> = /*@__PURE__*/
+  messageDesc(file_api, 22);
+
+/**
+ * @generated from message api.RefreshProbePermissionsRequest
+ */
+export type RefreshProbePermissionsRequest = Message<"api.RefreshProbePermissionsRequest"> & {
+  /**
+   * @generated from field: int32 server_id = 1;
+   */
+  serverId: number;
+
+  /**
+   * @generated from field: string worker_id = 2;
+   */
+  workerId: string;
+
+  /**
+   * @generated from field: repeated string names = 3;
+   */
+  names: string[];
+
+  /**
+   * @generated from field: int64 address_revision = 4;
+   */
+  addressRevision: bigint;
+};
+
+/**
+ * Describes the message api.RefreshProbePermissionsRequest.
+ * Use `create(RefreshProbePermissionsRequestSchema)` to create a new message.
+ */
+export const RefreshProbePermissionsRequestSchema: GenMessage<RefreshProbePermissionsRequest> = /*@__PURE__*/
   messageDesc(file_api, 23);
 
 /**
- * @generated from message api.AdvancedCheck
+ * @generated from message api.RefreshProbePermissionsResponse
  */
-export type AdvancedCheck = Message<"api.AdvancedCheck"> & {
+export type RefreshProbePermissionsResponse = Message<"api.RefreshProbePermissionsResponse"> & {
   /**
-   * @generated from field: string checked_at = 1;
+   * @generated from field: uint32 observed_profiles = 1;
    */
-  checkedAt: string;
+  observedProfiles: number;
 
   /**
-   * @generated from field: optional int32 protocol = 2;
+   * @generated from field: uint32 attempted_profiles = 2;
    */
-  protocol?: number | undefined;
+  attemptedProfiles: number;
 
   /**
-   * @generated from field: api.AdvancedLoginOutcome known_profile = 3;
+   * @generated from field: repeated worker.ProbePermission observations = 3;
    */
-  knownProfile: AdvancedLoginOutcome;
+  observations: ProbePermission[];
+};
+
+/**
+ * Describes the message api.RefreshProbePermissionsResponse.
+ * Use `create(RefreshProbePermissionsResponseSchema)` to create a new message.
+ */
+export const RefreshProbePermissionsResponseSchema: GenMessage<RefreshProbePermissionsResponse> = /*@__PURE__*/
+  messageDesc(file_api, 24);
+
+/**
+ * @generated from message api.AdvancedPingEvidence
+ */
+export type AdvancedPingEvidence = Message<"api.AdvancedPingEvidence"> & {
+  /**
+   * @generated from field: api.AdvancedLoginOutcome vanilla_entry = 1;
+   */
+  vanillaEntry: AdvancedLoginOutcome;
 
   /**
-   * @generated from field: api.AdvancedLoginOutcome fresh_profile = 4;
-   */
-  freshProfile: AdvancedLoginOutcome;
-
-  /**
-   * @generated from field: api.AdvancedWhitelistEvidence whitelist_evidence = 5;
+   * @generated from field: api.AdvancedWhitelistEvidence whitelist_evidence = 2;
    */
   whitelistEvidence: AdvancedWhitelistEvidence;
 };
 
 /**
- * Describes the message api.AdvancedCheck.
- * Use `create(AdvancedCheckSchema)` to create a new message.
+ * Describes the message api.AdvancedPingEvidence.
+ * Use `create(AdvancedPingEvidenceSchema)` to create a new message.
  */
-export const AdvancedCheckSchema: GenMessage<AdvancedCheck> = /*@__PURE__*/
-  messageDesc(file_api, 24);
-
-/**
- * @generated from message api.AdvancedServerRequest
- */
-export type AdvancedServerRequest = Message<"api.AdvancedServerRequest"> & {
-  /**
-   * @generated from field: int32 server_id = 1;
-   */
-  serverId: number;
-};
-
-/**
- * Describes the message api.AdvancedServerRequest.
- * Use `create(AdvancedServerRequestSchema)` to create a new message.
- */
-export const AdvancedServerRequestSchema: GenMessage<AdvancedServerRequest> = /*@__PURE__*/
+export const AdvancedPingEvidenceSchema: GenMessage<AdvancedPingEvidence> = /*@__PURE__*/
   messageDesc(file_api, 25);
-
-/**
- * @generated from message api.AdvancedStandRequest
- */
-export type AdvancedStandRequest = Message<"api.AdvancedStandRequest"> & {
-  /**
-   * @generated from field: uint32 port = 1;
-   */
-  port: number;
-};
-
-/**
- * Describes the message api.AdvancedStandRequest.
- * Use `create(AdvancedStandRequestSchema)` to create a new message.
- */
-export const AdvancedStandRequestSchema: GenMessage<AdvancedStandRequest> = /*@__PURE__*/
-  messageDesc(file_api, 26);
-
-/**
- * @generated from message api.AdvancedRunRequest
- */
-export type AdvancedRunRequest = Message<"api.AdvancedRunRequest"> & {
-  /**
-   * @generated from field: repeated int32 server_ids = 1;
-   */
-  serverIds: number[];
-};
-
-/**
- * Describes the message api.AdvancedRunRequest.
- * Use `create(AdvancedRunRequestSchema)` to create a new message.
- */
-export const AdvancedRunRequestSchema: GenMessage<AdvancedRunRequest> = /*@__PURE__*/
-  messageDesc(file_api, 27);
-
-/**
- * @generated from message api.AdvancedRunResponse
- */
-export type AdvancedRunResponse = Message<"api.AdvancedRunResponse"> & {
-  /**
-   * @generated from field: api.AdvancedQueue queue = 1;
-   */
-  queue?: AdvancedQueue | undefined;
-
-  /**
-   * @generated from field: repeated api.AdvancedRunFailure failures = 2;
-   */
-  failures: AdvancedRunFailure[];
-};
-
-/**
- * Describes the message api.AdvancedRunResponse.
- * Use `create(AdvancedRunResponseSchema)` to create a new message.
- */
-export const AdvancedRunResponseSchema: GenMessage<AdvancedRunResponse> = /*@__PURE__*/
-  messageDesc(file_api, 28);
-
-/**
- * @generated from message api.AdvancedRunFailure
- */
-export type AdvancedRunFailure = Message<"api.AdvancedRunFailure"> & {
-  /**
-   * @generated from field: int32 server_id = 1;
-   */
-  serverId: number;
-
-  /**
-   * @generated from field: string message = 2;
-   */
-  message: string;
-};
-
-/**
- * Describes the message api.AdvancedRunFailure.
- * Use `create(AdvancedRunFailureSchema)` to create a new message.
- */
-export const AdvancedRunFailureSchema: GenMessage<AdvancedRunFailure> = /*@__PURE__*/
-  messageDesc(file_api, 29);
-
-/**
- * @generated from message api.AdvancedPlayerList
- */
-export type AdvancedPlayerList = Message<"api.AdvancedPlayerList"> & {
-  /**
-   * @generated from field: repeated api.AdvancedPlayer players = 1;
-   */
-  players: AdvancedPlayer[];
-};
-
-/**
- * Describes the message api.AdvancedPlayerList.
- * Use `create(AdvancedPlayerListSchema)` to create a new message.
- */
-export const AdvancedPlayerListSchema: GenMessage<AdvancedPlayerList> = /*@__PURE__*/
-  messageDesc(file_api, 30);
-
-/**
- * @generated from message api.AdvancedPlayer
- */
-export type AdvancedPlayer = Message<"api.AdvancedPlayer"> & {
-  /**
-   * @generated from field: api.Player player = 1;
-   */
-  player?: Player | undefined;
-
-  /**
-   * @generated from field: optional uint32 manual_permission_level = 2;
-   */
-  manualPermissionLevel?: number | undefined;
-
-  /**
-   * @generated from field: optional uint32 observed_permission_level = 3;
-   */
-  observedPermissionLevel?: number | undefined;
-
-  /**
-   * @generated from field: optional string observed_at = 4;
-   */
-  observedAt?: string | undefined;
-
-  /**
-   * @generated from field: optional uint32 effective_permission_level = 5;
-   */
-  effectivePermissionLevel?: number | undefined;
-};
-
-/**
- * Describes the message api.AdvancedPlayer.
- * Use `create(AdvancedPlayerSchema)` to create a new message.
- */
-export const AdvancedPlayerSchema: GenMessage<AdvancedPlayer> = /*@__PURE__*/
-  messageDesc(file_api, 31);
-
-/**
- * @generated from message api.AdvancedPermissionRequest
- */
-export type AdvancedPermissionRequest = Message<"api.AdvancedPermissionRequest"> & {
-  /**
-   * @generated from field: int32 server_id = 1;
-   */
-  serverId: number;
-
-  /**
-   * @generated from field: int32 player_id = 2;
-   */
-  playerId: number;
-
-  /**
-   * @generated from field: optional uint32 manual_permission_level = 3;
-   */
-  manualPermissionLevel?: number | undefined;
-};
-
-/**
- * Describes the message api.AdvancedPermissionRequest.
- * Use `create(AdvancedPermissionRequestSchema)` to create a new message.
- */
-export const AdvancedPermissionRequestSchema: GenMessage<AdvancedPermissionRequest> = /*@__PURE__*/
-  messageDesc(file_api, 32);
 
 /**
  * @generated from message api.PlayerListRequest
@@ -1076,7 +917,7 @@ export type PlayerListRequest = Message<"api.PlayerListRequest"> & {
  * Use `create(PlayerListRequestSchema)` to create a new message.
  */
 export const PlayerListRequestSchema: GenMessage<PlayerListRequest> = /*@__PURE__*/
-  messageDesc(file_api, 33);
+  messageDesc(file_api, 26);
 
 /**
  * @generated from message api.Player
@@ -1106,6 +947,11 @@ export type Player = Message<"api.Player"> & {
    * @generated from field: string last_seen_at = 5;
    */
   lastSeenAt: string;
+
+  /**
+   * @generated from field: optional uint32 permission_level = 6;
+   */
+  permissionLevel?: number | undefined;
 };
 
 /**
@@ -1113,7 +959,34 @@ export type Player = Message<"api.Player"> & {
  * Use `create(PlayerSchema)` to create a new message.
  */
 export const PlayerSchema: GenMessage<Player> = /*@__PURE__*/
-  messageDesc(file_api, 34);
+  messageDesc(file_api, 27);
+
+/**
+ * @generated from message api.ProbeProfile
+ */
+export type ProbeProfile = Message<"api.ProbeProfile"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: optional uint32 permission_level = 2;
+   */
+  permissionLevel?: number | undefined;
+
+  /**
+   * @generated from field: string observed_at = 3;
+   */
+  observedAt: string;
+};
+
+/**
+ * Describes the message api.ProbeProfile.
+ * Use `create(ProbeProfileSchema)` to create a new message.
+ */
+export const ProbeProfileSchema: GenMessage<ProbeProfile> = /*@__PURE__*/
+  messageDesc(file_api, 28);
 
 /**
  * @generated from message api.PlayerListResponse
@@ -1123,6 +996,11 @@ export type PlayerListResponse = Message<"api.PlayerListResponse"> & {
    * @generated from field: repeated api.Player players = 1;
    */
   players: Player[];
+
+  /**
+   * @generated from field: repeated api.ProbeProfile probe_profiles = 2;
+   */
+  probeProfiles: ProbeProfile[];
 };
 
 /**
@@ -1130,7 +1008,7 @@ export type PlayerListResponse = Message<"api.PlayerListResponse"> & {
  * Use `create(PlayerListResponseSchema)` to create a new message.
  */
 export const PlayerListResponseSchema: GenMessage<PlayerListResponse> = /*@__PURE__*/
-  messageDesc(file_api, 35);
+  messageDesc(file_api, 29);
 
 /**
  * @generated from message api.PlayerSearchRequest
@@ -1160,6 +1038,11 @@ export type PlayerSearchRequest = Message<"api.PlayerSearchRequest"> & {
    * @generated from field: optional bool licensed = 5;
    */
   licensed?: boolean | undefined;
+
+  /**
+   * @generated from field: optional uint32 permission_level = 6;
+   */
+  permissionLevel?: number | undefined;
 };
 
 /**
@@ -1167,7 +1050,7 @@ export type PlayerSearchRequest = Message<"api.PlayerSearchRequest"> & {
  * Use `create(PlayerSearchRequestSchema)` to create a new message.
  */
 export const PlayerSearchRequestSchema: GenMessage<PlayerSearchRequest> = /*@__PURE__*/
-  messageDesc(file_api, 36);
+  messageDesc(file_api, 30);
 
 /**
  * @generated from message api.PlayerSearchResult
@@ -1212,6 +1095,11 @@ export type PlayerSearchResult = Message<"api.PlayerSearchResult"> & {
    * @generated from field: int32 server_port = 8;
    */
   serverPort: number;
+
+  /**
+   * @generated from field: optional uint32 permission_level = 9;
+   */
+  permissionLevel?: number | undefined;
 };
 
 /**
@@ -1219,7 +1107,7 @@ export type PlayerSearchResult = Message<"api.PlayerSearchResult"> & {
  * Use `create(PlayerSearchResultSchema)` to create a new message.
  */
 export const PlayerSearchResultSchema: GenMessage<PlayerSearchResult> = /*@__PURE__*/
-  messageDesc(file_api, 37);
+  messageDesc(file_api, 31);
 
 /**
  * @generated from message api.PlayerSearchResponse
@@ -1236,7 +1124,7 @@ export type PlayerSearchResponse = Message<"api.PlayerSearchResponse"> & {
  * Use `create(PlayerSearchResponseSchema)` to create a new message.
  */
 export const PlayerSearchResponseSchema: GenMessage<PlayerSearchResponse> = /*@__PURE__*/
-  messageDesc(file_api, 38);
+  messageDesc(file_api, 32);
 
 /**
  * @generated from message api.UpdatePlayerRequest
@@ -1258,7 +1146,7 @@ export type UpdatePlayerRequest = Message<"api.UpdatePlayerRequest"> & {
  * Use `create(UpdatePlayerRequestSchema)` to create a new message.
  */
 export const UpdatePlayerRequestSchema: GenMessage<UpdatePlayerRequest> = /*@__PURE__*/
-  messageDesc(file_api, 39);
+  messageDesc(file_api, 33);
 
 /**
  * @generated from message api.DeletePlayerRequest
@@ -1275,7 +1163,7 @@ export type DeletePlayerRequest = Message<"api.DeletePlayerRequest"> & {
  * Use `create(DeletePlayerRequestSchema)` to create a new message.
  */
 export const DeletePlayerRequestSchema: GenMessage<DeletePlayerRequest> = /*@__PURE__*/
-  messageDesc(file_api, 40);
+  messageDesc(file_api, 34);
 
 /**
  * @generated from message api.WorkerInfo
@@ -1310,6 +1198,16 @@ export type WorkerInfo = Message<"api.WorkerInfo"> & {
    * @generated from field: worker.WorkerMetrics metrics = 6;
    */
   metrics?: WorkerMetrics | undefined;
+
+  /**
+   * @generated from field: bool supports_advanced_checks = 7;
+   */
+  supportsAdvancedChecks: boolean;
+
+  /**
+   * @generated from field: bool supports_permission_refresh = 8;
+   */
+  supportsPermissionRefresh: boolean;
 };
 
 /**
@@ -1317,7 +1215,7 @@ export type WorkerInfo = Message<"api.WorkerInfo"> & {
  * Use `create(WorkerInfoSchema)` to create a new message.
  */
 export const WorkerInfoSchema: GenMessage<WorkerInfo> = /*@__PURE__*/
-  messageDesc(file_api, 41);
+  messageDesc(file_api, 35);
 
 /**
  * @generated from message api.WorkerList
@@ -1334,7 +1232,7 @@ export type WorkerList = Message<"api.WorkerList"> & {
  * Use `create(WorkerListSchema)` to create a new message.
  */
 export const WorkerListSchema: GenMessage<WorkerList> = /*@__PURE__*/
-  messageDesc(file_api, 42);
+  messageDesc(file_api, 36);
 
 /**
  * @generated from message api.GetWorkerRequest
@@ -1351,7 +1249,7 @@ export type GetWorkerRequest = Message<"api.GetWorkerRequest"> & {
  * Use `create(GetWorkerRequestSchema)` to create a new message.
  */
 export const GetWorkerRequestSchema: GenMessage<GetWorkerRequest> = /*@__PURE__*/
-  messageDesc(file_api, 43);
+  messageDesc(file_api, 37);
 
 /**
  * @generated from message api.UpdateWorkerConfigRequest
@@ -1373,7 +1271,7 @@ export type UpdateWorkerConfigRequest = Message<"api.UpdateWorkerConfigRequest">
  * Use `create(UpdateWorkerConfigRequestSchema)` to create a new message.
  */
 export const UpdateWorkerConfigRequestSchema: GenMessage<UpdateWorkerConfigRequest> = /*@__PURE__*/
-  messageDesc(file_api, 44);
+  messageDesc(file_api, 38);
 
 /**
  * @generated from message api.SetWorkerNameRequest
@@ -1395,7 +1293,7 @@ export type SetWorkerNameRequest = Message<"api.SetWorkerNameRequest"> & {
  * Use `create(SetWorkerNameRequestSchema)` to create a new message.
  */
 export const SetWorkerNameRequestSchema: GenMessage<SetWorkerNameRequest> = /*@__PURE__*/
-  messageDesc(file_api, 45);
+  messageDesc(file_api, 39);
 
 /**
  * @generated from message api.ControlWorkerRequest
@@ -1417,7 +1315,7 @@ export type ControlWorkerRequest = Message<"api.ControlWorkerRequest"> & {
  * Use `create(ControlWorkerRequestSchema)` to create a new message.
  */
 export const ControlWorkerRequestSchema: GenMessage<ControlWorkerRequest> = /*@__PURE__*/
-  messageDesc(file_api, 46);
+  messageDesc(file_api, 40);
 
 /**
  * @generated from enum api.PlayerStatus
@@ -1691,6 +1589,22 @@ export const Api: GenService<{
     output: typeof EmptySchema;
   },
   /**
+   * @generated from rpc api.Api.PingServerAdvanced
+   */
+  pingServerAdvanced: {
+    methodKind: "unary";
+    input: typeof AdvancedPingRequestSchema;
+    output: typeof EmptySchema;
+  },
+  /**
+   * @generated from rpc api.Api.RefreshProbePermissions
+   */
+  refreshProbePermissions: {
+    methodKind: "unary";
+    input: typeof RefreshProbePermissionsRequestSchema;
+    output: typeof RefreshProbePermissionsResponseSchema;
+  },
+  /**
    * @generated from rpc api.Api.AddTarget
    */
   addTarget: {
@@ -1721,62 +1635,6 @@ export const Api: GenService<{
     methodKind: "server_streaming";
     input: typeof ExportServersRequestSchema;
     output: typeof ExportChunkSchema;
-  },
-  /**
-   * @generated from rpc api.Api.ListAdvanced
-   */
-  listAdvanced: {
-    methodKind: "unary";
-    input: typeof EmptySchema;
-    output: typeof AdvancedQueueSchema;
-  },
-  /**
-   * @generated from rpc api.Api.PromoteToAdvanced
-   */
-  promoteToAdvanced: {
-    methodKind: "unary";
-    input: typeof AdvancedServerRequestSchema;
-    output: typeof EmptySchema;
-  },
-  /**
-   * @generated from rpc api.Api.RemoveFromAdvanced
-   */
-  removeFromAdvanced: {
-    methodKind: "unary";
-    input: typeof AdvancedServerRequestSchema;
-    output: typeof EmptySchema;
-  },
-  /**
-   * @generated from rpc api.Api.RegisterAdvancedStand
-   */
-  registerAdvancedStand: {
-    methodKind: "unary";
-    input: typeof AdvancedStandRequestSchema;
-    output: typeof EmptySchema;
-  },
-  /**
-   * @generated from rpc api.Api.RunAdvancedChecks
-   */
-  runAdvancedChecks: {
-    methodKind: "unary";
-    input: typeof AdvancedRunRequestSchema;
-    output: typeof AdvancedRunResponseSchema;
-  },
-  /**
-   * @generated from rpc api.Api.ListAdvancedPlayers
-   */
-  listAdvancedPlayers: {
-    methodKind: "unary";
-    input: typeof AdvancedServerRequestSchema;
-    output: typeof AdvancedPlayerListSchema;
-  },
-  /**
-   * @generated from rpc api.Api.SetAdvancedPlayerPermission
-   */
-  setAdvancedPlayerPermission: {
-    methodKind: "unary";
-    input: typeof AdvancedPermissionRequestSchema;
-    output: typeof EmptySchema;
   },
   /**
    * @generated from rpc api.Api.ListPlayers
