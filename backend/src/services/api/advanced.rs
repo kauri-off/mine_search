@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     net::SocketAddrV4,
     sync::atomic::{AtomicI64, Ordering},
 };
@@ -15,12 +16,16 @@ use proto::{
         RefreshProbePermissionsResponse,
     },
     worker::{
-        AdvancedProbeAttempt, AdvancedProbeFailure, AdvancedProbeOutcome, AdvancedProbeResult,
+        AdvancedProbeFailure, AdvancedProbeOutcome, AdvancedProbeResult, ProbeProfileIdentity,
         advanced_probe_result::Result as ProbeResult,
     },
 };
 use tonic::Status;
-use worker::{is_probeable_ip, probe_profiles::SYNTHETIC_PROFILES, valid_port};
+use worker::{
+    is_probeable_ip,
+    probe_profiles::{SYNTHETIC_PROFILES, SyntheticProfile},
+    valid_port,
+};
 
 use super::{conn, db_err, players::MAX_SERVER_PLAYERS};
 use crate::{
@@ -30,11 +35,6 @@ use crate::{
     schema::{players, servers},
     state::AppState,
 };
-
-struct Observation {
-    outcome: Outcome,
-    permission: Option<i32>,
-}
 
 fn invalid_worker_result() -> Status {
     Status::data_loss("worker returned an invalid Advanced result")
@@ -53,41 +53,28 @@ fn worker_failure(failure: i32) -> Status {
     }
 }
 
-impl TryFrom<AdvancedProbeAttempt> for Observation {
-    type Error = Status;
-
-    fn try_from(attempt: AdvancedProbeAttempt) -> Result<Self, Status> {
-        let outcome = match attempt.outcome() {
-            AdvancedProbeOutcome::EnteredPlay => Outcome::EnteredPlay,
-            AdvancedProbeOutcome::Refused => Outcome::Refused,
-            AdvancedProbeOutcome::AuthenticationRequired => Outcome::AuthenticationRequired,
-            AdvancedProbeOutcome::ProfileOnly => Outcome::ProfileOnly,
-            AdvancedProbeOutcome::Unavailable => Outcome::Unavailable,
-            AdvancedProbeOutcome::Unsupported => Outcome::Unsupported,
-            AdvancedProbeOutcome::Unspecified => return Err(invalid_worker_result()),
-        };
-        let permission = match attempt.permission_level {
-            Some(level @ 0..=4) if outcome == Outcome::EnteredPlay => Some(level as i32),
-            None => None,
-            _ => return Err(invalid_worker_result()),
-        };
-        Ok(Self {
-            outcome,
-            permission,
-        })
+fn check_outcome(outcome: AdvancedProbeOutcome) -> Result<Outcome, Status> {
+    match outcome {
+        AdvancedProbeOutcome::EnteredPlay => Ok(Outcome::EnteredPlay),
+        AdvancedProbeOutcome::Refused => Ok(Outcome::Refused),
+        AdvancedProbeOutcome::AuthenticationRequired => Ok(Outcome::AuthenticationRequired),
+        AdvancedProbeOutcome::ProfileOnly => Ok(Outcome::ProfileOnly),
+        AdvancedProbeOutcome::Unavailable => Ok(Outcome::Unavailable),
+        AdvancedProbeOutcome::Unsupported => Ok(Outcome::Unsupported),
+        AdvancedProbeOutcome::Unspecified => Err(invalid_worker_result()),
     }
 }
 
 struct CheckResult {
     version_name: Option<String>,
     protocol: Option<i32>,
-    known: Observation,
-    fresh: Observation,
+    known: Outcome,
+    fresh: Outcome,
 }
 
 impl CheckResult {
     fn whitelist(&self) -> Whitelist {
-        match (self.known.outcome, self.fresh.outcome) {
+        match (self.known, self.fresh) {
             (_, Outcome::EnteredPlay) => Whitelist::FreshProfileEntered,
             (Outcome::EnteredPlay, Outcome::Refused) => Whitelist::KnownEnteredFreshRefused,
             _ => Whitelist::Unknown,
@@ -101,18 +88,16 @@ impl TryFrom<AdvancedProbeResult> for CheckResult {
     fn try_from(reply: AdvancedProbeResult) -> Result<Self, Status> {
         match reply.result {
             Some(ProbeResult::Completed(result)) => {
-                let [known, fresh] = result
-                    .attempts
-                    .try_into()
-                    .map_err(|_| invalid_worker_result())?;
+                let known = check_outcome(result.known_outcome())?;
+                let fresh = check_outcome(result.fresh_outcome())?;
                 Ok(Self {
                     version_name: result
                         .version_name
                         .map(|name| clean_text(&name, MAX_VERSION_CHARS))
                         .filter(|name| !name.is_empty()),
                     protocol: result.protocol,
-                    known: Observation::try_from(known)?,
-                    fresh: Observation::try_from(fresh)?,
+                    known,
+                    fresh,
                 })
             }
             Some(ProbeResult::Failure(failure)) => Err(worker_failure(failure)),
@@ -181,7 +166,7 @@ async fn store_profile(
     name: &str,
     started_at: i64,
     observed_at: i64,
-    permission: Option<i32>,
+    permission: i32,
 ) -> QueryResult<usize> {
     diesel::sql_query(
         "INSERT INTO server_probe_profiles (server_id, name, started_at, observed_at, permission_level)
@@ -190,16 +175,14 @@ async fn store_profile(
              started_at = excluded.started_at,
              observed_at = excluded.observed_at,
              permission_level = excluded.permission_level
-         WHERE (permission_level IS NULL AND excluded.permission_level IS NOT NULL)
-            OR (excluded.started_at >= started_at
-                AND (excluded.permission_level IS NOT NULL OR permission_level IS NULL))",
+         WHERE permission_level IS NULL OR excluded.started_at >= started_at",
     )
     .bind::<Integer, _>(target.server_id)
     .bind::<BigInt, _>(target.address_revision)
     .bind::<Text, _>(name)
     .bind::<BigInt, _>(started_at)
     .bind::<BigInt, _>(observed_at)
-    .bind::<Nullable<Integer>, _>(permission)
+    .bind::<Integer, _>(permission)
     .execute(conn)
     .await
 }
@@ -210,40 +193,25 @@ async fn store_check(
     started_at: i64,
     result: CheckResult,
 ) -> Result<(), Status> {
-    let mut conn = conn(db).await?;
-    let checked_at = now_micros();
-    let stored = conn
-        .transaction::<_, diesel::result::Error, _>(async |conn| {
-            let inserted = diesel::sql_query(
-                "INSERT INTO server_probe_checks
-                    (server_id, started_at, checked_at, version_name, protocol, known_profile, fresh_profile, whitelist_evidence)
-                 SELECT id, ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM servers
-                 WHERE id = ?1 AND address_revision = ?2",
-            )
-            .bind::<Integer, _>(target.server_id)
-            .bind::<BigInt, _>(target.address_revision)
-            .bind::<BigInt, _>(started_at)
-            .bind::<BigInt, _>(checked_at)
-            .bind::<Nullable<Text>, _>(&result.version_name)
-            .bind::<Nullable<Integer>, _>(result.protocol)
-            .bind::<Integer, _>(result.known.outcome as i32)
-            .bind::<Integer, _>(result.fresh.outcome as i32)
-            .bind::<Integer, _>(result.whitelist() as i32)
-            .execute(conn)
-            .await?;
-            if inserted == 0 {
-                return Ok(false);
-            }
-            for (profile, observation) in SYNTHETIC_PROFILES.into_iter().zip([result.known, result.fresh]) {
-                if observation.outcome == Outcome::EnteredPlay {
-                    store_profile(conn, &target, profile.name, started_at, checked_at, observation.permission).await?;
-                }
-            }
-            Ok(true)
-        })
-        .await
-        .map_err(|error| db_err("store Advanced ping", error))?;
-    if !stored {
+    let rows = diesel::sql_query(
+        "INSERT INTO server_probe_checks
+            (server_id, started_at, checked_at, version_name, protocol, known_profile, fresh_profile, whitelist_evidence)
+         SELECT id, ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM servers
+         WHERE id = ?1 AND address_revision = ?2",
+    )
+    .bind::<Integer, _>(target.server_id)
+    .bind::<BigInt, _>(target.address_revision)
+    .bind::<BigInt, _>(started_at)
+    .bind::<BigInt, _>(now_micros())
+    .bind::<Nullable<Text>, _>(&result.version_name)
+    .bind::<Nullable<Integer>, _>(result.protocol)
+    .bind::<Integer, _>(result.known as i32)
+    .bind::<Integer, _>(result.fresh as i32)
+    .bind::<Integer, _>(result.whitelist() as i32)
+    .execute(&mut conn(db).await?)
+    .await
+    .map_err(|error| db_err("store Advanced ping", error))?;
+    if rows == 0 {
         return Err(address_changed());
     }
     Ok(())
@@ -262,7 +230,7 @@ pub async fn ping(state: &AppState, server_id: i32, worker_id: &str) -> Result<(
     let addr = target.probe_addr()?;
     let worker = state.registry.advanced_session(worker_id).await?;
     let started_at = probe_started_at();
-    let result = worker.check(addr, &SYNTHETIC_PROFILES).await?.try_into()?;
+    let result = worker.check(addr, SYNTHETIC_PROFILES).await?.try_into()?;
     store_check(&state.db, target, started_at, result).await?;
     state.events.notify_advanced_ping(server_id);
     Ok(())
@@ -280,10 +248,12 @@ pub async fn refresh_permissions(
             "select an online worker for permission refresh",
         ));
     }
-    if request.names.len() > MAX_SERVER_PLAYERS as usize + SYNTHETIC_PROFILES.len()
+    if request.names.len() + request.profiles.len()
+        > MAX_SERVER_PLAYERS as usize + SYNTHETIC_PROFILES.len()
         || request
             .names
             .iter()
+            .chain(request.profiles.iter().map(|profile| &profile.nick))
             .any(|name| name.chars().count() > MAX_PLAYER_NAME_CHARS)
     {
         return Err(Status::invalid_argument(
@@ -294,21 +264,46 @@ pub async fn refresh_permissions(
     if target.address_revision != request.address_revision {
         return Err(address_changed());
     }
-    let mut profiles: Vec<_> = SYNTHETIC_PROFILES
-        .into_iter()
-        .filter(|profile| request.names.iter().any(|name| name == profile.name))
-        .collect();
-    if profiles.is_empty() {
+    let mut identities = HashMap::new();
+    for ProbeProfileIdentity { nick, uuid } in request.profiles {
+        if uuid.len() != 16 {
+            return Err(Status::invalid_argument(
+                "profile UUID must contain 16 bytes",
+            ));
+        }
+        if let Some(previous) = identities.insert(nick, uuid.clone())
+            && previous != uuid
+        {
+            return Err(Status::invalid_argument(
+                "profile name has conflicting UUIDs",
+            ));
+        }
+    }
+    for profile in SYNTHETIC_PROFILES {
+        if request.names.iter().any(|name| name == profile.name) {
+            identities
+                .entry(profile.name.into())
+                .or_insert_with(|| profile.uuid.as_bytes().to_vec());
+        }
+    }
+    if identities.is_empty() {
         return Ok(RefreshProbePermissionsResponse::default());
     }
     let roster = players::table
         .filter(players::server_id.eq(target.server_id))
-        .filter(players::name.eq_any(profiles.iter().map(|profile| profile.name)))
+        .filter(players::name.eq_any(identities.keys().map(String::as_str)))
         .select(players::name)
         .load::<String>(&mut conn(&state.db).await?)
         .await
         .map_err(|error| db_err("load permission refresh roster", error))?;
-    profiles.retain(|profile| roster.iter().any(|name| name == profile.name));
+    let profiles: Vec<_> = roster
+        .into_iter()
+        .filter_map(|nick| {
+            identities
+                .remove(&nick)
+                .map(|uuid| ProbeProfileIdentity { nick, uuid })
+        })
+        .collect();
     if profiles.is_empty() {
         return Ok(RefreshProbePermissionsResponse::default());
     }
@@ -322,25 +317,38 @@ pub async fn refresh_permissions(
         _ => return Err(invalid_worker_result()),
     };
 
-    if result.attempts.len() != profiles.len() {
-        return Err(invalid_worker_result());
-    }
-    let mut response = RefreshProbePermissionsResponse {
-        attempted_profiles: profiles.len() as u32,
-        observed_profiles: 0,
-    };
-    let mut observations = Vec::new();
-    for (profile, attempt) in profiles.into_iter().zip(result.attempts) {
-        if let Some(permission) = Observation::try_from(attempt)?.permission {
-            observations.push((profile.name, permission));
-            response.observed_profiles += 1;
+    let mut expected: HashMap<_, _> = profiles
+        .iter()
+        .map(|profile| (profile.nick.as_str(), profile.uuid.as_slice()))
+        .collect();
+    let mut attempted_profiles = profiles
+        .iter()
+        .filter_map(SyntheticProfile::from_wire)
+        .count() as u32;
+    let mut observations = Vec::with_capacity(result.observations.len().min(expected.len()));
+    for observation in &result.observations {
+        let (Some(profile), Some(level @ 0..=4)) =
+            (&observation.profile, observation.permission_level)
+        else {
+            return Err(invalid_worker_result());
+        };
+        if expected.remove(profile.nick.as_str()) != Some(profile.uuid.as_slice()) {
+            return Err(invalid_worker_result());
         }
+        if SyntheticProfile::from_wire(profile).is_none() {
+            attempted_profiles += 1;
+        }
+        observations.push((profile.nick.as_str(), level as i32));
     }
 
     if store_permissions(&state.db, &target, started_at, &observations).await? {
         state.events.notify_probe_permissions(target.server_id);
     }
-    Ok(response)
+    Ok(RefreshProbePermissionsResponse {
+        attempted_profiles,
+        observed_profiles: result.observations.len() as u32,
+        observations: result.observations,
+    })
 }
 
 async fn store_permissions(
@@ -355,15 +363,8 @@ async fn store_permissions(
         .transaction::<_, diesel::result::Error, _>(async |conn| {
             let mut changed = 0;
             for &(name, permission) in observations {
-                changed += store_profile(
-                    conn,
-                    target,
-                    name,
-                    started_at,
-                    observed_at,
-                    Some(permission),
-                )
-                .await?;
+                changed +=
+                    store_profile(conn, target, name, started_at, observed_at, permission).await?;
             }
             let current = servers::table
                 .find(target.server_id)

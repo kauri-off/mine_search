@@ -6,8 +6,8 @@ use std::{
 use anyhow::{Context, bail, ensure};
 use mc_protocol::{packet::UncompressedPacket, ser::deserialize_string_with_max, varint::VarInt};
 use proto::worker::{
-    AdvancedProbeAttempt, AdvancedProbeCompleted, AdvancedProbeFailure,
-    AdvancedProbeOutcome as ProbeOutcome, AdvancedProbeProfile,
+    AdvancedProbeCompleted, AdvancedProbeFailure, AdvancedProbeOutcome as ProbeOutcome,
+    ProbePermission, ProbePermissionsCompleted, ProbeProfileIdentity,
 };
 use serde::Deserialize;
 use tokio::{io::AsyncReadExt, net::TcpStream, time::timeout};
@@ -42,13 +42,15 @@ struct ProbeAttempt {
     permission_level: Option<u8>,
 }
 
-impl From<ProbeAttempt> for AdvancedProbeAttempt {
-    fn from(attempt: ProbeAttempt) -> Self {
-        Self {
-            outcome: attempt.outcome as i32,
-            permission_level: attempt.permission_level.map(u32::from),
-        }
-    }
+#[derive(Clone, Copy)]
+enum ProbeGoal {
+    Entry,
+    Permission,
+}
+
+struct TargetProbe {
+    status: Option<StatusVersion>,
+    attempts: Vec<(SyntheticProfile, ProbeAttempt)>,
 }
 
 #[derive(Deserialize)]
@@ -66,21 +68,66 @@ pub(crate) async fn check(
     engine: &Engine,
     ip: &str,
     port: i32,
-    profiles: &[AdvancedProbeProfile],
-    permissions_only: bool,
+    [known, fresh]: [&ProbeProfileIdentity; 2],
 ) -> Result<AdvancedProbeCompleted, AdvancedProbeFailure> {
-    let profile_count = if permissions_only { 1..=2 } else { 2..=2 };
-    if !profile_count.contains(&profiles.len())
-        || matches!(profiles, [first, second] if first == second)
-    {
+    let known = SyntheticProfile::from_wire(known).ok_or(AdvancedProbeFailure::WorkerError)?;
+    let fresh = SyntheticProfile::from_wire(fresh).ok_or(AdvancedProbeFailure::WorkerError)?;
+    if known == fresh {
         return Err(AdvancedProbeFailure::WorkerError);
     }
-    let profiles = profiles
-        .iter()
-        .map(|profile| {
-            SyntheticProfile::from_wire(profile).ok_or(AdvancedProbeFailure::WorkerError)
+    let result = probe(engine, ip, port, &[known, fresh], ProbeGoal::Entry).await?;
+    let [(_, known), (_, fresh)] = result
+        .attempts
+        .try_into()
+        .map_err(|_| AdvancedProbeFailure::WorkerError)?;
+    let (version_name, protocol) = result
+        .status
+        .map(|status| (Some(status.name), Some(status.protocol)))
+        .unwrap_or_default();
+    Ok(AdvancedProbeCompleted {
+        version_name,
+        protocol,
+        known_outcome: known.outcome as i32,
+        fresh_outcome: fresh.outcome as i32,
+    })
+}
+
+pub(crate) async fn refresh_permissions(
+    engine: &Engine,
+    ip: &str,
+    port: i32,
+    profiles: &[ProbeProfileIdentity],
+) -> Result<ProbePermissionsCompleted, AdvancedProbeFailure> {
+    let mut approved = Vec::new();
+    for profile in profiles.iter().filter_map(SyntheticProfile::from_wire) {
+        if !approved.contains(&profile) {
+            approved.push(profile);
+        }
+    }
+    if approved.is_empty() {
+        return Ok(ProbePermissionsCompleted::default());
+    }
+    let result = probe(engine, ip, port, &approved, ProbeGoal::Permission).await?;
+    let observations = result
+        .attempts
+        .into_iter()
+        .filter_map(|(profile, attempt)| {
+            attempt.permission_level.map(|level| ProbePermission {
+                profile: Some(profile.to_wire()),
+                permission_level: Some(level.into()),
+            })
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect();
+    Ok(ProbePermissionsCompleted { observations })
+}
+
+async fn probe(
+    engine: &Engine,
+    ip: &str,
+    port: i32,
+    profiles: &[SyntheticProfile],
+    goal: ProbeGoal,
+) -> Result<TargetProbe, AdvancedProbeFailure> {
     let addr: Ipv4Addr = ip
         .parse()
         .map_err(|_| AdvancedProbeFailure::TargetRejected)?;
@@ -90,7 +137,8 @@ pub(crate) async fn check(
     probe_target(
         SocketAddrV4::new(addr, port),
         || !engine.excludes(addr),
-        &profiles,
+        profiles,
+        goal,
     )
     .await
 }
@@ -99,18 +147,22 @@ async fn probe_target(
     target: SocketAddrV4,
     allowed: impl Fn() -> bool,
     profiles: &[SyntheticProfile],
-) -> Result<AdvancedProbeCompleted, AdvancedProbeFailure> {
+    goal: ProbeGoal,
+) -> Result<TargetProbe, AdvancedProbeFailure> {
     let status = match timeout(STATUS_TIMEOUT, read_status(target)).await {
         Ok(Ok(status)) => status,
         Ok(Err(error)) if is_local_error(&error) => return Err(AdvancedProbeFailure::WorkerError),
         _ => {
-            let unavailable = AdvancedProbeAttempt {
-                outcome: ProbeOutcome::Unavailable as i32,
+            let unavailable = ProbeAttempt {
+                outcome: ProbeOutcome::Unavailable,
                 permission_level: None,
             };
-            return Ok(AdvancedProbeCompleted {
-                attempts: vec![unavailable; profiles.len()],
-                ..Default::default()
+            return Ok(TargetProbe {
+                status: None,
+                attempts: profiles
+                    .iter()
+                    .map(|&profile| (profile, unavailable))
+                    .collect(),
             });
         }
     };
@@ -118,18 +170,17 @@ async fn probe_target(
     let mut attempts = Vec::with_capacity(profiles.len());
     for &profile in profiles {
         let attempt = match &protocol {
-            Some(protocol) if allowed() => probe_profile(target, protocol, profile).await,
+            Some(protocol) if allowed() => probe_profile(target, protocol, profile, goal).await,
             Some(_) => return Err(AdvancedProbeFailure::TargetRejected),
             None => ProbeAttempt {
                 outcome: ProbeOutcome::Unsupported,
                 permission_level: None,
             },
         };
-        attempts.push(attempt.into());
+        attempts.push((profile, attempt));
     }
-    Ok(AdvancedProbeCompleted {
-        version_name: Some(status.name),
-        protocol: Some(status.protocol),
+    Ok(TargetProbe {
+        status: Some(status),
         attempts,
     })
 }
@@ -187,6 +238,7 @@ async fn probe_profile(
     target: SocketAddrV4,
     protocol: &Protocol,
     profile: SyntheticProfile,
+    goal: ProbeGoal,
 ) -> ProbeAttempt {
     let mut attempt = ProbeAttempt {
         outcome: ProbeOutcome::Unavailable,
@@ -194,7 +246,7 @@ async fn probe_profile(
     };
     let _ = timeout(
         ATTEMPT_TIMEOUT,
-        run_attempt(target, protocol, profile, &mut attempt),
+        run_attempt(target, protocol, profile, goal, &mut attempt),
     )
     .await;
     attempt
@@ -204,6 +256,7 @@ async fn run_attempt(
     target: SocketAddrV4,
     protocol: &Protocol,
     profile: SyntheticProfile,
+    goal: ProbeGoal,
     attempt: &mut ProbeAttempt,
 ) -> anyhow::Result<()> {
     let mut stream = TcpStream::connect(target).await?;
@@ -233,7 +286,7 @@ async fn run_attempt(
                 ConfigurationAction::Finish(id) => {
                     ensure!(packet.payload.is_empty(), "invalid configuration finish");
                     send_packet(&mut stream, threshold, id, vec![]).await?;
-                    return observe_play(&mut stream, threshold, protocol, attempt).await;
+                    return observe_play(&mut stream, threshold, protocol, goal, attempt).await;
                 }
                 ConfigurationAction::KeepAlive(id) => {
                     ensure!(packet.payload.len() == 8, "invalid configuration keepalive");
@@ -260,7 +313,7 @@ async fn run_attempt(
         return Ok(());
     }
 
-    observe_play(&mut stream, threshold, protocol, attempt).await
+    observe_play(&mut stream, threshold, protocol, goal, attempt).await
 }
 
 async fn read_login(
@@ -329,6 +382,7 @@ async fn observe_play(
     stream: &mut TcpStream,
     threshold: Option<i32>,
     protocol: &Protocol,
+    goal: ProbeGoal,
     attempt: &mut ProbeAttempt,
 ) -> anyhow::Result<()> {
     let packets = protocol.play;
@@ -356,7 +410,7 @@ async fn observe_play(
         if packet.packet_id == packets.join && own_entity_id.is_none() {
             own_entity_id = Some(packets.login.entity_id(&packet.payload)?);
             attempt.outcome = ProbeOutcome::EnteredPlay;
-            if packets.entity_event.is_none() {
+            if matches!(goal, ProbeGoal::Entry) || packets.entity_event.is_none() {
                 return Ok(());
             }
         } else if Some(packet.packet_id) == packets.entity_event

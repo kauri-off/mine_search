@@ -273,7 +273,8 @@ export const serverApi = {
   pingServerAdvanced: (serverId: number, workerId: string) =>
     client.pingServerAdvanced({ serverId, workerId }),
 
-  refreshProbePermissions: (request: Omit<RefreshProbePermissionsRequest, "$typeName">) =>
+  refreshProbePermissions: (request: Omit<RefreshProbePermissionsRequest, "$typeName" | "profiles">
+    & Pick<Parameters<typeof client.refreshProbePermissions>[0], "profiles">) =>
     client.refreshProbePermissions(request),
 
   searchPlayers: async (body: PlayerSearchRequest): Promise<PlayerSearchResponse[]> => {

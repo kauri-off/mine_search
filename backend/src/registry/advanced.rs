@@ -1,8 +1,8 @@
 use std::{net::SocketAddrV4, sync::Mutex, time::Duration};
 
 use proto::worker::{
-    AdvancedProbeResult, AdvancedProbeTask, RefreshProbePermissionsTask, ServerCommand,
-    server_command,
+    AdvancedProbeResult, AdvancedProbeTask, ProbeProfileIdentity, RefreshProbePermissionsTask,
+    ServerCommand, server_command,
 };
 use tokio::{sync::oneshot, time::timeout};
 use tonic::Status;
@@ -77,29 +77,44 @@ impl AdvancedSession {
     pub async fn check(
         &self,
         addr: SocketAddrV4,
-        profiles: &[SyntheticProfile],
+        [known, fresh]: [SyntheticProfile; 2],
     ) -> Result<AdvancedProbeResult, Status> {
-        self.run(addr, profiles, false).await
+        self.run(|request_id| {
+            server_command::Cmd::AdvancedProbe(AdvancedProbeTask {
+                request_id,
+                ip: addr.ip().to_string(),
+                port: addr.port().into(),
+                known_profile: Some(known.to_wire()),
+                fresh_profile: Some(fresh.to_wire()),
+            })
+        })
+        .await
     }
 
     pub async fn refresh_permissions(
         &self,
         addr: SocketAddrV4,
-        profiles: &[SyntheticProfile],
+        profiles: &[ProbeProfileIdentity],
     ) -> Result<AdvancedProbeResult, Status> {
         if !self.supports_permission_refresh {
             return Err(Status::failed_precondition(
                 "selected worker does not support permission refresh",
             ));
         }
-        self.run(addr, profiles, true).await
+        self.run(|request_id| {
+            server_command::Cmd::RefreshProbePermissions(RefreshProbePermissionsTask {
+                request_id,
+                ip: addr.ip().to_string(),
+                port: addr.port().into(),
+                profiles: profiles.to_vec(),
+            })
+        })
+        .await
     }
 
     async fn run(
         &self,
-        addr: SocketAddrV4,
-        profiles: &[SyntheticProfile],
-        permissions_only: bool,
+        command: impl FnOnce(String) -> server_command::Cmd,
     ) -> Result<AdvancedProbeResult, Status> {
         let request_id = Uuid::new_v4().to_string();
         let (reply, mut response) = oneshot::channel();
@@ -122,23 +137,7 @@ impl AdvancedSession {
             session: self,
             request_id: &request_id,
         };
-        let task = AdvancedProbeTask {
-            request_id: request_id.clone(),
-            ip: addr.ip().to_string(),
-            port: addr.port().into(),
-            profiles: profiles
-                .iter()
-                .copied()
-                .map(SyntheticProfile::to_wire)
-                .collect(),
-        };
-        let command = if permissions_only {
-            server_command::Cmd::RefreshProbePermissions(RefreshProbePermissionsTask {
-                target: Some(task),
-            })
-        } else {
-            server_command::Cmd::AdvancedProbe(task)
-        };
+        let command = command(request_id.clone());
         let permit = tokio::select! {
             biased;
             result = &mut response => return result.map_err(|_| disconnected()),
@@ -177,7 +176,7 @@ mod tests {
         let session = AdvancedSession::new(tx, false);
         let addr = "192.0.1.2:25565".parse().unwrap();
         let profiles = SYNTHETIC_PROFILES;
-        let mut cancelled = Box::pin(session.check(addr, &profiles));
+        let mut cancelled = Box::pin(session.check(addr, profiles));
         assert!(poll!(&mut cancelled).is_pending());
         let Some(server_command::Cmd::AdvancedProbe(first)) =
             commands.try_recv().unwrap().unwrap().cmd
@@ -187,7 +186,7 @@ mod tests {
         drop(cancelled);
         assert!(session.state.lock().unwrap().pending.is_none());
 
-        let mut expired = Box::pin(session.check(addr, &profiles));
+        let mut expired = Box::pin(session.check(addr, profiles));
         assert!(poll!(&mut expired).is_pending());
         let Some(server_command::Cmd::AdvancedProbe(second)) =
             commands.try_recv().unwrap().unwrap().cmd
@@ -198,7 +197,7 @@ mod tests {
         assert_eq!(expired.await.unwrap_err().code(), Code::DeadlineExceeded);
         assert!(session.state.lock().unwrap().pending.is_none());
 
-        let mut active = Box::pin(session.check(addr, &profiles));
+        let mut active = Box::pin(session.check(addr, profiles));
         assert!(poll!(&mut active).is_pending());
         let Some(server_command::Cmd::AdvancedProbe(third)) =
             commands.try_recv().unwrap().unwrap().cmd

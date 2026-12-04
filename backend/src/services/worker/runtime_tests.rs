@@ -16,10 +16,10 @@ use proto::api::{
     UpdateWorkerConfigRequest, api_client::ApiClient, api_server::ApiServer,
 };
 use proto::worker::{
-    ADVANCED_PROBE_VERSION, Ack, AdvancedProbeAttempt, AdvancedProbeCompleted, AdvancedProbeOutcome,
-    AdvancedProbeResult, AdvancedProbeTask, ProbePermissionsCompleted, RefreshProbePermissionsTask,
-    Register, ScanResult, ServerCommand, ServerReport, SetName, WorkerConfig, WorkerMessage,
-    advanced_probe_result, scan_result, server_command::Cmd,
+    ADVANCED_PROBE_VERSION, Ack, AdvancedProbeCompleted, AdvancedProbeOutcome, AdvancedProbeResult,
+    AdvancedProbeTask, ProbePermission, ProbePermissionsCompleted, ProbeProfileIdentity,
+    RefreshProbePermissionsTask, Register, ScanResult, ServerCommand, ServerReport, SetName,
+    WorkerConfig, WorkerMessage, advanced_probe_result, scan_result, server_command::Cmd,
     worker_control_client::WorkerControlClient, worker_control_server::WorkerControlServer,
     worker_message::Kind,
 };
@@ -868,6 +868,7 @@ fn permissions_request(
         worker_id: worker_id.into(),
         address_revision,
         names: names.iter().map(|name| (*name).into()).collect(),
+        profiles: Vec::new(),
     })
 }
 
@@ -909,15 +910,11 @@ impl Session {
 
     async fn reply_to_permissions(
         &mut self,
-        known_profile: Option<AdvancedProbeAttempt>,
-        fresh_profile: Option<AdvancedProbeAttempt>,
+        observations: Vec<ProbePermission>,
     ) -> RefreshProbePermissionsTask {
         let task = self.permissions_task().await;
-        self.advanced_reply(
-            task.target.as_ref().unwrap().request_id.clone(),
-            permissions_result(known_profile, fresh_profile),
-        )
-        .await;
+        self.advanced_reply(task.request_id.clone(), permissions_result(observations))
+            .await;
         task
     }
 
@@ -930,40 +927,33 @@ impl Session {
     }
 }
 
-fn permissions_result(
-    known_profile: Option<AdvancedProbeAttempt>,
-    fresh_profile: Option<AdvancedProbeAttempt>,
-) -> advanced_probe_result::Result {
-    advanced_probe_result::Result::Permissions(ProbePermissionsCompleted {
-        attempts: [known_profile, fresh_profile]
-            .into_iter()
-            .flatten()
-            .collect(),
-    })
+fn permissions_result(observations: Vec<ProbePermission>) -> advanced_probe_result::Result {
+    advanced_probe_result::Result::Permissions(ProbePermissionsCompleted { observations })
 }
 
 fn probe(
-    known: AdvancedProbeAttempt,
-    fresh: AdvancedProbeAttempt,
+    known: AdvancedProbeOutcome,
+    fresh: AdvancedProbeOutcome,
 ) -> advanced_probe_result::Result {
     advanced_probe_result::Result::Completed(AdvancedProbeCompleted {
         protocol: Some(765),
         version_name: Some("Synthetic Advanced version".into()),
-        attempts: vec![known, fresh],
+        known_outcome: known as i32,
+        fresh_outcome: fresh as i32,
     })
 }
 
-fn attempt(outcome: AdvancedProbeOutcome, permission_level: Option<u32>) -> AdvancedProbeAttempt {
-    AdvancedProbeAttempt {
-        outcome: outcome as i32,
-        permission_level,
+fn permission(profile: ProbeProfileIdentity, level: u32) -> ProbePermission {
+    ProbePermission {
+        profile: Some(profile),
+        permission_level: Some(level),
     }
 }
 
 fn completed_probe() -> advanced_probe_result::Result {
     probe(
-        attempt(AdvancedProbeOutcome::EnteredPlay, Some(0)),
-        attempt(AdvancedProbeOutcome::Refused, None),
+        AdvancedProbeOutcome::EnteredPlay,
+        AdvancedProbeOutcome::Refused,
     )
 }
 
@@ -1090,8 +1080,8 @@ async fn advanced_pings_on_separate_workers_can_overlap_without_late_results_sup
             Code::ResourceExhausted,
         );
         let newer = probe(
-            attempt(AdvancedProbeOutcome::EnteredPlay, Some(4)),
-            attempt(AdvancedProbeOutcome::EnteredPlay, None),
+            AdvancedProbeOutcome::EnteredPlay,
+            AdvancedProbeOutcome::EnteredPlay,
         );
         let (run, second) = tokio::join!(
             second_api.ping_server_advanced(advanced_request(id, second_worker_id)),
@@ -1105,17 +1095,6 @@ async fn advanced_pings_on_separate_workers_can_overlap_without_late_results_sup
     };
     let (run, ()) = tokio::join!(first_run, second_run);
     run.unwrap();
-    let roster = first_api
-        .list_players(api_request(PlayerListRequest { server_id: id }))
-        .await
-        .unwrap()
-        .into_inner();
-    let known = roster
-        .probe_profiles
-        .iter()
-        .find(|p| p.name == "MineSearchKnown")
-        .unwrap();
-    assert_eq!(known.permission_level, Some(4));
     let summary = first_api
         .get_server_summary(api_request(ServerSummaryRequest { server_id: id }))
         .await
@@ -1161,10 +1140,7 @@ async fn permission_refresh_persists_observed_levels_and_preserves_advanced_evid
             .is_err()
     );
 
-    let prior = probe(
-        attempt(AdvancedProbeOutcome::EnteredPlay, Some(4)),
-        attempt(AdvancedProbeOutcome::Refused, None),
-    );
+    let prior = completed_probe();
     let (run, _) = tokio::join!(
         api.ping_server_advanced(advanced_request(id, "legacy")),
         legacy.reply_to_probe(prior),
@@ -1194,15 +1170,14 @@ async fn permission_refresh_persists_observed_levels_and_preserves_advanced_evid
         .unwrap();
 
     let selected = ["MineSearchKnown"];
-    let zero = attempt(AdvancedProbeOutcome::EnteredPlay, Some(0));
+    let [known_identity, fresh_identity] = SYNTHETIC_PROFILES.map(|profile| profile.to_wire());
     let (run, task) = tokio::join!(
         api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &selected)),
-        worker.reply_to_permissions(Some(zero), None),
+        worker.reply_to_permissions(vec![permission(known_identity.clone(), 0)]),
     );
     let result = run.unwrap().into_inner();
-    let target = task.target.unwrap();
-    assert_eq!(target.profiles, [SYNTHETIC_PROFILES[0].to_wire()]);
-    assert_eq!((target.ip.as_str(), target.port), ("192.168.1.2", 25565));
+    assert_eq!(task.profiles, [known_identity.clone()]);
+    assert_eq!((task.ip.as_str(), task.port), ("192.168.1.2", 25565));
     assert_eq!(
         (result.attempted_profiles, result.observed_profiles),
         (1, 1)
@@ -1228,7 +1203,6 @@ async fn permission_refresh_persists_observed_levels_and_preserves_advanced_evid
     assert_eq!(with_zero.players[0].permission_level, Some(0));
     assert_eq!(with_zero.probe_profiles.len(), 1);
     assert_eq!(with_zero.probe_profiles[0].permission_level, Some(0));
-    assert!(with_zero.probe_profiles[0].observed_at > before.probe_profiles[0].observed_at);
 
     use crate::schema::players;
     let mut conn = runtime.state.db.conn().await.unwrap();
@@ -1247,10 +1221,7 @@ async fn permission_refresh_persists_observed_levels_and_preserves_advanced_evid
     let both = ["MineSearchKnown", "MineSearchFresh"];
     let (run, _) = tokio::join!(
         api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &both)),
-        worker.reply_to_permissions(
-            Some(attempt(AdvancedProbeOutcome::Unavailable, None)),
-            Some(attempt(AdvancedProbeOutcome::EnteredPlay, Some(2))),
-        ),
+        worker.reply_to_permissions(vec![permission(fresh_identity, 2)]),
     );
     let result = run.unwrap().into_inner();
     assert_eq!(
@@ -1294,11 +1265,6 @@ async fn permission_refresh_persists_observed_levels_and_preserves_advanced_evid
     assert_eq!(roster.probe_profiles[0].permission_level, Some(2));
     assert_eq!(roster.probe_profiles[1], with_zero.probe_profiles[0]);
 
-    let (run, _) = tokio::join!(
-        api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &both)),
-        worker.reply_to_permissions(Some(zero), None),
-    );
-    assert_eq!(run.unwrap_err().code(), Code::DataLoss);
     assert_eq!(
         api.get_server_summary(api_request(ServerSummaryRequest { server_id: id }))
             .await
@@ -1328,12 +1294,12 @@ async fn permission_refresh_ignores_stale_revisions_and_late_results() {
     let mut second = runtime.open_session().await;
     second.register_probe_worker("second", true).await;
     let known = ["MineSearchKnown"];
-    let level = |level| Some(attempt(AdvancedProbeOutcome::EnteredPlay, Some(level)));
+    let level = |level| vec![permission(SYNTHETIC_PROFILES[0].to_wire(), level)];
 
     let (run, ()) = tokio::join!(
         api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &known)),
         async {
-            let task = first.permissions_task().await.target.unwrap();
+            let task = first.permissions_task().await;
             assert_eq!(
                 editor
                     .ping_server_advanced(advanced_request(id, WORKER_ID))
@@ -1344,11 +1310,11 @@ async fn permission_refresh_ignores_stale_revisions_and_late_results() {
             );
             let (newer, _) = tokio::join!(
                 editor.refresh_probe_permissions(permissions_request(id, "second", 0, &known)),
-                second.reply_to_permissions(level(4), None),
+                second.reply_to_permissions(level(4)),
             );
             newer.unwrap();
             first
-                .advanced_reply(task.request_id, permissions_result(level(2), None))
+                .advanced_reply(task.request_id, permissions_result(level(2)))
                 .await;
         },
     );
@@ -1363,7 +1329,7 @@ async fn permission_refresh_ignores_stale_revisions_and_late_results() {
     let (run, ()) = tokio::join!(
         api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &known)),
         async {
-            let task = first.permissions_task().await.target.unwrap();
+            let task = first.permissions_task().await;
             for port in [25568, 25565] {
                 editor
                     .overwrite_server(api_request(OverwriteServerRequest {
@@ -1375,7 +1341,7 @@ async fn permission_refresh_ignores_stale_revisions_and_late_results() {
                     .unwrap();
             }
             first
-                .advanced_reply(task.request_id, permissions_result(level(0), None))
+                .advanced_reply(task.request_id, permissions_result(level(0)))
                 .await;
         },
     );

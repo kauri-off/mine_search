@@ -258,11 +258,13 @@ message RefreshProbePermissionsRequest {
   string worker_id = 2;
   repeated string names = 3;
   int64 address_revision = 4;
+  repeated worker.ProbeProfileIdentity profiles = 5;
 }
 
 message RefreshProbePermissionsResponse {
   uint32 observed_profiles = 1;
   uint32 attempted_profiles = 2;
+  repeated worker.ProbePermission observations = 3;
 }
 
 message AdvancedPingEvidence {

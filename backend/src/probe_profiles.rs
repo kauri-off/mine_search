@@ -1,7 +1,7 @@
-use proto::worker::AdvancedProbeProfile;
+use proto::worker::ProbeProfileIdentity;
 use uuid::Uuid;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct SyntheticProfile {
     pub name: &'static str,
     pub uuid: Uuid,
@@ -19,14 +19,14 @@ pub const SYNTHETIC_PROFILES: [SyntheticProfile; 2] = [
 ];
 
 impl SyntheticProfile {
-    pub fn from_wire(profile: &AdvancedProbeProfile) -> Option<Self> {
+    pub fn from_wire(profile: &ProbeProfileIdentity) -> Option<Self> {
         SYNTHETIC_PROFILES.into_iter().find(|approved| {
             profile.nick == approved.name && profile.uuid.as_slice() == approved.uuid.as_bytes()
         })
     }
 
-    pub fn to_wire(self) -> AdvancedProbeProfile {
-        AdvancedProbeProfile {
+    pub fn to_wire(self) -> ProbeProfileIdentity {
+        ProbeProfileIdentity {
             nick: self.name.to_owned(),
             uuid: self.uuid.as_bytes().to_vec(),
         }
