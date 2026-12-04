@@ -1,8 +1,8 @@
 use std::{net::SocketAddrV4, sync::Mutex, time::Duration};
 
 use proto::worker::{
-    AdvancedProbeResult, AdvancedProbeTask, ProbeProfileIdentity, RefreshProbePermissionsTask,
-    ServerCommand, server_command,
+    AdvancedProbeResult, AdvancedProbeTask, RefreshProbePermissionsTask, ServerCommand,
+    server_command,
 };
 use tokio::{sync::oneshot, time::timeout};
 use tonic::Status;
@@ -94,7 +94,7 @@ impl AdvancedSession {
     pub async fn refresh_permissions(
         &self,
         addr: SocketAddrV4,
-        profiles: &[ProbeProfileIdentity],
+        profiles: &[MinecraftProfile],
     ) -> Result<AdvancedProbeResult, Status> {
         if !self.supports_permission_refresh {
             return Err(Status::failed_precondition(
@@ -106,7 +106,7 @@ impl AdvancedSession {
                 request_id,
                 ip: addr.ip().to_string(),
                 port: addr.port().into(),
-                profiles: profiles.to_vec(),
+                profiles: profiles.iter().map(MinecraftProfile::to_wire).collect(),
             })
         })
         .await

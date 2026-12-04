@@ -47,10 +47,8 @@ async fn login_exchange<S: AsyncRead + AsyncWrite + Unpin>(
         .write_async(conn)
         .await?;
 
-    let profile = MinecraftProfile {
-        name: "Notch".to_string(),
-        uuid: Uuid::from_u128(0x069a79f444e94726a5befca90e38aaf5),
-    };
+    let profile =
+        MinecraftProfile::new("Notch", Uuid::from_u128(0x069a79f444e94726a5befca90e38aaf5));
 
     c2s::LoginStart { profile: &profile }
         .raw_by_protocol(protocol)?

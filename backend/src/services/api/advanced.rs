@@ -23,7 +23,7 @@ use proto::{
 use tonic::Status;
 use worker::{
     is_probeable_ip,
-    probe_profiles::{SYNTHETIC_PROFILES, find_synthetic_profile},
+    probe_profiles::{MinecraftProfile, SYNTHETIC_PROFILES, find_synthetic_profile},
     valid_port,
 };
 
@@ -266,12 +266,9 @@ pub async fn refresh_permissions(
     }
     let mut identities = HashMap::new();
     for ProbeProfileIdentity { nick, uuid } in request.profiles {
-        if uuid.len() != 16 {
-            return Err(Status::invalid_argument(
-                "profile UUID must contain 16 bytes",
-            ));
-        }
-        if let Some(previous) = identities.insert(nick, uuid.clone())
+        let MinecraftProfile { name, uuid } = MinecraftProfile::from_uuid_bytes(nick, &uuid)
+            .map_err(|_| Status::invalid_argument("profile UUID must contain 16 bytes"))?;
+        if let Some(previous) = identities.insert(name, uuid)
             && previous != uuid
         {
             return Err(Status::invalid_argument(
@@ -283,7 +280,7 @@ pub async fn refresh_permissions(
         if request.names.contains(&profile.name) {
             identities
                 .entry(profile.name.clone())
-                .or_insert_with(|| profile.uuid.as_bytes().to_vec());
+                .or_insert(profile.uuid);
         }
     }
     if identities.is_empty() {
@@ -298,10 +295,10 @@ pub async fn refresh_permissions(
         .map_err(|error| db_err("load permission refresh roster", error))?;
     let profiles: Vec<_> = roster
         .into_iter()
-        .filter_map(|nick| {
+        .filter_map(|name| {
             identities
-                .remove(&nick)
-                .map(|uuid| ProbeProfileIdentity { nick, uuid })
+                .remove(&name)
+                .map(|uuid| MinecraftProfile::new(name, uuid))
         })
         .collect();
     if profiles.is_empty() {
@@ -319,23 +316,24 @@ pub async fn refresh_permissions(
 
     let mut expected: HashMap<_, _> = profiles
         .iter()
-        .map(|profile| (profile.nick.as_str(), profile.uuid.as_slice()))
+        .map(|profile| (profile.name.as_str(), profile.uuid))
         .collect();
     let mut attempted_profiles = profiles.iter().filter_map(find_synthetic_profile).count() as u32;
     let mut observations = Vec::with_capacity(result.observations.len().min(expected.len()));
     for observation in &result.observations {
-        let (Some(profile), Some(level @ 0..=4)) =
+        let (Some(identity), Some(level @ 0..=4)) =
             (&observation.profile, observation.permission_level)
         else {
             return Err(invalid_worker_result());
         };
-        if expected.remove(profile.nick.as_str()) != Some(profile.uuid.as_slice()) {
+        let profile = MinecraftProfile::from_wire(identity).map_err(|_| invalid_worker_result())?;
+        if expected.remove(profile.name.as_str()) != Some(profile.uuid) {
             return Err(invalid_worker_result());
         }
-        if find_synthetic_profile(profile).is_none() {
+        if find_synthetic_profile(&profile).is_none() {
             attempted_profiles += 1;
         }
-        observations.push((profile.nick.as_str(), level as i32));
+        observations.push((identity.nick.as_str(), level as i32));
     }
 
     if store_permissions(&state.db, &target, started_at, &observations).await? {

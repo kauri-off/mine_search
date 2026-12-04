@@ -70,8 +70,12 @@ pub(crate) async fn check(
     port: i32,
     [known, fresh]: [&ProbeProfileIdentity; 2],
 ) -> Result<AdvancedProbeCompleted, AdvancedProbeFailure> {
-    let known = find_synthetic_profile(known).ok_or(AdvancedProbeFailure::WorkerError)?;
-    let fresh = find_synthetic_profile(fresh).ok_or(AdvancedProbeFailure::WorkerError)?;
+    let known =
+        MinecraftProfile::from_wire(known).map_err(|_| AdvancedProbeFailure::WorkerError)?;
+    let fresh =
+        MinecraftProfile::from_wire(fresh).map_err(|_| AdvancedProbeFailure::WorkerError)?;
+    let known = find_synthetic_profile(&known).ok_or(AdvancedProbeFailure::WorkerError)?;
+    let fresh = find_synthetic_profile(&fresh).ok_or(AdvancedProbeFailure::WorkerError)?;
     if known == fresh {
         return Err(AdvancedProbeFailure::WorkerError);
     }
@@ -99,7 +103,11 @@ pub(crate) async fn refresh_permissions(
     profiles: &[ProbeProfileIdentity],
 ) -> Result<ProbePermissionsCompleted, AdvancedProbeFailure> {
     let mut approved = Vec::new();
-    for profile in profiles.iter().filter_map(find_synthetic_profile) {
+    for profile in profiles
+        .iter()
+        .filter_map(|profile| MinecraftProfile::from_wire(profile).ok())
+        .filter_map(|profile| find_synthetic_profile(&profile))
+    {
         if !approved.contains(&profile) {
             approved.push(profile);
         }
