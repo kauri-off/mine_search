@@ -149,11 +149,10 @@ test("advanced ping dispatches immediately and refreshes the summary and an over
     { workerId: "capable", name: "Capable worker", online: true, supportsAdvancedChecks: true },
   ];
   t.mock.method(workerApi, "listWorkers", async () => workers);
-  const player = { id: 8, server_id: first.id, name: "MineSearchKnown", status: "Regular", last_seen_at: first.updated };
+  const player = { id: 8, server_id: first.id, name: "PlayerEight", permission_level: 0, last_seen_at: first.updated };
   const observations = [
-    { name: player.name, permissionLevel: 0, observedAt: first.updated },
-    { name: "MineSearchFresh", observedAt: first.updated },
-    { name: "OutOfRange", permissionLevel: 5, observedAt: first.updated },
+    { name: "TestProfileOne", permissionLevel: 4, observedAt: first.updated },
+    { name: "TestProfileTwo", observedAt: first.updated },
   ];
   const fetchRoster = t.mock.method(serverApi, "fetchPlayerList", () => stale.promise);
   const fetchInfo = t.mock.method(serverApi, "fetchServerInfo");
@@ -176,7 +175,7 @@ test("advanced ping dispatches immediately and refreshes the summary and an over
   const readsBeforeCompletion = fetchRoster.mock.callCount();
   const summaryReadsBeforeCompletion = fetchSummary.mock.callCount();
   const [, staleSignal] = fetchRoster.mock.calls.at(-1).arguments;
-  fetchRoster.mock.mockImplementation(async () => ({ players: [player], probeProfiles: observations }));
+  fetchRoster.mock.mockImplementation(async () => ({ players: [player, { ...player, id: 9, name: "UnknownPlayer", permission_level: undefined }], probeProfiles: observations }));
   fetchSummary.mock.mockImplementation(async () => ({
     ...firstSummary,
     advancedPing: {
@@ -198,21 +197,18 @@ test("advanced ping dispatches immediately and refreshes the summary and an over
   assert.match(summaryCard().querySelector("dd .bg-emerald-950\\/60").textContent, /Connected/);
   assert.match(summaryCard().querySelector("dd .bg-amber-950\\/60").textContent, /First profile entered, second refused/);
   const rows = [...document.querySelectorAll("tbody tr")];
-  assert.equal(rows.length, 4);
-  assert.match(rows[0].textContent, /MineSearchKnown/);
-  assert.ok(rows[0].querySelector("fieldset"));
-  assert.match(rows[1].textContent, /MineSearchKnown.*Test profile.*0 — All players/);
-  assert.match(rows[1].querySelector(".bg-emerald-950\\/60").textContent, /0 — All players/);
-  assert.equal(rows[1].querySelector("button").getAttribute("aria-label"), "Refresh permissions: MineSearchKnown");
-  assert.match(rows[2].textContent, /MineSearchFresh.*Permission level unknown/);
-  assert.match(rows[3].textContent, /Permission level unknown/);
+  assert.equal(rows.length, 2);
+  assert.match(rows[0].textContent, /PlayerEight.*0 — All players/);
+  assert.match(rows[1].textContent, /UnknownPlayer.*Permission level unknown/);
+  assert.ok(document.querySelector('th[scope="col"]:nth-child(2)').textContent.includes("Permission level"));
+  assert.doesNotMatch(document.querySelector("tbody").textContent, /TestProfileOne|TestProfileTwo/);
 
   await setLanguage("ru");
   assert.ok(button("Пинговать"));
   assert.ok(button("Пинговать расширенно"));
   assert.equal(summaryMetric("Клиент без модов"), "Подключился");
   assert.equal(summaryMetric("Белый список"), "Первый профиль вошёл, второму отказано");
-  assert.match(rows[1].textContent, /Тестовый профиль.*0 — Все игроки/);
+  assert.match(rows[0].textContent, /0 — Все игроки/);
 });
 
 test("address changes clear advanced evidence and the picker even when the displayed address returns", { timeout: 5000 }, async (t) => {
@@ -226,12 +222,12 @@ test("address changes clear advanced evidence and the picker even when the displ
     ...firstSummary, advancedPing: { vanillaEntry: 1, whitelistEvidence: 2 },
   }));
   const roster = t.mock.method(serverApi, "fetchPlayerList", async () => ({
-    players: [], probeProfiles: [{ name: "MineSearchFresh", observedAt: first.updated }],
+    players: [{ id: 8, server_id: first.id, name: "PlayerEight", permission_level: 4, last_seen_at: first.updated }],
   }));
   const { button, click, flushQueries } = await mount(t);
   await flushQueries();
   assert.ok(summaryMetric("Whitelist"));
-  assert.match(document.body.textContent, /MineSearchFresh/);
+  assert.match(document.body.textContent, /PlayerEight/);
   await click("Advanced Ping");
   assert.ok(button("Capable worker"));
   const newSummary = Promise.withResolvers();
@@ -243,7 +239,7 @@ test("address changes clear advanced evidence and the picker even when the displ
   assert.equal(button("Capable worker"), undefined);
   assert.equal(ping.mock.callCount(), 0);
   assert.equal(summaryMetric("Whitelist"), undefined);
-  assert.doesNotMatch(document.body.textContent, /MineSearchFresh/);
+  assert.doesNotMatch(document.body.textContent, /PlayerEight/);
   await act(async () => {
     newSummary.resolve(firstSummary);
     newRoster.resolve({ players: [], probeProfiles: [] });
@@ -255,29 +251,6 @@ test("address changes clear advanced evidence and the picker even when the displ
   assert.deepEqual(ping.mock.calls[0].arguments, [first.id, "capable"]);
   assert.deepEqual(errors.mock.calls.map(({ arguments: args }) => args), [["Advanced ping failed"]]);
   assert.equal(button("Advanced Ping")?.disabled, false);
-});
-
-test("an overlapping first player read is refreshed before a role editor unlocks", { timeout: 5000 }, async (t) => {
-  const stale = Promise.withResolvers();
-  const player = { id: 8, server_id: first.id, name: "PlayerEight", status: "Regular", last_seen_at: first.updated };
-  let reads = 0;
-  t.mock.method(serverApi, "fetchPlayerList", async () => ++reads === 1 ? stale.promise : { players: [{ ...player, status: "Admin" }], probeProfiles: [] });
-  const { playerWriteKey, refreshPlayerQueries } = await import("../src/hooks/useServerStream.ts");
-  const { button, queryClient, flushQueries } = await mount(t, { initialSnapshot: false });
-  const saving = Promise.withResolvers();
-  const pendingWrite = queryClient.getMutationCache().build(queryClient, {
-    mutationKey: playerWriteKey(first.id),
-    mutationFn: () => saving.promise,
-    onSuccess: () => refreshPlayerQueries(queryClient, first.id),
-  });
-  await act(async () => { void pendingWrite.execute(); });
-  await act(async () => saving.resolve());
-  await flushQueries();
-  assert.equal(reads, 2);
-  await act(async () => stale.resolve({ players: [player], probeProfiles: [] }));
-  await flushQueries();
-  assert.equal(button("Admin").getAttribute("aria-pressed"), "true");
-  assert.equal(button("Regular").matches(":disabled"), false);
 });
 
 test("the server summary supports loading, retry, live updates and a route with no samples", { timeout: 5000 }, async (t) => {
@@ -325,26 +298,18 @@ test("the server summary supports loading, retry, live updates and a route with 
   assert.deepEqual(fetchSummary.mock.calls.map(({ arguments: [id] }) => id), [first.id, first.id, first.id, first.id, second.id]);
 });
 
-test("successful player changes refresh the summary for the current server", { timeout: 5000 }, async (t) => {
-  const player = { id: 42, server_id: first.id, name: "FixturePlayer", status: "None", last_seen_at: first.updated };
+test("deleting a player refreshes the summary for the current server", { timeout: 5000 }, async (t) => {
+  const player = { id: 42, server_id: first.id, name: "FixturePlayer", last_seen_at: first.updated };
   t.mock.method(serverApi, "fetchPlayerList", async () => ({ players: [player], probeProfiles: [] }));
-  let current = { ...firstSummary, knownPlayers: 1n, adminPlayers: 0n };
+  let current = { ...firstSummary, knownPlayers: 1n, adminPlayers: 1n };
   const fetchSummary = t.mock.method(serverApi, "fetchServerSummary", async () => current);
-  const update = t.mock.method(serverApi, "updatePlayer", async () => {
-    current = { ...current, adminPlayers: 1n };
-  });
   const remove = t.mock.method(serverApi, "deletePlayer", async () => {
     current = { ...current, knownPlayers: 0n, adminPlayers: 0n };
   });
   const { click, flushQueries } = await mount(t);
   await flushQueries();
-  assert.equal(summaryMetric("Admins"), "0");
-  const initialReads = fetchSummary.mock.callCount();
-
-  await click("Admin");
-  await flushQueries();
-  assert.deepEqual(update.mock.calls[0].arguments, [{ id: player.id, status: "Admin" }]);
   assert.equal(summaryMetric("Admins"), "1");
+  const initialReads = fetchSummary.mock.callCount();
 
   const deleteButton = document.querySelector('[aria-label="Delete: FixturePlayer"]');
   assert.ok(deleteButton);
@@ -354,7 +319,7 @@ test("successful player changes refresh the summary for the current server", { t
   assert.deepEqual(remove.mock.calls[0].arguments, [{ id: player.id }]);
   assert.equal(summaryMetric("Known players"), "0");
   assert.equal(summaryMetric("Admins"), "0");
-  assert.deepEqual(fetchSummary.mock.calls.slice(initialReads).map(({ arguments: [id] }) => id), [first.id, first.id]);
+  assert.deepEqual(fetchSummary.mock.calls.slice(initialReads).map(({ arguments: [id] }) => id), [first.id]);
 });
 
 test("an older ping failure cannot end a newer ping after the fallback expires", { timeout: 5000 }, async (t) => {
@@ -430,55 +395,42 @@ test("a completed delete from a previous route leaves the current stream and pin
   await act(async () => ping.resolve());
 });
 
-for (const mutation of ["updatePlayer", "deletePlayer"]) {
-  test(`a failed ${mutation} cannot restore probe results after the address changes`, { timeout: 5000 }, async (t) => {
-    const player = { id: 42, server_id: first.id, name: "FixturePlayer", status: "None", last_seen_at: first.updated };
-    const pending = Promise.withResolvers();
-    let roster = {
-      players: [player],
-      probeProfiles: [{ name: "MineSearchKnown", permissionLevel: 4, observedAt: first.updated }],
-    };
-    t.mock.method(serverApi, "fetchPlayerList", async () => roster);
-    t.mock.method(serverApi, mutation, () => pending.promise);
-    t.mock.method(toast, "error", () => {});
-    const { click, flushQueries } = await mount(t);
-    await flushQueries();
-    assert.match(document.body.textContent, /4 — Owners/);
+test("a failed delete cannot restore permission levels after the address changes", { timeout: 5000 }, async (t) => {
+  const player = { id: 42, server_id: first.id, name: "FixturePlayer", last_seen_at: first.updated };
+  const pending = Promise.withResolvers();
+  let roster = { players: [{ ...player, permission_level: 4 }] };
+  t.mock.method(serverApi, "fetchPlayerList", async () => roster);
+  t.mock.method(serverApi, "deletePlayer", () => pending.promise);
+  t.mock.method(toast, "error", () => {});
+  const { click, flushQueries } = await mount(t);
+  await flushQueries();
+  assert.match(document.body.textContent, /4 — Owners/);
 
-    if (mutation === "updatePlayer") {
-      await click("Admin");
-    } else {
-      await click("Delete: FixturePlayer");
-      await click("Yes");
-    }
+  await click("Delete: FixturePlayer");
+  await click("Yes");
+  roster = { players: [{ ...player, permission_level: 0 }] };
+  await act(async () => streams[0].push({ ...first, port: 25566, address_revision: 1n }));
+  await flushQueries();
+  assert.match(document.body.textContent, /0 — All players/);
+  await act(async () => pending.reject(new Error("synthetic failed mutation")));
+  await flushQueries();
 
-    roster = {
-      players: [player],
-      probeProfiles: [{ name: "MineSearchFresh", permissionLevel: 0, observedAt: first.updated }],
-    };
-    await act(async () => streams[0].push({ ...first, port: 25566, address_revision: 1n }));
-    await flushQueries();
-    assert.match(document.body.textContent, /0 — All players/);
-    await act(async () => pending.reject(new Error("synthetic failed mutation")));
-    await flushQueries();
-
-    assert.doesNotMatch(document.body.textContent, /4 — Owners/);
-    assert.match(document.body.textContent, /0 — All players/);
-  });
-}
+  assert.doesNotMatch(document.body.textContent, /4 — Owners/);
+  assert.match(document.body.textContent, /0 — All players/);
+});
 
 test("an unchanged stream reconnect refreshes a probe completed while disconnected", { timeout: 5000 }, async (t) => {
   let summary = firstSummary;
-  let probeProfiles = [];
+  let players = [];
   t.mock.method(serverApi, "fetchServerSummary", async () => summary);
-  t.mock.method(serverApi, "fetchPlayerList", async () => ({ players: [], probeProfiles }));
+  t.mock.method(serverApi, "fetchPlayerList", async () => ({ players }));
   const { flushQueries } = await mount(t);
   await flushQueries();
   assert.equal(summaryMetric("Whitelist"), undefined);
 
   await act(async () => streams[0].disconnect());
   summary = { ...firstSummary, advancedPing: { vanillaEntry: 1, whitelistEvidence: 2 } };
-  probeProfiles = [{ name: "MineSearchFresh", permissionLevel: 0, observedAt: first.updated }];
+  players = [{ id: 8, server_id: first.id, name: "PlayerEight", permission_level: 0, last_seen_at: first.updated }];
   await act(async () => t.mock.timers.tick(2000));
   assert.equal(streams.length, 2);
   await act(async () => streams[1].push(first));
@@ -543,9 +495,9 @@ test("advanced ping completion preserves a pending server edit", { timeout: 5000
 
 test("returning to a server reloads evidence cached before a probe", { timeout: 5000 }, async (t) => {
   let summary = firstSummary;
-  let probeProfiles = [];
+  let players = [];
   t.mock.method(serverApi, "fetchServerSummary", async () => summary);
-  t.mock.method(serverApi, "fetchPlayerList", async () => ({ players: [], probeProfiles }));
+  t.mock.method(serverApi, "fetchPlayerList", async () => ({ players }));
   const { navigate, flushQueries } = await mount(t);
   await flushQueries();
   assert.equal(summaryMetric("Whitelist"), undefined);
@@ -553,7 +505,7 @@ test("returning to a server reloads evidence cached before a probe", { timeout: 
   await act(async () => streams[1].push(second));
   await flushQueries();
   summary = { ...firstSummary, advancedPing: { vanillaEntry: 1, whitelistEvidence: 2 } };
-  probeProfiles = [{ name: "MineSearchFresh", permissionLevel: 0, observedAt: first.updated }];
+  players = [{ id: 8, server_id: first.id, name: "PlayerEight", permission_level: 0, last_seen_at: first.updated }];
   await navigate(first.id);
   await act(async () => streams[2].push(first));
   await flushQueries();
@@ -563,16 +515,16 @@ test("returning to a server reloads evidence cached before a probe", { timeout: 
 
 test("the first server snapshot refreshes evidence after the initial reads", { timeout: 5000 }, async (t) => {
   let summary = firstSummary;
-  let probeProfiles = [];
+  let players = [];
   t.mock.method(serverApi, "fetchServerSummary", async () => summary);
-  t.mock.method(serverApi, "fetchPlayerList", async () => ({ players: [], probeProfiles }));
+  t.mock.method(serverApi, "fetchPlayerList", async () => ({ players }));
   const { flushQueries } = await mount(t, { initialSnapshot: false });
   await flushQueries();
   assert.equal(summaryMetric("Whitelist"), undefined);
-  assert.doesNotMatch(document.body.textContent, /MineSearchFresh/);
+  assert.doesNotMatch(document.body.textContent, /TestProfileTwo/);
 
   summary = { ...firstSummary, advancedPing: { vanillaEntry: 1, whitelistEvidence: 2 } };
-  probeProfiles = [{ name: "MineSearchFresh", permissionLevel: 0, observedAt: first.updated }];
+  players = [{ id: 8, server_id: first.id, name: "PlayerEight", permission_level: 0, last_seen_at: first.updated }];
   await act(async () => streams[0].push(first));
   await flushQueries();
 
@@ -580,19 +532,19 @@ test("the first server snapshot refreshes evidence after the initial reads", { t
   assert.match(document.body.textContent, /0 — All players/);
 });
 
-test("row and bulk permission refresh pass raw displayed names to a capable worker and miss silently", { timeout: 5000 }, async (t) => {
+test("row and bulk permission refresh submit only ordinary roster rows and refresh their levels", { timeout: 5000 }, async (t) => {
   const workerId = "permission-worker";
   t.mock.method(workerApi, "listWorkers", async () => [
     { workerId: "old", name: "Advanced only", online: true, supportsAdvancedChecks: true },
     { workerId: "offline", name: "Offline permissions", online: false, supportsPermissionRefresh: true },
     { workerId, name: "Permission worker", online: true, supportsAdvancedChecks: true, supportsPermissionRefresh: true },
   ]);
-  const player = { id: 8, server_id: first.id, name: "Alex", status: "Regular", last_seen_at: first.updated };
+  const player = { id: 8, server_id: first.id, name: "Alex", last_seen_at: first.updated };
   const roster = {
-    players: [player, { ...player, id: 9, name: "MineSearchKnown" }],
+    players: [player, { ...player, id: 9, name: "TestProfileOne" }],
     probeProfiles: [
-      { name: "MineSearchKnown", observedAt: first.updated },
-      { name: "MineSearchFresh", observedAt: first.updated },
+      { name: "TestProfileOne", observedAt: first.updated },
+      { name: "TestProfileTwo", observedAt: first.updated },
     ],
   };
   const readRoster = t.mock.method(serverApi, "fetchPlayerList", async () => roster);
@@ -600,6 +552,7 @@ test("row and bulk permission refresh pass raw displayed names to a capable work
   const readHistory = t.mock.method(serverApi, "fetchServerSnapshots");
   const rpc = t.mock.method(serverApi, "refreshProbePermissions", async () => ({ attemptedProfiles: 0, observedProfiles: 0 }));
   const error = t.mock.method(toast, "error", () => {});
+  const info = t.mock.method(toast, "info", () => {});
   const { button, click, flushQueries, setLanguage } = await mount(t);
   await flushQueries();
   const rosterReads = readRoster.mock.callCount();
@@ -614,24 +567,26 @@ test("row and bulk permission refresh pass raw displayed names to a capable work
   await flushQueries();
   assert.deepEqual(rpc.mock.calls[0].arguments[0], { serverId: first.id, addressRevision: 0n, workerId, names: ["Alex"] });
   assert.equal(error.mock.callCount(), 0);
+  assert.equal(info.mock.callCount(), 0);
   assert.equal(readRoster.mock.callCount(), rosterReads);
   assert.equal(button("Refresh permissions: Alex").disabled, false);
 
   readRoster.mock.mockImplementation(async () => ({
     ...roster,
-    probeProfiles: roster.probeProfiles.map((profile) => ({ ...profile, permissionLevel: 0 })),
+    players: [player, { ...roster.players[1], permission_level: 0 }],
   }));
-  rpc.mock.mockImplementation(async () => ({ attemptedProfiles: 2, observedProfiles: 2 }));
+  rpc.mock.mockImplementation(async () => ({ attemptedProfiles: 1, observedProfiles: 1 }));
   await click("Refresh permissions");
   await click("Permission worker");
   await flushQueries();
-  assert.deepEqual(rpc.mock.calls[1].arguments[0].names, ["Alex", "MineSearchKnown", "MineSearchFresh"]);
+  assert.deepEqual(rpc.mock.calls[1].arguments[0].names, ["Alex", "TestProfileOne"]);
   assert.equal(readRoster.mock.callCount(), rosterReads + 1);
   assert.equal(readSummary.mock.callCount(), summaryReads);
   assert.equal(readHistory.mock.callCount(), historyReads);
   const rows = [...document.querySelectorAll("tbody tr")];
-  assert.doesNotMatch(rows[1].textContent, /0 — All players/);
-  assert.match(rows[2].textContent, /0 — All players/);
+  assert.equal(rows.length, 2);
+  assert.doesNotMatch(rows[0].textContent, /0 — All players/);
+  assert.match(rows[1].textContent, /0 — All players/);
 
   await act(async () => streams[0].push({ ...first, probePermissionsUpdate: true }));
   await flushQueries();
@@ -648,8 +603,7 @@ test("permission refresh tracks each requested row across overlapping mutations"
     { workerId: "second", name: "Second worker", online: true, supportsPermissionRefresh: true },
   ]);
   t.mock.method(serverApi, "fetchPlayerList", async () => ({
-    players: [],
-    probeProfiles: ["MineSearchKnown", "MineSearchFresh"].map((name) => ({ name, observedAt: first.updated })),
+    players: ["TestProfileOne", "TestProfileTwo"].map((name, id) => ({ id, name, server_id: first.id, last_seen_at: first.updated })),
   }));
   const known = Promise.withResolvers();
   const fresh = Promise.withResolvers();
@@ -657,23 +611,23 @@ test("permission refresh tracks each requested row across overlapping mutations"
   const errors = t.mock.method(toast, "error", () => {});
   const { button, click, flushQueries } = await mount(t);
   await flushQueries();
-  await click("Refresh permissions: MineSearchKnown");
+  await click("Refresh permissions: TestProfileOne");
   await click("First worker");
   await flushQueries();
-  assert.equal(button("Refresh permissions: MineSearchKnown").getAttribute("aria-busy"), "true");
-  assert.equal(button("Refresh permissions: MineSearchFresh").disabled, false);
+  assert.equal(button("Refresh permissions: TestProfileOne").getAttribute("aria-busy"), "true");
+  assert.equal(button("Refresh permissions: TestProfileTwo").disabled, false);
   assert.equal(button("Refresh permissions").disabled, true);
 
-  await click("Refresh permissions: MineSearchFresh");
+  await click("Refresh permissions: TestProfileTwo");
   await click("Second worker");
   await flushQueries();
   assert.deepEqual(rpc.mock.calls.map(({ arguments: [request] }) => [request.workerId, request.names]), [
-    ["first", ["MineSearchKnown"]], ["second", ["MineSearchFresh"]],
+    ["first", ["TestProfileOne"]], ["second", ["TestProfileTwo"]],
   ]);
   await act(async () => fresh.reject(new ConnectError("synthetic disconnect", Code.Unavailable)));
   await flushQueries();
-  assert.equal(button("Refresh permissions: MineSearchFresh").disabled, false);
-  assert.equal(button("Refresh permissions: MineSearchKnown").disabled, true);
+  assert.equal(button("Refresh permissions: TestProfileTwo").disabled, false);
+  assert.equal(button("Refresh permissions: TestProfileOne").disabled, true);
   assert.equal(button("Refresh permissions").disabled, true);
   assert.deepEqual(errors.mock.calls.map(({ arguments: args }) => args), [["Permission refresh failed"]]);
   await act(async () => known.resolve({ attemptedProfiles: 1, observedProfiles: 0 }));
@@ -687,8 +641,7 @@ test("permission refresh uses the displayed address revision and clears the old 
     { workerId: "worker", name: "Permission worker", online: true, supportsPermissionRefresh: true },
   ]);
   t.mock.method(serverApi, "fetchPlayerList", async () => ({
-    players: [],
-    probeProfiles: [{ name: "MineSearchKnown", observedAt: first.updated }],
+    players: [{ id: 8, server_id: first.id, name: "TestProfileOne", last_seen_at: first.updated }],
   }));
   const old = Promise.withResolvers();
   const rpc = t.mock.method(serverApi, "refreshProbePermissions", (request) => request.addressRevision === 0n
@@ -696,7 +649,7 @@ test("permission refresh uses the displayed address revision and clears the old 
   const errors = t.mock.method(toast, "error", () => {});
   const { button, click, flushQueries } = await mount(t);
   await flushQueries();
-  const row = "Refresh permissions: MineSearchKnown";
+  const row = "Refresh permissions: TestProfileOne";
   await click(row);
   await click("Permission worker");
   await flushQueries();

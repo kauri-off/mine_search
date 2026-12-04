@@ -1,33 +1,21 @@
 import { useState } from "react";
 import { RefreshCw, Trash2 } from "lucide-react";
-import type { ProbeProfile } from "@/gen/api_pb";
-import type { PlayerResponse, PlayerStatus } from "@/types";
-import { CopyButton, ErrorState, StatusBlock } from "@/components";
-import { PLAYER_STATUSES, PLAYER_STATUS_COLOR } from "@/constants/serverDetail";
+import type { PlayerResponse } from "@/types";
+import { CopyButton, ErrorState } from "@/components";
+import { PlayerPermission } from "@/components/PlayerPermission";
 import { useTranslation } from "@/i18n";
 import { absoluteTime, relativeTime } from "@/utils/time";
 import { PingWorkerPicker } from "./PingWorkerPicker";
 
 interface PlayersTableProps {
   players: PlayerResponse[] | undefined;
-  probeProfiles?: ProbeProfile[];
   isLoading?: boolean;
   isError?: boolean;
-  isUpdatingStatus?: boolean;
   refreshingNames: ReadonlySet<string>;
   onRetry?: () => void;
-  onUpdateStatus: (playerId: number, status: PlayerStatus) => void;
   onDeletePlayer: (playerId: number) => void;
   onRefreshPermissions: (workerId: string, names: string[]) => void;
 }
-
-const permissionColors = [
-  "bg-emerald-950/60 text-emerald-300",
-  "bg-sky-950/60 text-sky-300",
-  "bg-indigo-950/60 text-indigo-300",
-  "bg-violet-950/60 text-violet-300",
-  "bg-amber-950/60 text-amber-300",
-];
 
 const SkeletonRows = () => (
   <div aria-busy="true" className="animate-pulse">
@@ -43,14 +31,11 @@ const SkeletonRows = () => (
   </div>
 );
 
-export const PlayersTable = ({ players, probeProfiles, isLoading, isError, isUpdatingStatus, refreshingNames, onRetry, onUpdateStatus, onDeletePlayer, onRefreshPermissions }: PlayersTableProps) => {
+export const PlayersTable = ({ players, isLoading, isError, refreshingNames, onRetry, onDeletePlayer, onRefreshPermissions }: PlayersTableProps) => {
   const { t } = useTranslation();
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [selectedNames, setSelectedNames] = useState<string[] | null>(null);
-  const displayedNames = [...new Set([
-    ...(players?.map((player) => player.name) ?? []),
-    ...(probeProfiles?.map((profile) => profile.name) ?? []),
-  ])];
+  const displayedNames = players?.map((player) => player.name) ?? [];
   const anyRefreshing = displayedNames.some((name) => refreshingNames.has(name));
 
   const refreshRow = (name: string) => {
@@ -105,7 +90,7 @@ export const PlayersTable = ({ players, probeProfiles, isLoading, isError, isUpd
         <SkeletonRows />
       ) : isError ? (
         <ErrorState compact message={t.feedback.playersError} onRetry={onRetry} />
-      ) : (players?.length || probeProfiles?.length) ? (
+      ) : players?.length ? (
         <div className="overflow-x-auto -mx-1">
           <table className="w-full text-sm min-w-full">
             <thead>
@@ -114,7 +99,7 @@ export const PlayersTable = ({ players, probeProfiles, isLoading, isError, isUpd
                   {t.playersTable.name}
                 </th>
                 <th scope="col" className="pb-2.5 text-xs font-medium text-right">
-                  {t.playersTable.status}
+                  {t.playersTable.permissionLevel}
                 </th>
                 <th scope="col" className="pb-2.5 pr-1 w-12">
                   <span className="sr-only">{t.permissionRefresh.rowActions}</span>
@@ -135,20 +120,8 @@ export const PlayersTable = ({ players, probeProfiles, isLoading, isError, isUpd
                       <CopyButton text={player.name} />
                     </div>
                   </td>
-                  <td className="py-2.5 px-2">
-                    <fieldset disabled={isUpdatingStatus} className="flex items-center justify-end gap-1 disabled:opacity-70">
-                      {PLAYER_STATUSES.map((status) => (
-                        <StatusBlock
-                          key={status}
-                          label={t.playerStatus.values[status]}
-                          active={player.status === status}
-                          activeColor={PLAYER_STATUS_COLOR[status]}
-                          onClick={() => {
-                            if (player.status !== status) onUpdateStatus(player.id, status);
-                          }}
-                        />
-                      ))}
-                    </fieldset>
+                  <td className="py-2.5 px-2 text-right">
+                    <PlayerPermission level={player.permission_level} />
                   </td>
                   <td className="py-2.5 pr-1">
                     <div className="flex items-center justify-end gap-1">
@@ -188,30 +161,6 @@ export const PlayersTable = ({ players, probeProfiles, isLoading, isError, isUpd
                   </td>
                 </tr>
               ))}
-              {probeProfiles?.map((profile) => {
-                const level = profile.permissionLevel;
-                return (
-                  <tr key={profile.name} className="border-b border-surface last:border-0">
-                    <td className="py-2.5 pl-1 pr-3">
-                      <span className="text-slate-200 break-all">{profile.name}</span>
-                      <p className="text-xs text-faint mt-0.5">
-                        {t.advancedPing.probeProfile} ·{" "}
-                        <time dateTime={profile.observedAt} title={absoluteTime(profile.observedAt, t.dateFnsLocale)}>
-                          {relativeTime(profile.observedAt, t.dateFnsLocale)}
-                        </time>
-                      </p>
-                    </td>
-                    <td className="py-2.5 px-2 text-right text-xs text-muted">
-                      {level !== undefined && Number.isInteger(level) && level >= 0 && level <= 4 ? (
-                        <span className={`inline-block rounded-md px-2 py-1 font-medium ${permissionColors[level]}`}>
-                          {level} — {t.advancedPing.permissionLevels[level]}
-                        </span>
-                      ) : t.advancedPing.permissionUnknown}
-                    </td>
-                    <td className="py-2.5 pr-1 text-right">{refreshRow(profile.name)}</td>
-                  </tr>
-                );
-              })}
             </tbody>
           </table>
         </div>

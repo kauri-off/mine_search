@@ -32,6 +32,7 @@ use tokio::{
 };
 use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
 use tonic::{Code, Request, Streaming, transport::Server};
+use worker::probe_profiles::{SYNTHETIC_PROFILES, SyntheticProfile};
 
 use super::WorkerService;
 use crate::{
@@ -935,8 +936,10 @@ fn permissions_result(
     fresh_profile: Option<AdvancedProbeAttempt>,
 ) -> advanced_probe_result::Result {
     advanced_probe_result::Result::Permissions(ProbePermissionsCompleted {
-        known_profile,
-        fresh_profile,
+        attempts: [known_profile, fresh_profile]
+            .into_iter()
+            .flatten()
+            .collect(),
     })
 }
 
@@ -947,8 +950,7 @@ fn probe(
     advanced_probe_result::Result::Completed(AdvancedProbeCompleted {
         protocol: Some(765),
         version_name: Some("Synthetic Advanced version".into()),
-        known_profile: Some(known),
-        fresh_profile: Some(fresh),
+        attempts: vec![known, fresh],
     })
 }
 
@@ -1006,7 +1008,11 @@ async fn advanced_ping_dispatches_to_the_selected_worker_and_refreshes_ordinary_
         );
     }
 
-    let mut legacy = runtime.session(None).await;
+    let mut legacy = runtime.open_session().await;
+    legacy
+        .send(Kind::Register(worker_registration(None, 2)))
+        .await;
+    assert!(matches!(legacy.command().await, Cmd::SetConfig(_)));
     assert_eq!(
         api.ping_server_advanced(advanced_request(id, WORKER_ID))
             .await
@@ -1079,6 +1085,11 @@ async fn advanced_ping_dispatches_to_the_selected_worker_and_refreshes_ordinary_
     );
     run.unwrap();
     assert_eq!((task.ip.as_str(), task.port), ("192.0.1.2", 25565));
+    assert_eq!(task.profiles.len(), SYNTHETIC_PROFILES.len());
+    for (profile, expected) in task.profiles.iter().zip(SYNTHETIC_PROFILES) {
+        assert_eq!(profile.nick, expected.name);
+        assert_eq!(profile.uuid.as_slice(), expected.uuid.as_bytes());
+    }
     let mut refresh = bounded("advanced details refresh", stream.message())
         .await
         .unwrap()
@@ -1121,6 +1132,7 @@ async fn advanced_ping_dispatches_to_the_selected_worker_and_refreshes_ordinary_
     assert_eq!(roster.players[0].status(), PlayerStatus::Admin);
     assert_eq!(roster.probe_profiles.len(), 1);
     assert_eq!(roster.players[0].name, roster.probe_profiles[0].name);
+    assert_eq!(roster.players[0].permission_level, Some(0));
     assert_eq!(roster.probe_profiles[0].permission_level, Some(0));
 
     for (result, code) in [
@@ -1385,7 +1397,7 @@ async fn advanced_pings_on_separate_workers_can_overlap_without_late_results_sup
 }
 
 #[tokio::test]
-async fn permission_refresh_forwards_names_and_updates_only_observed_test_profiles() {
+async fn permission_refresh_selects_allowed_roster_players_and_preserves_advanced_evidence() {
     let runtime = Runtime::start().await;
     let mut api = ApiClient::connect(runtime.endpoint.clone()).await.unwrap();
     let id = advanced_target(&runtime, "192.0.1.2", 25565).await;
@@ -1428,7 +1440,7 @@ async fn permission_refresh_forwards_names_and_updates_only_observed_test_profil
         legacy.reply_to_probe(prior),
     );
     run.unwrap();
-    let summary = api
+    let mut summary = api
         .get_server_summary(api_request(ServerSummaryRequest { server_id: id }))
         .await
         .unwrap()
@@ -1452,23 +1464,26 @@ async fn permission_refresh_forwards_names_and_updates_only_observed_test_profil
         .unwrap();
 
     let miss = ["Alex", "minesearchknown", "MineSearchFresh "];
-    let (run, task) = tokio::join!(
-        api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &miss)),
-        worker.reply_to_permissions(None, None),
+    for (server_id, names) in [
+        (id, miss.as_slice()),
+        (reserved_id, &["Alex"][..]),
+        (id, &["MineSearchFresh"][..]),
+    ] {
+        let result = api
+            .refresh_probe_permissions(permissions_request(server_id, WORKER_ID, 0, names))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(
+            (result.attempted_profiles, result.observed_profiles),
+            (0, 0)
+        );
+    }
+    assert!(
+        timeout(Duration::from_millis(50), worker.incoming.message())
+            .await
+            .is_err()
     );
-    let result = run.unwrap().into_inner();
-    assert_eq!(task.names, miss);
-    assert_eq!(
-        (result.attempted_profiles, result.observed_profiles),
-        (0, 0)
-    );
-    let (run, task) = tokio::join!(
-        api.refresh_probe_permissions(permissions_request(reserved_id, WORKER_ID, 0, &["Alex"])),
-        worker.reply_to_permissions(None, None),
-    );
-    assert_eq!(task.target.unwrap().ip, "192.0.2.2");
-    assert_eq!(task.names, ["Alex"]);
-    assert_eq!(run.unwrap().into_inner(), result);
     assert!(matches!(events.try_recv(), Err(TryRecvError::Empty)));
     assert_eq!(
         api.list_players(api_request(PlayerListRequest { server_id: id }))
@@ -1478,15 +1493,15 @@ async fn permission_refresh_forwards_names_and_updates_only_observed_test_profil
         before
     );
 
-    let selected = ["MineSearchKnown", "Alex", "MineSearchKnown"];
+    let selected = ["MineSearchKnown"];
     let zero = attempt(AdvancedProbeOutcome::EnteredPlay, Some(0));
     let (run, task) = tokio::join!(
         api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &selected)),
         worker.reply_to_permissions(Some(zero), None),
     );
     let result = run.unwrap().into_inner();
-    assert_eq!(task.names, selected);
     let target = task.target.unwrap();
+    assert_eq!(target.profiles, [SYNTHETIC_PROFILES[0].to_wire()]);
     assert_eq!((target.ip.as_str(), target.port), ("192.0.1.2", 25565));
     assert_eq!(
         (result.attempted_profiles, result.observed_profiles),
@@ -1509,10 +1524,42 @@ async fn permission_refresh_forwards_names_and_updates_only_observed_test_profil
         .await
         .unwrap()
         .into_inner();
-    assert_eq!(with_zero.players, before.players);
+    assert_eq!(with_zero.players[0].id, before.players[0].id);
+    assert_eq!(with_zero.players[0].permission_level, Some(0));
     assert_eq!(with_zero.probe_profiles.len(), 1);
     assert_eq!(with_zero.probe_profiles[0].permission_level, Some(0));
     assert!(with_zero.probe_profiles[0].observed_at > before.probe_profiles[0].observed_at);
+
+    use crate::schema::players;
+    let mut conn = runtime.state.db.conn().await.unwrap();
+    for name in ["MineSearchFresh", "Alex"] {
+        diesel::insert_into(players::table)
+            .values((
+                players::server_id.eq(id),
+                players::name.eq(name),
+                players::last_seen_at.eq(0),
+            ))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
+    drop(conn);
+    summary.known_players += 2;
+
+    let unchanged = api
+        .refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &["Alex"]))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        (unchanged.attempted_profiles, unchanged.observed_profiles),
+        (0, 0)
+    );
+    assert!(
+        timeout(Duration::from_millis(50), worker.incoming.message())
+            .await
+            .is_err()
+    );
 
     let both = [
         "MineSearchFresh",
@@ -1528,7 +1575,10 @@ async fn permission_refresh_forwards_names_and_updates_only_observed_test_profil
         ),
     );
     let result = run.unwrap().into_inner();
-    assert_eq!(task.names, both);
+    assert_eq!(
+        task.target.unwrap().profiles,
+        SYNTHETIC_PROFILES.map(SyntheticProfile::to_wire)
+    );
     assert_eq!(
         (result.attempted_profiles, result.observed_profiles),
         (2, 1)
@@ -1538,13 +1588,44 @@ async fn permission_refresh_forwards_names_and_updates_only_observed_test_profil
         .await
         .unwrap()
         .into_inner();
-    assert_eq!(roster.players, before.players);
+    assert_eq!(roster.players.len(), 3);
+    for (name, level) in [
+        ("MineSearchKnown", Some(0)),
+        ("MineSearchFresh", Some(2)),
+        ("Alex", None),
+    ] {
+        assert_eq!(
+            roster
+                .players
+                .iter()
+                .find(|player| player.name == name)
+                .unwrap()
+                .permission_level,
+            level
+        );
+    }
+    let search = api
+        .search_players(api_request(PlayerSearchRequest {
+            permission_level: Some(0),
+            ..Default::default()
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(search.players.len(), 1);
+    assert_eq!(
+        (
+            search.players[0].server_id,
+            search.players[0].permission_level
+        ),
+        (id, Some(0))
+    );
     assert_eq!(roster.probe_profiles.len(), 2);
     assert_eq!(roster.probe_profiles[0].permission_level, Some(2));
     assert_eq!(roster.probe_profiles[1], with_zero.probe_profiles[0]);
 
     let (run, _) = tokio::join!(
-        api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &["Alex"])),
+        api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &both)),
         worker.reply_to_permissions(Some(zero), None),
     );
     assert_eq!(run.unwrap_err().code(), Code::DataLoss);

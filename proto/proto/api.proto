@@ -280,6 +280,7 @@ message Player {
   string name = 3;
   PlayerStatus status = 4;
   string last_seen_at = 5;
+  optional uint32 permission_level = 6;
 }
 message ProbeProfile {
   string name = 1;
@@ -298,6 +299,7 @@ message PlayerSearchRequest {
   optional string name_contains = 3;
   optional PlayerStatus status = 4;
   optional bool licensed = 5;
+  optional uint32 permission_level = 6;
 }
 
 message PlayerSearchResult {
@@ -309,6 +311,7 @@ message PlayerSearchResult {
   string last_seen_at = 6;
   bool licensed = 7;
   int32 server_port = 8;
+  optional uint32 permission_level = 9;
 }
 message PlayerSearchResponse {
   repeated PlayerSearchResult players = 1;

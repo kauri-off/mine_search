@@ -3,11 +3,11 @@ import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link, useSearchParams } from "react-router-dom";
 import { Search, ExternalLink, X } from "lucide-react";
-import type { PlayerSearchResponse, PlayerStatus } from "@/types";
+import type { PlayerSearchResponse } from "@/types";
 import { serverApi } from "@/api/client";
 import { useTranslation } from "@/i18n";
-import { CopyButton, ErrorState, Spinner, StatusBlock } from "@/components";
-import { PLAYER_STATUSES, PLAYER_STATUS_COLOR } from "@/constants/serverDetail";
+import { CopyButton, ErrorState, Spinner } from "@/components";
+import { PlayerPermission } from "@/components/PlayerPermission";
 import { cn } from "@/cn";
 import { formatAddress, serverPath } from "@/utils/address";
 import { boolParam, parseBool } from "@/utils/filterParams";
@@ -106,10 +106,10 @@ const PlayerRows = ({
                       height={28}
                       className="w-7 h-7 rounded bg-surface shrink-0"
                     />
-                    <StatusBlock label={t.playerStatus.values[player.status]} active activeColor={PLAYER_STATUS_COLOR[player.status]} />
                     <span className="text-slate-200 font-medium truncate" title={player.name}>
                       {player.name}
                     </span>
+                    <PlayerPermission level={player.permission_level} />
                     <span
                       className={cn(
                         "px-1.5 py-0.5 rounded text-[10px] font-medium border shrink-0",
@@ -169,8 +169,8 @@ export const Players = () => {
   const [params, setParams] = useSearchParams();
 
   const urlName = params.get("q") ?? "";
-  const rawStatus = params.get("status") as PlayerStatus | null;
-  const statusFilter = rawStatus && PLAYER_STATUSES.includes(rawStatus) ? rawStatus : null;
+  const rawPermissionLevel = params.get("permission");
+  const permissionFilter = rawPermissionLevel && /^[0-4]$/.test(rawPermissionLevel) ? Number(rawPermissionLevel) : null;
   const licenseFilter = parseBool(params.get("licensed"));
 
   const [nameInput, setNameInput] = useState(urlName);
@@ -202,10 +202,10 @@ export const Players = () => {
     timer.current = setTimeout(() => patchParams({ q: value.trim() }), 400);
   };
 
-  const setStatus = (status: PlayerStatus | null) => patchParams({ status });
+  const setPermission = (level: number | null) => patchParams({ permission: level?.toString() ?? null });
   const setLicense = (value: boolean | null) => patchParams({ licensed: value === null ? null : boolParam(value) });
 
-  const hasActiveFilters = statusFilter !== null || licenseFilter !== null || urlName !== "";
+  const hasActiveFilters = permissionFilter !== null || licenseFilter !== null || urlName !== "";
 
   const clearAllFilters = () => {
     cancelTimer();
@@ -224,13 +224,13 @@ export const Players = () => {
     isPlaceholderData,
     refetch,
   } = useInfiniteQuery({
-    queryKey: ["players", urlName, statusFilter, licenseFilter],
+    queryKey: ["players", urlName, permissionFilter, licenseFilter],
     queryFn: ({ pageParam }) =>
       serverApi.searchPlayers({
         limit: LIMIT,
         offset_id: pageParam,
         name_contains: urlName || null,
-        status: statusFilter,
+        permission_level: permissionFilter,
         licensed: licenseFilter,
       }),
     getNextPageParam: (lastPage) => (lastPage.length < LIMIT ? undefined : lastPage.at(-1)!.id),
@@ -267,19 +267,19 @@ export const Players = () => {
           </div>
 
           <div className="flex flex-wrap gap-4">
-            <div role="group" aria-label={t.playerStatus.label} className="flex items-center gap-1.5 flex-wrap">
-              <button type="button" aria-pressed={statusFilter === null} onClick={() => setStatus(null)} className={filterBtnClass(statusFilter === null)}>
-                {t.players.statusAll}
+            <div role="group" aria-label={t.playersTable.permissionLevel} className="flex items-center gap-1.5 flex-wrap">
+              <button type="button" aria-pressed={permissionFilter === null} onClick={() => setPermission(null)} className={filterBtnClass(permissionFilter === null)}>
+                {t.players.permissionAll}
               </button>
-              {PLAYER_STATUSES.map((s) => (
+              {t.advancedPing.permissionLevels.map((label, level) => (
                 <button
-                  key={s}
+                  key={level}
                   type="button"
-                  aria-pressed={statusFilter === s}
-                  onClick={() => setStatus(statusFilter === s ? null : s)}
-                  className={filterBtnClass(statusFilter === s)}
+                  aria-pressed={permissionFilter === level}
+                  onClick={() => setPermission(permissionFilter === level ? null : level)}
+                  className={filterBtnClass(permissionFilter === level)}
                 >
-                  {t.playerStatus.values[s]}
+                  {level} — {label}
                 </button>
               ))}
             </div>

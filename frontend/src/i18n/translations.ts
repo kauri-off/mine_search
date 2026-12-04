@@ -38,7 +38,6 @@ export interface Translations {
     action: string;
     pending: string;
     error: string;
-    probeProfile: string;
     permissionLevels: readonly [string, string, string, string, string];
     permissionUnknown: string;
     noCapableWorkers: string;
@@ -74,7 +73,6 @@ export interface Translations {
     pingCancel: string;
     updateError: string;
     deleteError: string;
-    playerUpdateError: string;
     playerDeleteError: string;
     loadError: string;
     historyError: string;
@@ -158,14 +156,6 @@ export interface Translations {
       Password: string;
       Modded: string;
       Broken: string;
-    };
-  };
-  playerStatus: {
-    label: string;
-    values: {
-      None: string;
-      Regular: string;
-      Admin: string;
     };
   };
   workerSelect: {
@@ -259,7 +249,7 @@ export interface Translations {
   playersTable: {
     title: string;
     name: string;
-    status: string;
+    permissionLevel: string;
     empty: string;
     deletePlayer: string;
     deleteConfirm: string;
@@ -299,7 +289,7 @@ export interface Translations {
   players: {
     title: string;
     searchPlaceholder: string;
-    statusAll: string;
+    permissionAll: string;
     licensed: string;
     cracked: string;
     licenseAll: string;

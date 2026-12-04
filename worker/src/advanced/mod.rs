@@ -7,11 +7,11 @@ use anyhow::{Context, bail, ensure};
 use mc_protocol::{packet::UncompressedPacket, ser::deserialize_string_with_max, varint::VarInt};
 use proto::worker::{
     AdvancedProbeAttempt, AdvancedProbeCompleted, AdvancedProbeFailure,
-    AdvancedProbeOutcome as ProbeOutcome, FRESH_PROBE_PROFILE, KNOWN_PROBE_PROFILE,
+    AdvancedProbeOutcome as ProbeOutcome, AdvancedProbeProfile,
 };
 use serde::Deserialize;
 use tokio::{io::AsyncReadExt, net::TcpStream, time::timeout};
-use uuid::Uuid;
+use worker::probe_profiles::SyntheticProfile;
 
 use crate::{
     engine::Engine,
@@ -35,46 +35,6 @@ const MAX_ADVANCED_FRAME_LEN: usize = (1 << (7 * MAX_ADVANCED_FRAME_LENGTH_BYTES
 const MAX_LEGACY_PLAY_INFLATED_LEN: usize = 1 << 21;
 const MAX_ADVANCED_INFLATED_LEN: usize = 1 << 23;
 const MAX_ADVANCED_FRAMES_PER_PHASE: usize = 128;
-
-#[derive(Clone, Copy)]
-struct SyntheticProfile {
-    name: &'static str,
-    uuid: Uuid,
-}
-
-const KNOWN_PROFILE: SyntheticProfile = SyntheticProfile {
-    name: KNOWN_PROBE_PROFILE,
-    uuid: Uuid::from_u128(0x1553e2f8_8d66_3c59_9297_b9c9b45c8d06),
-};
-
-const FRESH_PROFILE: SyntheticProfile = SyntheticProfile {
-    name: FRESH_PROBE_PROFILE,
-    uuid: Uuid::from_u128(0x31ac7755_b384_3286_84f4_524147335052),
-};
-
-#[derive(Clone, Copy)]
-pub(crate) struct ProbeProfiles {
-    known: bool,
-    fresh: bool,
-}
-
-impl ProbeProfiles {
-    pub(crate) const ALL: Self = Self {
-        known: true,
-        fresh: true,
-    };
-
-    pub(crate) fn from_names(names: &[String]) -> Self {
-        Self {
-            known: names.iter().any(|name| name == KNOWN_PROFILE.name),
-            fresh: names.iter().any(|name| name == FRESH_PROFILE.name),
-        }
-    }
-
-    pub(crate) fn is_empty(self) -> bool {
-        !self.known && !self.fresh
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ProbeAttempt {
@@ -106,8 +66,21 @@ pub(crate) async fn check(
     engine: &Engine,
     ip: &str,
     port: i32,
-    profiles: ProbeProfiles,
+    profiles: &[AdvancedProbeProfile],
+    permissions_only: bool,
 ) -> Result<AdvancedProbeCompleted, AdvancedProbeFailure> {
+    let profile_count = if permissions_only { 1..=2 } else { 2..=2 };
+    if !profile_count.contains(&profiles.len())
+        || matches!(profiles, [first, second] if first == second)
+    {
+        return Err(AdvancedProbeFailure::WorkerError);
+    }
+    let profiles = profiles
+        .iter()
+        .map(|profile| {
+            SyntheticProfile::from_wire(profile).ok_or(AdvancedProbeFailure::WorkerError)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let addr: Ipv4Addr = ip
         .parse()
         .map_err(|_| AdvancedProbeFailure::TargetRejected)?;
@@ -117,7 +90,7 @@ pub(crate) async fn check(
     probe_target(
         SocketAddrV4::new(addr, port),
         || !engine.excludes(addr),
-        profiles,
+        &profiles,
     )
     .await
 }
@@ -125,11 +98,8 @@ pub(crate) async fn check(
 async fn probe_target(
     target: SocketAddrV4,
     allowed: impl Fn() -> bool,
-    profiles: ProbeProfiles,
+    profiles: &[SyntheticProfile],
 ) -> Result<AdvancedProbeCompleted, AdvancedProbeFailure> {
-    if profiles.is_empty() {
-        return Ok(AdvancedProbeCompleted::default());
-    }
     let status = match timeout(STATUS_TIMEOUT, read_status(target)).await {
         Ok(Ok(status)) => status,
         Ok(Err(error)) if is_local_error(&error) => return Err(AdvancedProbeFailure::WorkerError),
@@ -139,37 +109,28 @@ async fn probe_target(
                 permission_level: None,
             };
             return Ok(AdvancedProbeCompleted {
-                known_profile: profiles.known.then_some(unavailable),
-                fresh_profile: profiles.fresh.then_some(unavailable),
+                attempts: vec![unavailable; profiles.len()],
                 ..Default::default()
             });
         }
     };
     let protocol = Protocol::for_number(status.protocol);
-    let attempt = async |profile| match &protocol {
-        Some(protocol) if allowed() => Ok(probe_profile(target, protocol, profile).await.into()),
-        Some(_) => Err(AdvancedProbeFailure::TargetRejected),
-        None => Ok(ProbeAttempt {
-            outcome: ProbeOutcome::Unsupported,
-            permission_level: None,
-        }
-        .into()),
-    };
-    let known_profile = if profiles.known {
-        Some(attempt(KNOWN_PROFILE).await?)
-    } else {
-        None
-    };
-    let fresh_profile = if profiles.fresh {
-        Some(attempt(FRESH_PROFILE).await?)
-    } else {
-        None
-    };
+    let mut attempts = Vec::with_capacity(profiles.len());
+    for &profile in profiles {
+        let attempt = match &protocol {
+            Some(protocol) if allowed() => probe_profile(target, protocol, profile).await,
+            Some(_) => return Err(AdvancedProbeFailure::TargetRejected),
+            None => ProbeAttempt {
+                outcome: ProbeOutcome::Unsupported,
+                permission_level: None,
+            },
+        };
+        attempts.push(attempt.into());
+    }
     Ok(AdvancedProbeCompleted {
         version_name: Some(status.name),
         protocol: Some(status.protocol),
-        known_profile,
-        fresh_profile,
+        attempts,
     })
 }
 

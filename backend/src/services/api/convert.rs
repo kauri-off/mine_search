@@ -33,13 +33,14 @@ pub fn proto_status(s: DbStatus) -> i32 {
     }
 }
 
-pub fn player_info(player: PlayerModel) -> Player {
+pub fn player_info(player: PlayerModel, permission_level: Option<i32>) -> Player {
     Player {
         id: player.id,
         server_id: player.server_id,
         name: player.name,
         status: proto_status(player.status),
         last_seen_at: timestamp(player.last_seen_at),
+        permission_level: permission_level.map(|level| level as u32),
     }
 }
 

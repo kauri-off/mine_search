@@ -45,7 +45,6 @@ export const ru: Translations = {
     action: "Пинговать расширенно",
     pending: "Выполняется расширенный пинг…",
     error: "Не удалось выполнить расширенный пинг",
-    probeProfile: "Тестовый профиль",
     permissionLevels: ["Все игроки", "Модераторы", "Мастера игры", "Администраторы", "Владельцы"],
     permissionUnknown: "Уровень прав неизвестен",
     noCapableWorkers: "Нет воркеров онлайн с поддержкой расширенного пинга.",
@@ -89,7 +88,6 @@ export const ru: Translations = {
     pingCancel: "Отмена",
     updateError: "Не удалось сохранить изменение",
     deleteError: "Не удалось удалить сервер",
-    playerUpdateError: "Не удалось обновить игрока",
     playerDeleteError: "Не удалось удалить игрока",
     loadError: "Не удалось загрузить сервер",
     historyError: "Не удалось загрузить историю игроков",
@@ -169,14 +167,6 @@ export const ru: Translations = {
       Password: "Пароль",
       Modded: "Моды",
       Broken: "Сломан",
-    },
-  },
-  playerStatus: {
-    label: "Статус игрока",
-    values: {
-      None: "Без статуса",
-      Regular: "Игрок",
-      Admin: "Админ",
     },
   },
   workerSelect: {
@@ -270,7 +260,7 @@ export const ru: Translations = {
   playersTable: {
     title: "Игроки",
     name: "Имя",
-    status: "Статус",
+    permissionLevel: "Уровень прав",
     empty: "Нет игроков",
     deletePlayer: "Удалить",
     deleteConfirm: "Удалить этого игрока?",
@@ -310,7 +300,7 @@ export const ru: Translations = {
   players: {
     title: "Игроки",
     searchPlaceholder: "Поиск по имени...",
-    statusAll: "Все",
+    permissionAll: "Все",
     licensed: "Лицензия",
     cracked: "Крякнутый",
     licenseAll: "Все",

@@ -16,18 +16,18 @@ use proto::{
     },
     worker::{
         AdvancedProbeAttempt, AdvancedProbeFailure, AdvancedProbeOutcome, AdvancedProbeResult,
-        FRESH_PROBE_PROFILE, KNOWN_PROBE_PROFILE, advanced_probe_result::Result as ProbeResult,
+        advanced_probe_result::Result as ProbeResult,
     },
 };
 use tonic::Status;
-use worker::{is_probeable_ip, valid_port};
+use worker::{is_probeable_ip, probe_profiles::SYNTHETIC_PROFILES, valid_port};
 
 use super::{conn, db_err, players::MAX_SERVER_PLAYERS};
 use crate::{
     database::{DatabaseWrapper, SqliteDb},
     persistence::now_micros,
     sanitize::{MAX_PLAYER_NAME_CHARS, MAX_VERSION_CHARS, clean_text},
-    schema::servers,
+    schema::{players, servers},
     state::AppState,
 };
 
@@ -100,21 +100,21 @@ impl TryFrom<AdvancedProbeResult> for CheckResult {
 
     fn try_from(reply: AdvancedProbeResult) -> Result<Self, Status> {
         match reply.result {
-            Some(ProbeResult::Completed(result)) => Ok(Self {
-                version_name: result
-                    .version_name
-                    .map(|name| clean_text(&name, MAX_VERSION_CHARS))
-                    .filter(|name| !name.is_empty()),
-                protocol: result.protocol,
-                known: result
-                    .known_profile
-                    .ok_or_else(invalid_worker_result)?
-                    .try_into()?,
-                fresh: result
-                    .fresh_profile
-                    .ok_or_else(invalid_worker_result)?
-                    .try_into()?,
-            }),
+            Some(ProbeResult::Completed(result)) => {
+                let [known, fresh] = result
+                    .attempts
+                    .try_into()
+                    .map_err(|_| invalid_worker_result())?;
+                Ok(Self {
+                    version_name: result
+                        .version_name
+                        .map(|name| clean_text(&name, MAX_VERSION_CHARS))
+                        .filter(|name| !name.is_empty()),
+                    protocol: result.protocol,
+                    known: Observation::try_from(known)?,
+                    fresh: Observation::try_from(fresh)?,
+                })
+            }
             Some(ProbeResult::Failure(failure)) => Err(worker_failure(failure)),
             _ => Err(invalid_worker_result()),
         }
@@ -234,9 +234,9 @@ async fn store_check(
             if inserted == 0 {
                 return Ok(false);
             }
-            for (name, observation) in [(KNOWN_PROBE_PROFILE, result.known), (FRESH_PROBE_PROFILE, result.fresh)] {
+            for (profile, observation) in SYNTHETIC_PROFILES.into_iter().zip([result.known, result.fresh]) {
                 if observation.outcome == Outcome::EnteredPlay {
-                    store_profile(conn, &target, name, started_at, checked_at, observation.permission).await?;
+                    store_profile(conn, &target, profile.name, started_at, checked_at, observation.permission).await?;
                 }
             }
             Ok(true)
@@ -262,7 +262,7 @@ pub async fn ping(state: &AppState, server_id: i32, worker_id: &str) -> Result<(
     let addr = target.probe_addr()?;
     let worker = state.registry.advanced_session(worker_id).await?;
     let started_at = probe_started_at();
-    let result = worker.check(addr).await?.try_into()?;
+    let result = worker.check(addr, &SYNTHETIC_PROFILES).await?.try_into()?;
     store_check(&state.db, target, started_at, result).await?;
     state.events.notify_advanced_ping(server_id);
     Ok(())
@@ -280,7 +280,7 @@ pub async fn refresh_permissions(
             "select an online worker for permission refresh",
         ));
     }
-    if request.names.len() > MAX_SERVER_PLAYERS as usize + 2
+    if request.names.len() > MAX_SERVER_PLAYERS as usize + SYNTHETIC_PROFILES.len()
         || request
             .names
             .iter()
@@ -294,38 +294,48 @@ pub async fn refresh_permissions(
     if target.address_revision != request.address_revision {
         return Err(address_changed());
     }
+    let mut profiles: Vec<_> = SYNTHETIC_PROFILES
+        .into_iter()
+        .filter(|profile| request.names.iter().any(|name| name == profile.name))
+        .collect();
+    if profiles.is_empty() {
+        return Ok(RefreshProbePermissionsResponse::default());
+    }
+    let roster = players::table
+        .filter(players::server_id.eq(target.server_id))
+        .filter(players::name.eq_any(profiles.iter().map(|profile| profile.name)))
+        .select(players::name)
+        .load::<String>(&mut conn(&state.db).await?)
+        .await
+        .map_err(|error| db_err("load permission refresh roster", error))?;
+    profiles.retain(|profile| roster.iter().any(|name| name == profile.name));
+    if profiles.is_empty() {
+        return Ok(RefreshProbePermissionsResponse::default());
+    }
+    let addr = target.probe_addr()?;
     let worker = state.registry.advanced_session(&request.worker_id).await?;
     let started_at = probe_started_at();
-    let reply = worker
-        .refresh_permissions(&target.ip, target.port, &request.names)
-        .await?;
+    let reply = worker.refresh_permissions(addr, &profiles).await?;
     let result = match reply.result {
         Some(ProbeResult::Permissions(result)) => result,
         Some(ProbeResult::Failure(failure)) => return Err(worker_failure(failure)),
         _ => return Err(invalid_worker_result()),
     };
 
-    let mut response = RefreshProbePermissionsResponse::default();
+    if result.attempts.len() != profiles.len() {
+        return Err(invalid_worker_result());
+    }
+    let mut response = RefreshProbePermissionsResponse {
+        attempted_profiles: profiles.len() as u32,
+        observed_profiles: 0,
+    };
     let mut observations = Vec::new();
-    for (name, attempt) in [
-        (KNOWN_PROBE_PROFILE, result.known_profile),
-        (FRESH_PROBE_PROFILE, result.fresh_profile),
-    ] {
-        if attempt.is_some() != request.names.iter().any(|requested| requested == name) {
-            return Err(invalid_worker_result());
-        }
-        if let Some(attempt) = attempt {
-            response.attempted_profiles += 1;
-            if let Some(permission) = Observation::try_from(attempt)?.permission {
-                observations.push((name, permission));
-                response.observed_profiles += 1;
-            }
+    for (profile, attempt) in profiles.into_iter().zip(result.attempts) {
+        if let Some(permission) = Observation::try_from(attempt)?.permission {
+            observations.push((profile.name, permission));
+            response.observed_profiles += 1;
         }
     }
-    if response.attempted_profiles == 0 {
-        return Ok(response);
-    }
-    target.probe_addr()?;
 
     if store_permissions(&state.db, &target, started_at, &observations).await? {
         state.events.notify_probe_permissions(target.server_id);

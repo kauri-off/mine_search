@@ -147,11 +147,14 @@ message AdvancedProbeTask {
   string request_id = 1;
   string ip = 2;
   int32 port = 3;
+  reserved 4;
+  repeated AdvancedProbeProfile profiles = 5;
 }
 
 message RefreshProbePermissionsTask {
   AdvancedProbeTask target = 1;
-  repeated string names = 2;
+  reserved 2;
+  reserved "names";
 }
 
 message AdvancedProbeResult {
@@ -166,18 +169,25 @@ message AdvancedProbeResult {
 message AdvancedProbeCompleted {
   optional string version_name = 1;
   optional int32 protocol = 2;
-  AdvancedProbeAttempt known_profile = 3;
-  AdvancedProbeAttempt fresh_profile = 4;
+  reserved 3, 4;
+  reserved "known_profile", "fresh_profile";
+  repeated AdvancedProbeAttempt attempts = 5;
 }
 
 message ProbePermissionsCompleted {
-  AdvancedProbeAttempt known_profile = 1;
-  AdvancedProbeAttempt fresh_profile = 2;
+  reserved 1, 2;
+  reserved "known_profile", "fresh_profile";
+  repeated AdvancedProbeAttempt attempts = 3;
 }
 
 message AdvancedProbeAttempt {
   AdvancedProbeOutcome outcome = 1;
   optional uint32 permission_level = 2;
+}
+
+message AdvancedProbeProfile {
+  string nick = 1;
+  bytes uuid = 2;
 }
 
 enum AdvancedProbeOutcome {

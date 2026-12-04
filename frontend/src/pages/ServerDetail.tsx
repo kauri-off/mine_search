@@ -8,7 +8,6 @@ import { toast } from "sonner";
 import type {
   ServerInfoResponse,
   ServerListPage,
-  UpdatePlayerRequest,
   UpdateServerRequest,
   OverwriteServerRequest,
 } from "@/types";
@@ -20,7 +19,7 @@ import { ServerSummaryCard } from "@/components/serverDetail/ServerSummaryCard";
 import { HtmlCard } from "@/components/serverDetail/HtmlCard";
 import { PlayersTable } from "@/components/serverDetail/PlayersTable";
 import { ErrorState, Spinner } from "@/components";
-import { playerWriteKey, refreshPlayerQueries, refreshProbeEvidence, refreshServerQuery, serverSummaryKey, serverUpdateKey, useServerStream } from "@/hooks/useServerStream";
+import { refreshPlayerPermissions, refreshPlayerQueries, serverSummaryKey, serverUpdateKey, useServerStream } from "@/hooks/useServerStream";
 
 const OnlineGraph = lazy(() =>
   import("@/components/serverDetail/OnlineGraph").then((m) => ({ default: m.OnlineGraph })),
@@ -91,7 +90,7 @@ const ServerDetailView = ({ id }: { id: number }) => {
   const advancedPingMutation = useMutation({
     mutationKey: advancedPingKey,
     mutationFn: (workerId: string) => serverApi.pingServerAdvanced(id, workerId),
-    onSuccess: () => refreshProbeEvidence(queryClient, id),
+    onSuccess: () => refreshPlayerQueries(queryClient, id),
     onError: () => toast.error(t.advancedPing.error),
   });
 
@@ -111,7 +110,7 @@ const ServerDetailView = ({ id }: { id: number }) => {
     onSuccess: ({ observedProfiles, attemptedProfiles }, request) => {
       if (!isCurrentPermissionAddress(request)) return;
       if (observedProfiles < attemptedProfiles) toast.error(t.permissionRefresh.incomplete);
-      if (observedProfiles > 0) return refreshServerQuery(queryClient, ["playerList", request.serverId]);
+      if (observedProfiles > 0) return refreshPlayerPermissions(queryClient, request.serverId);
     },
     onError: (_error, request) => {
       if (isCurrentPermissionAddress(request)) toast.error(t.permissionRefresh.error);
@@ -161,35 +160,6 @@ const ServerDetailView = ({ id }: { id: number }) => {
   });
 
   const invalidatePlayerQueries = () => refreshPlayerQueries(queryClient, id);
-
-  const isUpdatingPlayer = useIsMutating({ mutationKey: playerWriteKey(id) }) > 0;
-  const updatePlayerMutation = useMutation({
-    mutationKey: playerWriteKey(id),
-    mutationFn: (body: UpdatePlayerRequest) => serverApi.updatePlayer(body),
-    onMutate: async (body) => {
-      await queryClient.cancelQueries({ queryKey: playersKey });
-      const previousStatus = queryClient.getQueryData<Roster>(playersKey)?.players
-        .find((player) => player.id === body.id)?.status;
-      queryClient.setQueryData<Roster>(playersKey, (old) =>
-        old && { ...old, players: old.players.map((p) => (p.id === body.id ? { ...p, status: body.status } : p)) },
-      );
-      return { previousStatus };
-    },
-    onError: (_err, body, context) => {
-      const previousStatus = context?.previousStatus;
-      if (previousStatus !== undefined) {
-        queryClient.setQueryData<Roster>(playersKey, (roster) => roster && {
-          ...roster,
-          players: roster.players.map((player) => player.id === body.id && player.status === body.status
-            ? { ...player, status: previousStatus }
-            : player),
-        });
-      }
-      toast.error(t.feedback.playerUpdateError);
-      return invalidatePlayerQueries();
-    },
-    onSuccess: (_response, body) => refreshPlayerQueries(queryClient, id, body),
-  });
 
   const deletePlayerMutation = useMutation({
     mutationFn: (id: number) => serverApi.deletePlayer({ id }),
@@ -290,13 +260,10 @@ const ServerDetailView = ({ id }: { id: number }) => {
           <PlayersTable
             key={`${server.ip}:${server.port}/${server.address_revision}`}
             players={players.data?.players}
-            probeProfiles={players.data?.probeProfiles}
             isLoading={players.isPending}
             isError={players.isError}
-            isUpdatingStatus={isUpdatingPlayer}
             refreshingNames={refreshingNames}
             onRetry={() => players.refetch()}
-            onUpdateStatus={(id, status) => updatePlayerMutation.mutate({ id, status })}
             onDeletePlayer={(id) => deletePlayerMutation.mutate(id)}
             onRefreshPermissions={(workerId, names) => refreshPermissions.mutate({
               serverId: server.id,

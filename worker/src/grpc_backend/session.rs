@@ -28,7 +28,7 @@ use super::{
     link::{AuthInterceptor, SessionLink, new_parts},
 };
 use crate::{
-    advanced::{self, ProbeProfiles},
+    advanced,
     config::WorkerConfig,
     config_store,
     engine::{Engine, RuntimeConfig},
@@ -245,13 +245,12 @@ async fn handle_command(
             });
         }
         Some(server_command::Cmd::AdvancedProbe(task)) => {
-            run_advanced(ctx, msg_tx, limiter, cmd_tasks, task, None).await;
+            run_advanced(ctx, msg_tx, limiter, cmd_tasks, task, false).await;
         }
         Some(server_command::Cmd::RefreshProbePermissions(RefreshProbePermissionsTask {
             target: Some(task),
-            names,
         })) => {
-            run_advanced(ctx, msg_tx, limiter, cmd_tasks, task, Some(&names)).await;
+            run_advanced(ctx, msg_tx, limiter, cmd_tasks, task, true).await;
         }
         Some(server_command::Cmd::RefreshProbePermissions(_)) => {}
         Some(server_command::Cmd::Control(ctrl)) => {
@@ -273,17 +272,10 @@ async fn run_advanced(
     limiter: &Arc<Semaphore>,
     cmd_tasks: &mut JoinSet<()>,
     task: AdvancedProbeTask,
-    names: Option<&[String]>,
+    permissions_only: bool,
 ) {
     use advanced_probe_result::Result;
 
-    let permissions_only = names.is_some();
-    let profiles = names.map_or(ProbeProfiles::ALL, ProbeProfiles::from_names);
-    if profiles.is_empty() {
-        let result = Result::Permissions(ProbePermissionsCompleted::default());
-        let _ = msg_tx.send(advanced_reply(task.request_id, result)).await;
-        return;
-    }
     let Ok(permit) = limiter.clone().try_acquire_owned() else {
         let result = Result::Failure(AdvancedProbeFailure::Busy as i32);
         let _ = msg_tx.send(advanced_reply(task.request_id, result)).await;
@@ -293,10 +285,17 @@ async fn run_advanced(
     let msg_tx = msg_tx.clone();
     cmd_tasks.spawn(async move {
         let _permit = permit;
-        let result = match advanced::check(&engine, &task.ip, task.port, profiles).await {
+        let result = match advanced::check(
+            &engine,
+            &task.ip,
+            task.port,
+            &task.profiles,
+            permissions_only,
+        )
+        .await
+        {
             Ok(completed) if permissions_only => Result::Permissions(ProbePermissionsCompleted {
-                known_profile: completed.known_profile,
-                fresh_profile: completed.fresh_profile,
+                attempts: completed.attempts,
             }),
             Ok(completed) => Result::Completed(completed),
             Err(failure) => Result::Failure(failure as i32),

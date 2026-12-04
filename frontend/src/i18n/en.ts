@@ -38,7 +38,6 @@ export const en: Translations = {
     action: "Advanced Ping",
     pending: "Running advanced ping…",
     error: "Advanced ping failed",
-    probeProfile: "Test profile",
     permissionLevels: ["All players", "Moderators", "Gamemasters", "Admins", "Owners"],
     permissionUnknown: "Permission level unknown",
     noCapableWorkers: "No online workers support advanced ping.",
@@ -82,7 +81,6 @@ export const en: Translations = {
     pingCancel: "Cancel",
     updateError: "Failed to save the change",
     deleteError: "Failed to delete the server",
-    playerUpdateError: "Failed to update the player",
     playerDeleteError: "Failed to delete the player",
     loadError: "Failed to load the server",
     historyError: "Failed to load player history",
@@ -162,14 +160,6 @@ export const en: Translations = {
       Password: "Password",
       Modded: "Modded",
       Broken: "Broken",
-    },
-  },
-  playerStatus: {
-    label: "Player status",
-    values: {
-      None: "None",
-      Regular: "Regular",
-      Admin: "Admin",
     },
   },
   workerSelect: {
@@ -263,7 +253,7 @@ export const en: Translations = {
   playersTable: {
     title: "Players",
     name: "Name",
-    status: "Status",
+    permissionLevel: "Permission level",
     empty: "No players",
     deletePlayer: "Delete",
     deleteConfirm: "Delete this player?",
@@ -303,7 +293,7 @@ export const en: Translations = {
   players: {
     title: "Players",
     searchPlaceholder: "Search by name...",
-    statusAll: "All",
+    permissionAll: "All",
     licensed: "Licensed",
     cracked: "Cracked",
     licenseAll: "All",

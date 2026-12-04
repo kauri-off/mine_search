@@ -1,7 +1,7 @@
 import { createClient, type Interceptor, ConnectError, Code } from "@connectrpc/connect";
 import { createGrpcWebTransport } from "@connectrpc/connect-web";
 import { Api, ServerSort } from "@/gen/api_pb";
-import { PlayerStatus as PbPlayerStatus, JoinStatus as PbJoinStatus } from "@/gen/api_pb";
+import { JoinStatus as PbJoinStatus } from "@/gen/api_pb";
 import type { Player, RefreshProbePermissionsRequest, WorkerInfo } from "@/gen/api_pb";
 import { Control } from "@/gen/worker_pb";
 import type { ServerFilter, DiscoveryFilter } from "@/gen/worker_pb";
@@ -19,13 +19,11 @@ import type {
   UpdateServerRequest,
   PlayerResponse,
   PlayerListRequest,
-  UpdatePlayerRequest,
   PingServerRequest,
   DeletePlayerRequest,
   OverwriteServerRequest,
   PlayerSearchRequest,
   PlayerSearchResponse,
-  PlayerStatus,
   JoinStatus,
 } from "@/types";
 
@@ -74,22 +72,11 @@ export const client = createClient(Api, transport);
 
 const u = <T>(v: T | undefined): T | null => (v === undefined ? null : v);
 
-const STATUS_TO_STR: Record<number, PlayerStatus> = {
-  [PbPlayerStatus.NONE]: "None",
-  [PbPlayerStatus.REGULAR]: "Regular",
-  [PbPlayerStatus.ADMIN]: "Admin",
-};
-const STATUS_TO_NUM: Record<PlayerStatus, PbPlayerStatus> = {
-  None: PbPlayerStatus.NONE,
-  Regular: PbPlayerStatus.REGULAR,
-  Admin: PbPlayerStatus.ADMIN,
-};
-
 const toPlayerInfo = (player: Player): PlayerResponse => ({
   id: player.id,
   server_id: player.serverId,
   name: player.name,
-  status: STATUS_TO_STR[player.status] ?? "None",
+  permission_level: player.permissionLevel,
   last_seen_at: player.lastSeenAt,
 });
 
@@ -249,11 +236,8 @@ export const serverApi = {
 
   fetchPlayerList: async (body: PlayerListRequest, signal?: AbortSignal) => {
     const res = await client.listPlayers({ serverId: body.server_id }, { signal });
-    return { players: res.players.map(toPlayerInfo), probeProfiles: res.probeProfiles };
+    return { players: res.players.map(toPlayerInfo) };
   },
-
-  updatePlayer: (body: UpdatePlayerRequest) =>
-    client.updatePlayer({ id: body.id, status: STATUS_TO_NUM[body.status] }),
 
   deletePlayer: (body: DeletePlayerRequest) => client.deletePlayer({ id: body.id }),
 
@@ -297,7 +281,7 @@ export const serverApi = {
       limit: BigInt(body.limit),
       offsetId: u(body.offset_id) ?? undefined,
       nameContains: u(body.name_contains) ?? undefined,
-      status: body.status ? STATUS_TO_NUM[body.status] : undefined,
+      permissionLevel: body.permission_level ?? undefined,
       licensed: u(body.licensed) ?? undefined,
     });
     return res.players.map((p) => ({
@@ -306,7 +290,7 @@ export const serverApi = {
       server_ip: p.serverIp,
       server_port: p.serverPort,
       name: p.name,
-      status: STATUS_TO_STR[p.status] ?? "None",
+      permission_level: p.permissionLevel,
       last_seen_at: p.lastSeenAt,
       licensed: p.licensed,
     }));

@@ -2,19 +2,15 @@ import type { LoaderEvidence } from "@/gen/worker_pb";
 
 export type AuthBody = { password: string };
 
-export type PlayerStatus = "None" | "Regular" | "Admin";
-
 export type PlayerListRequest = { server_id: number };
 
 export type PlayerResponse = {
   id: number;
   server_id: number;
   name: string;
-  status: PlayerStatus;
+  permission_level?: number;
   last_seen_at: string;
 };
-
-export type UpdatePlayerRequest = { id: number; status: PlayerStatus };
 
 export type DeletePlayerRequest = { id: number };
 
@@ -22,7 +18,7 @@ export type PlayerSearchRequest = {
   limit: number;
   offset_id: number | null;
   name_contains: string | null;
-  status: PlayerStatus | null;
+  permission_level: number | null;
   licensed: boolean | null;
 };
 
@@ -32,7 +28,7 @@ export type PlayerSearchResponse = {
   server_ip: string;
   server_port: number;
   name: string;
-  status: PlayerStatus;
+  permission_level?: number;
   last_seen_at: string;
   licensed: boolean;
 };
