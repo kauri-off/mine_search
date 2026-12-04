@@ -9,6 +9,7 @@ use diesel::{
     sql_types::{BigInt, Integer, Nullable, Text},
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
+use md5::{Digest, Md5};
 use proto::{
     api::{
         AdvancedLoginOutcome as Outcome, AdvancedPingEvidence,
@@ -16,14 +17,15 @@ use proto::{
         RefreshProbePermissionsResponse,
     },
     worker::{
-        AdvancedProbeFailure, AdvancedProbeOutcome, AdvancedProbeResult, ProbeProfileIdentity,
+        AdvancedProbeFailure, AdvancedProbeOutcome, AdvancedProbeResult,
         advanced_probe_result::Result as ProbeResult,
     },
 };
 use tonic::Status;
+use uuid::Uuid;
 use worker::{
     is_probeable_ip,
-    probe_profiles::{MinecraftProfile, SYNTHETIC_PROFILES, find_synthetic_profile},
+    probe_profiles::MinecraftProfile,
     valid_port,
 };
 
@@ -230,7 +232,38 @@ pub async fn ping(state: &AppState, server_id: i32, worker_id: &str) -> Result<(
     let addr = target.probe_addr()?;
     let worker = state.registry.advanced_session(worker_id).await?;
     let started_at = probe_started_at();
-    let result = worker.check(addr, &SYNTHETIC_PROFILES).await?.try_into()?;
+    let name = {
+        let mut db = conn(&state.db).await?;
+
+        players::table
+            .filter(players::server_id.eq(server_id))
+            .order(players::last_seen_at.desc())
+            .select(players::name)
+            .first::<String>(&mut db)
+            .await
+            .optional()
+            .map_err(|error| db_err("load last seen player", error))?
+    };
+
+    let known = match name.as_deref() {
+        Some(name) => {
+            let digest = Md5::digest(format!("OfflinePlayer:{name}"));
+            let uuid = uuid::Builder::from_md5_bytes(digest.into()).into_uuid();
+            MinecraftProfile::new(name, uuid)
+        }
+        None => MinecraftProfile::new(
+            "MineSearchKnown",
+            Uuid::from_u128(0x1553e2f8_8d66_3c59_9297_b9c9b45c8d06),
+        ),
+    };
+
+    let fresh = MinecraftProfile::new(
+        "MineSearchFresh",
+        Uuid::from_u128(0x31ac7755_b384_3286_84f4_524147335052),
+    );
+
+    let profiles = [known, fresh];
+    let result = worker.check(addr, &profiles).await?.try_into()?;
     store_check(&state.db, target, started_at, result).await?;
     state.events.notify_advanced_ping(server_id);
     Ok(())
@@ -249,7 +282,7 @@ pub async fn refresh_permissions(
         ));
     }
     if request.names.len() + request.profiles.len()
-        > MAX_SERVER_PLAYERS as usize + SYNTHETIC_PROFILES.len()
+        > MAX_SERVER_PLAYERS as usize
         || request
             .names
             .iter()
@@ -264,25 +297,21 @@ pub async fn refresh_permissions(
     if target.address_revision != request.address_revision {
         return Err(address_changed());
     }
-    let mut identities = HashMap::new();
-    for ProbeProfileIdentity { nick, uuid } in request.profiles {
-        let MinecraftProfile { name, uuid } = MinecraftProfile::from_uuid_bytes(nick, &uuid)
-            .map_err(|_| Status::invalid_argument("profile UUID must contain 16 bytes"))?;
-        if let Some(previous) = identities.insert(name, uuid)
-            && previous != uuid
-        {
-            return Err(Status::invalid_argument(
-                "profile name has conflicting UUIDs",
-            ));
-        }
-    }
-    for profile in SYNTHETIC_PROFILES.iter() {
-        if request.names.contains(&profile.name) {
-            identities
-                .entry(profile.name.clone())
-                .or_insert(profile.uuid);
-        }
-    }
+    let mut requested_profiles = request
+        .profiles
+        .iter()
+        .map(MinecraftProfile::from_wire)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| Status::invalid_argument("profile UUID must contain 16 bytes"))?;
+    requested_profiles.extend(request.names.into_iter().map(|name| {
+        let digest = Md5::digest(format!("OfflinePlayer:{name}"));
+        let uuid = uuid::Builder::from_md5_bytes(digest.into()).into_uuid();
+        MinecraftProfile::new(name, uuid)
+    }));
+    let mut identities: HashMap<_, _> = requested_profiles
+        .into_iter()
+        .map(|profile| (profile.name, profile.uuid))
+        .collect();
     if identities.is_empty() {
         return Ok(RefreshProbePermissionsResponse::default());
     }
@@ -318,7 +347,7 @@ pub async fn refresh_permissions(
         .iter()
         .map(|profile| (profile.name.as_str(), profile.uuid))
         .collect();
-    let mut attempted_profiles = profiles.iter().filter_map(find_synthetic_profile).count() as u32;
+    let attempted_profiles = profiles.len() as u32;
     let mut observations = Vec::with_capacity(result.observations.len().min(expected.len()));
     for observation in &result.observations {
         let (Some(identity), Some(level @ 0..=4)) =
@@ -329,9 +358,6 @@ pub async fn refresh_permissions(
         let profile = MinecraftProfile::from_wire(identity).map_err(|_| invalid_worker_result())?;
         if expected.remove(profile.name.as_str()) != Some(profile.uuid) {
             return Err(invalid_worker_result());
-        }
-        if find_synthetic_profile(&profile).is_none() {
-            attempted_profiles += 1;
         }
         observations.push((identity.nick.as_str(), level as i32));
     }

@@ -31,7 +31,8 @@ use tokio::{
 };
 use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
 use tonic::{Code, Request, Streaming, transport::Server};
-use worker::probe_profiles::SYNTHETIC_PROFILES;
+use uuid::Uuid;
+use worker::probe_profiles::MinecraftProfile;
 
 use super::WorkerService;
 use crate::{
@@ -950,6 +951,19 @@ fn permission(profile: ProbeProfileIdentity, level: u32) -> ProbePermission {
     }
 }
 
+fn permission_test_profiles() -> [MinecraftProfile; 2] {
+    [
+        MinecraftProfile::new(
+            "MineSearchKnown",
+            Uuid::from_u128(0x1553e2f8_8d66_3c59_9297_b9c9b45c8d06),
+        ),
+        MinecraftProfile::new(
+            "MineSearchFresh",
+            Uuid::from_u128(0x31ac7755_b384_3286_84f4_524147335052),
+        ),
+    ]
+}
+
 fn completed_probe() -> advanced_probe_result::Result {
     probe(
         AdvancedProbeOutcome::EnteredPlay,
@@ -1170,9 +1184,8 @@ async fn permission_refresh_persists_observed_levels_and_preserves_advanced_evid
         .unwrap();
 
     let selected = ["MineSearchKnown"];
-    let [known_identity, fresh_identity] = SYNTHETIC_PROFILES
-        .each_ref()
-        .map(|profile| profile.to_wire());
+    let [known_identity, fresh_identity] =
+        permission_test_profiles().map(|profile| profile.to_wire());
     let (run, task) = tokio::join!(
         api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &selected)),
         worker.reply_to_permissions(vec![permission(known_identity.clone(), 0)]),
@@ -1296,7 +1309,8 @@ async fn permission_refresh_ignores_stale_revisions_and_late_results() {
     let mut second = runtime.open_session().await;
     second.register_probe_worker("second", true).await;
     let known = ["MineSearchKnown"];
-    let level = |level| vec![permission(SYNTHETIC_PROFILES[0].to_wire(), level)];
+    let [known_profile, _] = permission_test_profiles();
+    let level = |level| vec![permission(known_profile.to_wire(), level)];
 
     let (run, ()) = tokio::join!(
         api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &known)),

@@ -7,9 +7,23 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
 };
-use worker::probe_profiles::SYNTHETIC_PROFILES;
+use uuid::Uuid;
 
 use super::*;
+
+fn known_profile() -> MinecraftProfile {
+    MinecraftProfile::new(
+        "MineSearchKnown",
+        Uuid::from_u128(0x1553e2f8_8d66_3c59_9297_b9c9b45c8d06),
+    )
+}
+
+fn fresh_profile() -> MinecraftProfile {
+    MinecraftProfile::new(
+        "MineSearchFresh",
+        Uuid::from_u128(0x31ac7755_b384_3286_84f4_524147335052),
+    )
+}
 
 async fn read_packet(stream: &mut TcpStream, threshold: Option<i32>, id: i32) -> Vec<u8> {
     let packet = RawPacket::read_async(stream)
@@ -121,7 +135,7 @@ async fn permission_refresh_logs_in_once_for_a_single_profile() {
     use crate::engine::tests::{rc, test_engine};
 
     let (engine, _) = test_engine(rc(false, 0), &[]);
-    for profile in SYNTHETIC_PROFILES.iter() {
+    for profile in &[known_profile(), fresh_profile()] {
         let (listener, target) = listen().await;
         let fixture = async {
             reply_status(&listener, 765).await;
@@ -160,7 +174,7 @@ async fn permission_refresh_logs_in_once_for_a_single_profile() {
 
 #[tokio::test]
 async fn only_the_joined_entity_supplies_a_permission_level() {
-    let test_profile = &SYNTHETIC_PROFILES[0];
+    let test_profile = &known_profile();
     let (listener, target) = listen().await;
     let fixture = async {
         let mut stream = accept_login(&listener, test_profile).await;
@@ -198,7 +212,7 @@ async fn only_the_joined_entity_supplies_a_permission_level() {
 
 #[tokio::test]
 async fn profile_and_configuration_without_play_provide_no_join_evidence() {
-    let test_profile = &SYNTHETIC_PROFILES[0];
+    let test_profile = &known_profile();
     let (listener, target) = listen().await;
     let fixture = async {
         let mut stream = accept_login(&listener, test_profile).await;
@@ -218,7 +232,7 @@ async fn profile_and_configuration_without_play_provide_no_join_evidence() {
 
 #[tokio::test]
 async fn unsupported_configuration_ends_without_play() {
-    let test_profile = &SYNTHETIC_PROFILES[1];
+    let test_profile = &fresh_profile();
     let (listener, target) = listen().await;
     let fixture = async {
         let mut stream = accept_login(&listener, test_profile).await;
@@ -238,7 +252,7 @@ async fn unsupported_configuration_ends_without_play() {
 
 #[tokio::test]
 async fn encryption_request_ends_without_a_response() {
-    let test_profile = &SYNTHETIC_PROFILES[1];
+    let test_profile = &fresh_profile();
     let (listener, target) = listen().await;
     let fixture = async {
         let mut stream = accept_login(&listener, test_profile).await;
@@ -295,7 +309,7 @@ fn configuration_resource_pack_offers_are_unsupported() {
 #[tokio::test]
 async fn unsupported_version_ends_after_status_and_pong() {
     let (listener, target) = listen().await;
-    let profiles = SYNTHETIC_PROFILES.each_ref();
+    let profiles = [&known_profile(), &fresh_profile()];
     let (result, server) = tokio::join!(
         probe_target(target, || true, &profiles, ProbeGoal::Entry),
         timeout(ATTEMPT_TIMEOUT, reply_status(&listener, 99999))
@@ -314,7 +328,7 @@ async fn unsupported_version_ends_after_status_and_pong() {
 
 #[tokio::test]
 async fn malformed_play_login_cannot_assign_permissions() {
-    let test_profile = &SYNTHETIC_PROFILES[0];
+    let test_profile = &known_profile();
     let mut overlong = PLAY_LOGIN_1_20_4.to_vec();
     overlong.push(0);
     let mut invalid_identifier = PLAY_LOGIN_1_20_4.to_vec();
@@ -373,7 +387,7 @@ fn dot_dot_namespace_is_rejected_from_26_1_2() {
 
 #[tokio::test]
 async fn truncated_disconnect_cannot_confirm_refusal() {
-    let test_profile = &SYNTHETIC_PROFILES[1];
+    let test_profile = &fresh_profile();
     for (entered_configuration, disconnect_id) in [(false, 0x01), (true, 0x1b)] {
         let (listener, target) = listen().await;
         let fixture = async {
@@ -398,7 +412,7 @@ async fn truncated_disconnect_cannot_confirm_refusal() {
 
 #[tokio::test]
 async fn registry_and_optional_death_location_must_be_complete() {
-    let test_profile = &SYNTHETIC_PROFILES[0];
+    let test_profile = &known_profile();
     let mut login = vec![0, 0, 0, 42, 0, 0, 255, 1];
     let level = "minecraft:overworld";
     level.serialize(&mut login).unwrap();
@@ -438,7 +452,7 @@ async fn registry_and_optional_death_location_must_be_complete() {
 
 #[tokio::test]
 async fn configuration_rejects_a_four_byte_frame_length_before_reading_the_body() {
-    let test_profile = &SYNTHETIC_PROFILES[0];
+    let test_profile = &known_profile();
     let (listener, target) = listen().await;
     let fixture = async {
         let mut stream = accept_login(&listener, test_profile).await;
@@ -458,7 +472,7 @@ async fn configuration_rejects_a_four_byte_frame_length_before_reading_the_body(
 
 #[tokio::test]
 async fn advanced_frames_accept_vanilla_limits_and_reject_oversized_play_inflation() {
-    let test_profile = &SYNTHETIC_PROFILES[0];
+    let test_profile = &known_profile();
     let (listener, target) = listen().await;
     let fixture = async {
         let mut stream = accept_login(&listener, test_profile).await;
@@ -500,7 +514,7 @@ async fn advanced_frames_accept_vanilla_limits_and_reject_oversized_play_inflati
 
 #[tokio::test]
 async fn legacy_play_rejects_inflation_above_two_mib() {
-    let test_profile = &SYNTHETIC_PROFILES[0];
+    let test_profile = &known_profile();
     let (listener, target) = listen().await;
     let fixture = async {
         let mut stream = accept_login_for_version(&listener, test_profile, 340).await;
@@ -549,7 +563,7 @@ async fn advanced_checks_reuse_worker_address_port_and_exclusion_admission() {
     use crate::engine::tests::{rc, test_engine};
 
     let (engine, _) = test_engine(rc(false, 0), &["127.0.0.0/8"]);
-    let [known, fresh] = SYNTHETIC_PROFILES.each_ref().map(MinecraftProfile::to_wire);
+    let [known, fresh] = [known_profile().to_wire(), fresh_profile().to_wire()];
     for (ip, port) in [
         ("127.0.0.1", 25565),
         ("224.0.0.1", 25565),
@@ -568,10 +582,9 @@ async fn advanced_logins_remain_sequential_after_a_reset_or_timeout() {
     use crate::engine::tests::{rc, test_engine};
 
     let (engine, _) = test_engine(rc(false, 0), &[]);
-    for [first_profile, second_profile] in [
-        [&SYNTHETIC_PROFILES[0], &SYNTHETIC_PROFILES[1]],
-        [&SYNTHETIC_PROFILES[1], &SYNTHETIC_PROFILES[0]],
-    ] {
+    let known = known_profile();
+    let fresh = fresh_profile();
+    for [first_profile, second_profile] in [[&known, &fresh], [&fresh, &known]] {
         for reset in [true, false] {
             let (listener, target) = listen().await;
             let fixture = async {

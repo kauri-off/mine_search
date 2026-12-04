@@ -11,7 +11,7 @@ use proto::worker::{
 };
 use serde::Deserialize;
 use tokio::{io::AsyncReadExt, net::TcpStream, time::timeout};
-use worker::probe_profiles::{MinecraftProfile, find_synthetic_profile};
+use worker::probe_profiles::MinecraftProfile;
 
 use crate::{
     engine::Engine,
@@ -74,12 +74,10 @@ pub(crate) async fn check(
         MinecraftProfile::from_wire(known).map_err(|_| AdvancedProbeFailure::WorkerError)?;
     let fresh =
         MinecraftProfile::from_wire(fresh).map_err(|_| AdvancedProbeFailure::WorkerError)?;
-    let known = find_synthetic_profile(&known).ok_or(AdvancedProbeFailure::WorkerError)?;
-    let fresh = find_synthetic_profile(&fresh).ok_or(AdvancedProbeFailure::WorkerError)?;
     if known == fresh {
         return Err(AdvancedProbeFailure::WorkerError);
     }
-    let result = probe(engine, ip, port, &[known, fresh], ProbeGoal::Entry).await?;
+    let result = probe(engine, ip, port, &[&known, &fresh], ProbeGoal::Entry).await?;
     let [(_, known), (_, fresh)] = result
         .attempts
         .try_into()
@@ -103,19 +101,23 @@ pub(crate) async fn refresh_permissions(
     profiles: &[ProbeProfileIdentity],
 ) -> Result<ProbePermissionsCompleted, AdvancedProbeFailure> {
     let mut approved = Vec::new();
-    for profile in profiles
-        .iter()
-        .filter_map(|profile| MinecraftProfile::from_wire(profile).ok())
-        .filter_map(|profile| find_synthetic_profile(&profile))
-    {
+
+    for wire_profile in profiles.iter() {
+        let Ok(profile) = MinecraftProfile::from_wire(wire_profile) else {
+            continue;
+        };
+
         if !approved.contains(&profile) {
             approved.push(profile);
         }
     }
+
     if approved.is_empty() {
         return Ok(ProbePermissionsCompleted::default());
     }
-    let result = probe(engine, ip, port, &approved, ProbeGoal::Permission).await?;
+
+    let approved_refs: Vec<&MinecraftProfile> = approved.iter().collect();
+    let result = probe(engine, ip, port, &approved_refs, ProbeGoal::Permission).await?;
     let observations = result
         .attempts
         .into_iter()
