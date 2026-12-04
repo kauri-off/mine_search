@@ -45,6 +45,8 @@ services:
     image: ghcr.io/kauri-off/mine_search/backend:latest
     user: "${MINESEARCH_UID:-1000}:${MINESEARCH_GID:-1000}"
     read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,mode=1777
     volumes:
       - ./config.toml:/app/config.toml:ro
       - type: bind
