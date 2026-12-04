@@ -7,7 +7,7 @@ use mc_protocol::{
 };
 use uuid::Uuid;
 
-use super::{SyntheticProfile, play_login::PlayLogin};
+use super::{MinecraftProfile, play_login::PlayLogin};
 
 pub(super) struct Protocol {
     pub number: i32,
@@ -332,7 +332,7 @@ impl Configuration {
 }
 
 impl ProfileFormat {
-    pub fn matches(&self, mut payload: &[u8], profile: SyntheticProfile) -> anyhow::Result<bool> {
+    pub fn matches(&self, mut payload: &[u8], profile: &MinecraftProfile) -> anyhow::Result<bool> {
         let uuid = match self {
             Self::TextUuid => Uuid::parse_str(&deserialize_string_with_max(&mut payload, 36)?)?,
             _ => Uuid::deserialize(&mut payload)?,

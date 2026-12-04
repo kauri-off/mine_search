@@ -56,7 +56,8 @@ fn checked_len(declared: i32, max_len: usize) -> anyhow::Result<usize> {
 
 pub mod c2s {
     use mc_protocol::packet::{PacketError, RawPacket, UncompressedPacket};
-    use uuid::Uuid;
+    use mc_protocol::ser::Serialize;
+    use worker::probe_profiles::MinecraftProfile;
 
     use super::*;
 
@@ -79,59 +80,26 @@ pub mod c2s {
         pub timestamp: i64,
     }
 
-    #[derive(Packet, Debug)]
-    #[packet(0x00)]
-    pub struct LoginStart {
-        pub name: String,
-        pub uuid: Uuid,
+    pub struct LoginStart<'a> {
+        pub profile: &'a MinecraftProfile,
     }
 
-    impl LoginStart {
+    impl LoginStart<'_> {
         // See docs/adr/0008-minecraft-probe-compatibility.md#frame-limits-and-login-compatibility
         pub fn raw_by_protocol(&self, protocol: i32) -> Result<RawPacket, PacketError> {
-            if protocol >= 764 {
-                UncompressedPacket::from_packet(self)?.to_raw_packet()
-            } else if protocol >= 761 {
-                let mut payload = Vec::new();
-                mc_protocol::ser::Serialize::serialize(&self.name, &mut payload)?;
-                mc_protocol::ser::Serialize::serialize(&Some(self.uuid), &mut payload)?;
-
-                mc_protocol::packet::UncompressedPacket {
-                    packet_id: Self::PACKET_ID,
-                    payload,
+            let mut payload = Vec::new();
+            self.profile.name.serialize(&mut payload)?;
+            match protocol {
+                764.. => self.profile.uuid.serialize(&mut payload)?,
+                761..=763 => Some(self.profile.uuid).serialize(&mut payload)?,
+                760 => {
+                    false.serialize(&mut payload)?;
+                    Some(self.profile.uuid).serialize(&mut payload)?;
                 }
-                .to_raw_packet()
-            } else if protocol == 760 {
-                let mut payload = Vec::new();
-                mc_protocol::ser::Serialize::serialize(&self.name, &mut payload)?;
-                mc_protocol::ser::Serialize::serialize(&false, &mut payload)?;
-                mc_protocol::ser::Serialize::serialize(&Some(self.uuid), &mut payload)?;
-
-                mc_protocol::packet::UncompressedPacket {
-                    packet_id: Self::PACKET_ID,
-                    payload,
-                }
-                .to_raw_packet()
-            } else if protocol == 759 {
-                let mut payload = Vec::new();
-                mc_protocol::ser::Serialize::serialize(&self.name, &mut payload)?;
-                mc_protocol::ser::Serialize::serialize(&false, &mut payload)?;
-
-                mc_protocol::packet::UncompressedPacket {
-                    packet_id: Self::PACKET_ID,
-                    payload,
-                }
-                .to_raw_packet()
-            } else {
-                let mut payload = Vec::new();
-                mc_protocol::ser::Serialize::serialize(&self.name, &mut payload)?;
-
-                mc_protocol::packet::UncompressedPacket {
-                    packet_id: Self::PACKET_ID,
-                    payload,
-                }
-                .to_raw_packet()
+                759 => false.serialize(&mut payload)?,
+                _ => {}
             }
+            UncompressedPacket::new(0x00, payload).to_raw_packet()
         }
     }
 }

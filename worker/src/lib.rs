@@ -1,5 +1,4 @@
 pub mod exclusions;
-#[path = "../../backend/src/probe_profiles.rs"]
 pub mod probe_profiles;
 
 use std::net::Ipv4Addr;

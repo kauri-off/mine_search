@@ -11,9 +11,6 @@ use worker::probe_profiles::SYNTHETIC_PROFILES;
 
 use super::*;
 
-const FIRST_PROFILE: SyntheticProfile = SYNTHETIC_PROFILES[0];
-const SECOND_PROFILE: SyntheticProfile = SYNTHETIC_PROFILES[1];
-
 async fn read_packet(stream: &mut TcpStream, threshold: Option<i32>, id: i32) -> Vec<u8> {
     let packet = RawPacket::read_async(stream)
         .await
@@ -24,13 +21,13 @@ async fn read_packet(stream: &mut TcpStream, threshold: Option<i32>, id: i32) ->
     packet.payload
 }
 
-async fn accept_login(listener: &TcpListener, profile: SyntheticProfile) -> TcpStream {
+async fn accept_login(listener: &TcpListener, profile: &MinecraftProfile) -> TcpStream {
     accept_login_for_version(listener, profile, 765).await
 }
 
 async fn accept_login_for_version(
     listener: &TcpListener,
-    profile: SyntheticProfile,
+    profile: &MinecraftProfile,
     protocol: i32,
 ) -> TcpStream {
     let (mut stream, _) = listener.accept().await.unwrap();
@@ -85,7 +82,11 @@ async fn send_join_and_entity_event(
     stream.write_all(&frames).await.unwrap();
 }
 
-async fn accept_profile(stream: &mut TcpStream, threshold: Option<i32>, profile: SyntheticProfile) {
+async fn accept_profile(
+    stream: &mut TcpStream,
+    threshold: Option<i32>,
+    profile: &MinecraftProfile,
+) {
     let mut payload = profile.uuid.as_bytes().to_vec();
     profile.name.serialize(&mut payload).unwrap();
     payload.push(0);
@@ -120,7 +121,7 @@ async fn permission_refresh_logs_in_once_for_a_single_profile() {
     use crate::engine::tests::{rc, test_engine};
 
     let (engine, _) = test_engine(rc(false, 0), &[]);
-    for profile in [FIRST_PROFILE, SECOND_PROFILE] {
+    for profile in SYNTHETIC_PROFILES.iter() {
         let (listener, target) = listen().await;
         let fixture = async {
             reply_status(&listener, 765).await;
@@ -159,12 +160,13 @@ async fn permission_refresh_logs_in_once_for_a_single_profile() {
 
 #[tokio::test]
 async fn only_the_joined_entity_supplies_a_permission_level() {
+    let test_profile = &SYNTHETIC_PROFILES[0];
     let (listener, target) = listen().await;
     let fixture = async {
-        let mut stream = accept_login(&listener, FIRST_PROFILE).await;
+        let mut stream = accept_login(&listener, test_profile).await;
         send_packet(&mut stream, None, 3, vec![0]).await.unwrap();
         let compression = Some(0);
-        accept_profile(&mut stream, compression, FIRST_PROFILE).await;
+        accept_profile(&mut stream, compression, test_profile).await;
 
         send_packet(&mut stream, compression, 2, vec![])
             .await
@@ -186,7 +188,7 @@ async fn only_the_joined_entity_supplies_a_permission_level() {
     };
     let protocol = Protocol::for_number(765).unwrap();
     let (result, server) = tokio::join!(
-        probe_profile(target, &protocol, FIRST_PROFILE, ProbeGoal::Permission),
+        probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
         timeout(ATTEMPT_TIMEOUT, fixture)
     );
     server.unwrap();
@@ -196,16 +198,17 @@ async fn only_the_joined_entity_supplies_a_permission_level() {
 
 #[tokio::test]
 async fn profile_and_configuration_without_play_provide_no_join_evidence() {
+    let test_profile = &SYNTHETIC_PROFILES[0];
     let (listener, target) = listen().await;
     let fixture = async {
-        let mut stream = accept_login(&listener, FIRST_PROFILE).await;
-        accept_profile(&mut stream, None, FIRST_PROFILE).await;
+        let mut stream = accept_login(&listener, test_profile).await;
+        accept_profile(&mut stream, None, test_profile).await;
         send_packet(&mut stream, None, 2, vec![]).await.unwrap();
         assert!(read_packet(&mut stream, None, 2).await.is_empty());
     };
     let protocol = Protocol::for_number(765).unwrap();
     let (result, server) = tokio::join!(
-        probe_profile(target, &protocol, FIRST_PROFILE, ProbeGoal::Permission),
+        probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
         timeout(ATTEMPT_TIMEOUT, fixture)
     );
     server.unwrap();
@@ -215,16 +218,17 @@ async fn profile_and_configuration_without_play_provide_no_join_evidence() {
 
 #[tokio::test]
 async fn unsupported_configuration_ends_without_play() {
+    let test_profile = &SYNTHETIC_PROFILES[1];
     let (listener, target) = listen().await;
     let fixture = async {
-        let mut stream = accept_login(&listener, SECOND_PROFILE).await;
-        accept_profile(&mut stream, None, SECOND_PROFILE).await;
+        let mut stream = accept_login(&listener, test_profile).await;
+        accept_profile(&mut stream, None, test_profile).await;
         send_packet(&mut stream, None, 0x7f, vec![]).await.unwrap();
         assert_eq!(stream.read(&mut [0]).await.unwrap(), 0);
     };
     let protocol = Protocol::for_number(765).unwrap();
     let (result, server) = tokio::join!(
-        probe_profile(target, &protocol, SECOND_PROFILE, ProbeGoal::Permission),
+        probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
         timeout(ATTEMPT_TIMEOUT, fixture)
     );
     server.unwrap();
@@ -234,16 +238,17 @@ async fn unsupported_configuration_ends_without_play() {
 
 #[tokio::test]
 async fn encryption_request_ends_without_a_response() {
+    let test_profile = &SYNTHETIC_PROFILES[1];
     let (listener, target) = listen().await;
     let fixture = async {
-        let mut stream = accept_login(&listener, SECOND_PROFILE).await;
+        let mut stream = accept_login(&listener, test_profile).await;
         let request = vec![0, 3, 1, 2, 3, 4, 1, 2, 3, 4];
         send_packet(&mut stream, None, 1, request).await.unwrap();
         assert_eq!(stream.read(&mut [0]).await.unwrap(), 0);
     };
     let protocol = Protocol::for_number(765).unwrap();
     let (result, server) = tokio::join!(
-        probe_profile(target, &protocol, SECOND_PROFILE, ProbeGoal::Permission),
+        probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
         timeout(ATTEMPT_TIMEOUT, fixture)
     );
     server.unwrap();
@@ -290,13 +295,9 @@ fn configuration_resource_pack_offers_are_unsupported() {
 #[tokio::test]
 async fn unsupported_version_ends_after_status_and_pong() {
     let (listener, target) = listen().await;
+    let profiles = SYNTHETIC_PROFILES.each_ref();
     let (result, server) = tokio::join!(
-        probe_target(
-            target,
-            || true,
-            &[FIRST_PROFILE, SECOND_PROFILE],
-            ProbeGoal::Entry
-        ),
+        probe_target(target, || true, &profiles, ProbeGoal::Entry),
         timeout(ATTEMPT_TIMEOUT, reply_status(&listener, 99999))
     );
     server.unwrap();
@@ -313,6 +314,7 @@ async fn unsupported_version_ends_after_status_and_pong() {
 
 #[tokio::test]
 async fn malformed_play_login_cannot_assign_permissions() {
+    let test_profile = &SYNTHETIC_PROFILES[0];
     let mut overlong = PLAY_LOGIN_1_20_4.to_vec();
     overlong.push(0);
     let mut invalid_identifier = PLAY_LOGIN_1_20_4.to_vec();
@@ -325,14 +327,14 @@ async fn malformed_play_login_cannot_assign_permissions() {
     ] {
         let (listener, target) = listen().await;
         let fixture = async {
-            let mut stream = accept_login(&listener, FIRST_PROFILE).await;
-            accept_profile(&mut stream, None, FIRST_PROFILE).await;
+            let mut stream = accept_login(&listener, test_profile).await;
+            accept_profile(&mut stream, None, test_profile).await;
             finish_configuration(&mut stream, None).await;
             send_join_and_entity_event(&mut stream, None, 0x29, login, 0x1d).await;
         };
         let protocol = Protocol::for_number(765).unwrap();
         let (result, server) = tokio::join!(
-            probe_profile(target, &protocol, FIRST_PROFILE, ProbeGoal::Permission),
+            probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
             timeout(ATTEMPT_TIMEOUT, fixture)
         );
         server.unwrap();
@@ -371,11 +373,12 @@ fn dot_dot_namespace_is_rejected_from_26_1_2() {
 
 #[tokio::test]
 async fn truncated_disconnect_cannot_confirm_refusal() {
+    let test_profile = &SYNTHETIC_PROFILES[1];
     for (entered_configuration, disconnect_id) in [(false, 0x01), (true, 0x1b)] {
         let (listener, target) = listen().await;
         let fixture = async {
-            let mut stream = accept_login(&listener, SECOND_PROFILE).await;
-            accept_profile(&mut stream, None, SECOND_PROFILE).await;
+            let mut stream = accept_login(&listener, test_profile).await;
+            accept_profile(&mut stream, None, test_profile).await;
             if entered_configuration {
                 finish_configuration(&mut stream, None).await;
             }
@@ -385,7 +388,7 @@ async fn truncated_disconnect_cannot_confirm_refusal() {
         };
         let protocol = Protocol::for_number(765).unwrap();
         let (result, server) = tokio::join!(
-            probe_profile(target, &protocol, SECOND_PROFILE, ProbeGoal::Permission),
+            probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
             timeout(ATTEMPT_TIMEOUT, fixture)
         );
         server.unwrap();
@@ -395,6 +398,7 @@ async fn truncated_disconnect_cannot_confirm_refusal() {
 
 #[tokio::test]
 async fn registry_and_optional_death_location_must_be_complete() {
+    let test_profile = &SYNTHETIC_PROFILES[0];
     let mut login = vec![0, 0, 0, 42, 0, 0, 255, 1];
     let level = "minecraft:overworld";
     level.serialize(&mut login).unwrap();
@@ -414,16 +418,16 @@ async fn registry_and_optional_death_location_must_be_complete() {
     ] {
         let (listener, target) = listen().await;
         let fixture = async {
-            let mut stream = accept_login_for_version(&listener, FIRST_PROFILE, 759).await;
-            let mut profile = FIRST_PROFILE.uuid.as_bytes().to_vec();
-            FIRST_PROFILE.name.serialize(&mut profile).unwrap();
+            let mut stream = accept_login_for_version(&listener, test_profile, 759).await;
+            let mut profile = test_profile.uuid.as_bytes().to_vec();
+            test_profile.name.serialize(&mut profile).unwrap();
             profile.push(0);
             send_packet(&mut stream, None, 2, profile).await.unwrap();
             send_join_and_entity_event(&mut stream, None, 0x23, &login[..length], 0x18).await;
         };
         let protocol = Protocol::for_number(759).unwrap();
         let (result, server) = tokio::join!(
-            probe_profile(target, &protocol, FIRST_PROFILE, ProbeGoal::Permission),
+            probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
             timeout(ATTEMPT_TIMEOUT, fixture)
         );
         server.unwrap();
@@ -434,16 +438,17 @@ async fn registry_and_optional_death_location_must_be_complete() {
 
 #[tokio::test]
 async fn configuration_rejects_a_four_byte_frame_length_before_reading_the_body() {
+    let test_profile = &SYNTHETIC_PROFILES[0];
     let (listener, target) = listen().await;
     let fixture = async {
-        let mut stream = accept_login(&listener, FIRST_PROFILE).await;
-        accept_profile(&mut stream, None, FIRST_PROFILE).await;
+        let mut stream = accept_login(&listener, test_profile).await;
+        accept_profile(&mut stream, None, test_profile).await;
         stream.write_all(&[0x80; 3]).await.unwrap();
         assert_eq!(stream.read(&mut [0]).await.unwrap(), 0);
     };
     let protocol = Protocol::for_number(765).unwrap();
     let (result, server) = tokio::join!(
-        probe_profile(target, &protocol, FIRST_PROFILE, ProbeGoal::Permission),
+        probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
         timeout(Duration::from_secs(2), fixture)
     );
     server.unwrap();
@@ -453,15 +458,16 @@ async fn configuration_rejects_a_four_byte_frame_length_before_reading_the_body(
 
 #[tokio::test]
 async fn advanced_frames_accept_vanilla_limits_and_reject_oversized_play_inflation() {
+    let test_profile = &SYNTHETIC_PROFILES[0];
     let (listener, target) = listen().await;
     let fixture = async {
-        let mut stream = accept_login(&listener, FIRST_PROFILE).await;
+        let mut stream = accept_login(&listener, test_profile).await;
         let threshold = 1 << 22;
         let compression = Some(threshold);
         let mut payload = Vec::new();
         VarInt(threshold).write_sync(&mut payload).unwrap();
         send_packet(&mut stream, None, 3, payload).await.unwrap();
-        accept_profile(&mut stream, compression, FIRST_PROFILE).await;
+        accept_profile(&mut stream, compression, test_profile).await;
 
         let mut at_wire_limit = vec![0; (1 << 21) - 1];
         at_wire_limit[1] = 5;
@@ -484,7 +490,7 @@ async fn advanced_frames_accept_vanilla_limits_and_reject_oversized_play_inflati
     };
     let protocol = Protocol::for_number(765).unwrap();
     let (result, server) = tokio::join!(
-        probe_profile(target, &protocol, FIRST_PROFILE, ProbeGoal::Permission),
+        probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
         timeout(ATTEMPT_TIMEOUT, fixture)
     );
     server.unwrap();
@@ -494,18 +500,19 @@ async fn advanced_frames_accept_vanilla_limits_and_reject_oversized_play_inflati
 
 #[tokio::test]
 async fn legacy_play_rejects_inflation_above_two_mib() {
+    let test_profile = &SYNTHETIC_PROFILES[0];
     let (listener, target) = listen().await;
     let fixture = async {
-        let mut stream = accept_login_for_version(&listener, FIRST_PROFILE, 340).await;
+        let mut stream = accept_login_for_version(&listener, test_profile, 340).await;
         send_packet(&mut stream, None, 3, vec![0]).await.unwrap();
         let compression = Some(0);
         let mut profile = Vec::new();
-        FIRST_PROFILE
+        test_profile
             .uuid
             .to_string()
             .serialize(&mut profile)
             .unwrap();
-        FIRST_PROFILE.name.serialize(&mut profile).unwrap();
+        test_profile.name.serialize(&mut profile).unwrap();
         send_packet(&mut stream, compression, 2, profile)
             .await
             .unwrap();
@@ -521,7 +528,7 @@ async fn legacy_play_rejects_inflation_above_two_mib() {
     };
     let protocol = Protocol::for_number(340).unwrap();
     let (result, server) = tokio::join!(
-        probe_profile(target, &protocol, FIRST_PROFILE, ProbeGoal::Permission),
+        probe_profile(target, &protocol, test_profile, ProbeGoal::Permission),
         timeout(ATTEMPT_TIMEOUT, fixture)
     );
     server.unwrap();
@@ -542,7 +549,7 @@ async fn advanced_checks_reuse_worker_address_port_and_exclusion_admission() {
     use crate::engine::tests::{rc, test_engine};
 
     let (engine, _) = test_engine(rc(false, 0), &["127.0.0.0/8"]);
-    let [known, fresh] = SYNTHETIC_PROFILES.map(SyntheticProfile::to_wire);
+    let [known, fresh] = SYNTHETIC_PROFILES.each_ref().map(MinecraftProfile::to_wire);
     for (ip, port) in [
         ("127.0.0.1", 25565),
         ("224.0.0.1", 25565),
@@ -562,8 +569,8 @@ async fn advanced_logins_remain_sequential_after_a_reset_or_timeout() {
 
     let (engine, _) = test_engine(rc(false, 0), &[]);
     for [first_profile, second_profile] in [
-        [FIRST_PROFILE, SECOND_PROFILE],
-        [SECOND_PROFILE, FIRST_PROFILE],
+        [&SYNTHETIC_PROFILES[0], &SYNTHETIC_PROFILES[1]],
+        [&SYNTHETIC_PROFILES[1], &SYNTHETIC_PROFILES[0]],
     ] {
         for reset in [true, false] {
             let (listener, target) = listen().await;

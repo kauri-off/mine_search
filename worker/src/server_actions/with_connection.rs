@@ -9,6 +9,7 @@ use tokio::{
     time::timeout,
 };
 use uuid::Uuid;
+use worker::probe_profiles::MinecraftProfile;
 
 use crate::packets::*;
 
@@ -46,12 +47,12 @@ async fn login_exchange<S: AsyncRead + AsyncWrite + Unpin>(
         .write_async(conn)
         .await?;
 
-    let login_start = c2s::LoginStart {
+    let profile = MinecraftProfile {
         name: "Notch".to_string(),
         uuid: Uuid::from_u128(0x069a79f444e94726a5befca90e38aaf5),
     };
 
-    login_start
+    c2s::LoginStart { profile: &profile }
         .raw_by_protocol(protocol)?
         .write_async(conn)
         .await?;

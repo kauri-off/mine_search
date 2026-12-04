@@ -1170,7 +1170,9 @@ async fn permission_refresh_persists_observed_levels_and_preserves_advanced_evid
         .unwrap();
 
     let selected = ["MineSearchKnown"];
-    let [known_identity, fresh_identity] = SYNTHETIC_PROFILES.map(|profile| profile.to_wire());
+    let [known_identity, fresh_identity] = SYNTHETIC_PROFILES
+        .each_ref()
+        .map(|profile| profile.to_wire());
     let (run, task) = tokio::join!(
         api.refresh_probe_permissions(permissions_request(id, WORKER_ID, 0, &selected)),
         worker.reply_to_permissions(vec![permission(known_identity.clone(), 0)]),

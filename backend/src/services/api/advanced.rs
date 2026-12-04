@@ -23,7 +23,7 @@ use proto::{
 use tonic::Status;
 use worker::{
     is_probeable_ip,
-    probe_profiles::{SYNTHETIC_PROFILES, SyntheticProfile},
+    probe_profiles::{SYNTHETIC_PROFILES, find_synthetic_profile},
     valid_port,
 };
 
@@ -230,7 +230,7 @@ pub async fn ping(state: &AppState, server_id: i32, worker_id: &str) -> Result<(
     let addr = target.probe_addr()?;
     let worker = state.registry.advanced_session(worker_id).await?;
     let started_at = probe_started_at();
-    let result = worker.check(addr, SYNTHETIC_PROFILES).await?.try_into()?;
+    let result = worker.check(addr, &SYNTHETIC_PROFILES).await?.try_into()?;
     store_check(&state.db, target, started_at, result).await?;
     state.events.notify_advanced_ping(server_id);
     Ok(())
@@ -279,10 +279,10 @@ pub async fn refresh_permissions(
             ));
         }
     }
-    for profile in SYNTHETIC_PROFILES {
-        if request.names.iter().any(|name| name == profile.name) {
+    for profile in SYNTHETIC_PROFILES.iter() {
+        if request.names.contains(&profile.name) {
             identities
-                .entry(profile.name.into())
+                .entry(profile.name.clone())
                 .or_insert_with(|| profile.uuid.as_bytes().to_vec());
         }
     }
@@ -321,10 +321,7 @@ pub async fn refresh_permissions(
         .iter()
         .map(|profile| (profile.nick.as_str(), profile.uuid.as_slice()))
         .collect();
-    let mut attempted_profiles = profiles
-        .iter()
-        .filter_map(SyntheticProfile::from_wire)
-        .count() as u32;
+    let mut attempted_profiles = profiles.iter().filter_map(find_synthetic_profile).count() as u32;
     let mut observations = Vec::with_capacity(result.observations.len().min(expected.len()));
     for observation in &result.observations {
         let (Some(profile), Some(level @ 0..=4)) =
@@ -335,7 +332,7 @@ pub async fn refresh_permissions(
         if expected.remove(profile.nick.as_str()) != Some(profile.uuid.as_slice()) {
             return Err(invalid_worker_result());
         }
-        if SyntheticProfile::from_wire(profile).is_none() {
+        if find_synthetic_profile(profile).is_none() {
             attempted_profiles += 1;
         }
         observations.push((profile.nick.as_str(), level as i32));

@@ -7,7 +7,7 @@ use proto::worker::{
 use tokio::{sync::oneshot, time::timeout};
 use tonic::Status;
 use uuid::Uuid;
-use worker::probe_profiles::SyntheticProfile;
+use worker::probe_profiles::MinecraftProfile;
 
 use super::{CommandSender, SEND_TIMEOUT};
 
@@ -77,7 +77,7 @@ impl AdvancedSession {
     pub async fn check(
         &self,
         addr: SocketAddrV4,
-        [known, fresh]: [SyntheticProfile; 2],
+        [known, fresh]: &[MinecraftProfile; 2],
     ) -> Result<AdvancedProbeResult, Status> {
         self.run(|request_id| {
             server_command::Cmd::AdvancedProbe(AdvancedProbeTask {
@@ -175,7 +175,7 @@ mod tests {
         let (tx, mut commands) = mpsc::channel(1);
         let session = AdvancedSession::new(tx, false);
         let addr = "192.0.1.2:25565".parse().unwrap();
-        let profiles = SYNTHETIC_PROFILES;
+        let profiles = &SYNTHETIC_PROFILES;
         let mut cancelled = Box::pin(session.check(addr, profiles));
         assert!(poll!(&mut cancelled).is_pending());
         let Some(server_command::Cmd::AdvancedProbe(first)) =

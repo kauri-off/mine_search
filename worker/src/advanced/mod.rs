@@ -11,7 +11,7 @@ use proto::worker::{
 };
 use serde::Deserialize;
 use tokio::{io::AsyncReadExt, net::TcpStream, time::timeout};
-use worker::probe_profiles::SyntheticProfile;
+use worker::probe_profiles::{MinecraftProfile, find_synthetic_profile};
 
 use crate::{
     engine::Engine,
@@ -48,9 +48,9 @@ enum ProbeGoal {
     Permission,
 }
 
-struct TargetProbe {
+struct TargetProbe<'a> {
     status: Option<StatusVersion>,
-    attempts: Vec<(SyntheticProfile, ProbeAttempt)>,
+    attempts: Vec<(&'a MinecraftProfile, ProbeAttempt)>,
 }
 
 #[derive(Deserialize)]
@@ -70,8 +70,8 @@ pub(crate) async fn check(
     port: i32,
     [known, fresh]: [&ProbeProfileIdentity; 2],
 ) -> Result<AdvancedProbeCompleted, AdvancedProbeFailure> {
-    let known = SyntheticProfile::from_wire(known).ok_or(AdvancedProbeFailure::WorkerError)?;
-    let fresh = SyntheticProfile::from_wire(fresh).ok_or(AdvancedProbeFailure::WorkerError)?;
+    let known = find_synthetic_profile(known).ok_or(AdvancedProbeFailure::WorkerError)?;
+    let fresh = find_synthetic_profile(fresh).ok_or(AdvancedProbeFailure::WorkerError)?;
     if known == fresh {
         return Err(AdvancedProbeFailure::WorkerError);
     }
@@ -99,7 +99,7 @@ pub(crate) async fn refresh_permissions(
     profiles: &[ProbeProfileIdentity],
 ) -> Result<ProbePermissionsCompleted, AdvancedProbeFailure> {
     let mut approved = Vec::new();
-    for profile in profiles.iter().filter_map(SyntheticProfile::from_wire) {
+    for profile in profiles.iter().filter_map(find_synthetic_profile) {
         if !approved.contains(&profile) {
             approved.push(profile);
         }
@@ -121,13 +121,13 @@ pub(crate) async fn refresh_permissions(
     Ok(ProbePermissionsCompleted { observations })
 }
 
-async fn probe(
+async fn probe<'a>(
     engine: &Engine,
     ip: &str,
     port: i32,
-    profiles: &[SyntheticProfile],
+    profiles: &[&'a MinecraftProfile],
     goal: ProbeGoal,
-) -> Result<TargetProbe, AdvancedProbeFailure> {
+) -> Result<TargetProbe<'a>, AdvancedProbeFailure> {
     let addr: Ipv4Addr = ip
         .parse()
         .map_err(|_| AdvancedProbeFailure::TargetRejected)?;
@@ -143,12 +143,12 @@ async fn probe(
     .await
 }
 
-async fn probe_target(
+async fn probe_target<'a>(
     target: SocketAddrV4,
     allowed: impl Fn() -> bool,
-    profiles: &[SyntheticProfile],
+    profiles: &[&'a MinecraftProfile],
     goal: ProbeGoal,
-) -> Result<TargetProbe, AdvancedProbeFailure> {
+) -> Result<TargetProbe<'a>, AdvancedProbeFailure> {
     let status = match timeout(STATUS_TIMEOUT, read_status(target)).await {
         Ok(Ok(status)) => status,
         Ok(Err(error)) if is_local_error(&error) => return Err(AdvancedProbeFailure::WorkerError),
@@ -237,7 +237,7 @@ async fn send_handshake(
 async fn probe_profile(
     target: SocketAddrV4,
     protocol: &Protocol,
-    profile: SyntheticProfile,
+    profile: &MinecraftProfile,
     goal: ProbeGoal,
 ) -> ProbeAttempt {
     let mut attempt = ProbeAttempt {
@@ -255,19 +255,16 @@ async fn probe_profile(
 async fn run_attempt(
     target: SocketAddrV4,
     protocol: &Protocol,
-    profile: SyntheticProfile,
+    profile: &MinecraftProfile,
     goal: ProbeGoal,
     attempt: &mut ProbeAttempt,
 ) -> anyhow::Result<()> {
     let mut stream = TcpStream::connect(target).await?;
     send_handshake(&mut stream, target, protocol.number, 2).await?;
-    c2s::LoginStart {
-        name: profile.name.into(),
-        uuid: profile.uuid,
-    }
-    .raw_by_protocol(protocol.number)?
-    .write_async(&mut stream)
-    .await?;
+    c2s::LoginStart { profile }
+        .raw_by_protocol(protocol.number)?
+        .write_async(&mut stream)
+        .await?;
 
     let mut threshold = None;
     attempt.outcome = read_login(&mut stream, protocol, profile, &mut threshold).await?;
@@ -319,7 +316,7 @@ async fn run_attempt(
 async fn read_login(
     stream: &mut TcpStream,
     protocol: &Protocol,
-    profile: SyntheticProfile,
+    profile: &MinecraftProfile,
     threshold: &mut Option<i32>,
 ) -> anyhow::Result<ProbeOutcome> {
     let mut packet = decode_frame(&read_frame(stream).await?, None)?;
