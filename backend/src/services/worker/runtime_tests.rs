@@ -972,8 +972,8 @@ fn completed_probe() -> advanced_probe_result::Result {
 async fn advanced_ping_dispatches_to_the_selected_worker_and_refreshes_ordinary_server_data() {
     let runtime = Runtime::start().await;
     let mut api = ApiClient::connect(runtime.endpoint.clone()).await.unwrap();
-    let id = advanced_target(&runtime, "192.0.1.2", 25565).await;
-    let reserved_id = advanced_target(&runtime, "192.0.2.2", 25565).await;
+    let id = advanced_target(&runtime, "127.0.0.1", 25565).await;
+    let multicast_id = advanced_target(&runtime, "224.0.0.1", 25565).await;
     let worker_client = WorkerControlClient::connect(runtime.endpoint.clone())
         .await
         .unwrap();
@@ -1033,7 +1033,7 @@ async fn advanced_ping_dispatches_to_the_selected_worker_and_refreshes_ordinary_
         };
         assert_eq!(
             (task.ip.as_str(), task.port, task.with_connection),
-            ("192.0.1.2", 25565, with_connection)
+            ("127.0.0.1", 25565, with_connection)
         );
     }
 
@@ -1049,7 +1049,7 @@ async fn advanced_ping_dispatches_to_the_selected_worker_and_refreshes_ordinary_
         .into_inner();
     assert!(info.supports_advanced_checks);
     assert_eq!(
-        api.ping_server_advanced(advanced_request(reserved_id, capable_id))
+        api.ping_server_advanced(advanced_request(multicast_id, capable_id))
             .await
             .unwrap_err()
             .code(),
@@ -1084,7 +1084,7 @@ async fn advanced_ping_dispatches_to_the_selected_worker_and_refreshes_ordinary_
         worker.reply_to_probe(completed_probe()),
     );
     run.unwrap();
-    assert_eq!((task.ip.as_str(), task.port), ("192.0.1.2", 25565));
+    assert_eq!((task.ip.as_str(), task.port), ("127.0.0.1", 25565));
     assert_eq!(task.profiles.len(), SYNTHETIC_PROFILES.len());
     for (profile, expected) in task.profiles.iter().zip(SYNTHETIC_PROFILES) {
         assert_eq!(profile.nick, expected.name);
@@ -1400,7 +1400,7 @@ async fn advanced_pings_on_separate_workers_can_overlap_without_late_results_sup
 async fn permission_refresh_selects_allowed_roster_players_and_preserves_advanced_evidence() {
     let runtime = Runtime::start().await;
     let mut api = ApiClient::connect(runtime.endpoint.clone()).await.unwrap();
-    let id = advanced_target(&runtime, "192.0.1.2", 25565).await;
+    let id = advanced_target(&runtime, "192.168.1.2", 25565).await;
     let reserved_id = advanced_target(&runtime, "192.0.2.2", 25565).await;
     let mut legacy = runtime.open_session().await;
     legacy.register_advanced("legacy").await;
@@ -1502,7 +1502,7 @@ async fn permission_refresh_selects_allowed_roster_players_and_preserves_advance
     let result = run.unwrap().into_inner();
     let target = task.target.unwrap();
     assert_eq!(target.profiles, [SYNTHETIC_PROFILES[0].to_wire()]);
-    assert_eq!((target.ip.as_str(), target.port), ("192.0.1.2", 25565));
+    assert_eq!((target.ip.as_str(), target.port), ("192.168.1.2", 25565));
     assert_eq!(
         (result.attempted_profiles, result.observed_profiles),
         (1, 1)

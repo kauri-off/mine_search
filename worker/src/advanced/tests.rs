@@ -136,7 +136,7 @@ async fn advanced_checks_reject_invalid_profile_selections() {
     assert_eq!(
         check(
             &engine,
-            "127.0.0.1",
+            "224.0.0.1",
             25565,
             std::slice::from_ref(&first),
             true
@@ -173,6 +173,9 @@ async fn advanced_checks_reject_invalid_profile_selections() {
 
 #[tokio::test]
 async fn permission_refresh_logs_in_only_with_the_requested_builtin() {
+    use crate::engine::tests::{rc, test_engine};
+
+    let (engine, _) = test_engine(rc(false, 0), &[]);
     for profile in [FIRST_PROFILE, SECOND_PROFILE] {
         let (listener, target) = listen().await;
         let fixture = async {
@@ -192,9 +195,10 @@ async fn permission_refresh_logs_in_only_with_the_requested_builtin() {
                     .is_err()
             );
         };
-        let profiles = [profile];
+        let ip = target.ip().to_string();
+        let profiles = [profile.to_wire()];
         let (result, server) = tokio::join!(
-            probe_target(target, || true, &profiles),
+            check(&engine, &ip, target.port().into(), &profiles, true),
             timeout(ATTEMPT_TIMEOUT, fixture),
         );
         server.unwrap();
@@ -583,12 +587,12 @@ fn oversized_compressed_packet(size: i32) -> Vec<u8> {
 async fn advanced_checks_reuse_worker_address_port_and_exclusion_admission() {
     use crate::engine::tests::{rc, test_engine};
 
-    let (engine, _) = test_engine(rc(false, 0), &["192.0.1.0/24"]);
+    let (engine, _) = test_engine(rc(false, 0), &["127.0.0.0/8"]);
     let profiles = SYNTHETIC_PROFILES.map(SyntheticProfile::to_wire);
     for (ip, port) in [
         ("127.0.0.1", 25565),
-        ("192.0.1.2", 25565),
-        ("192.0.1.2", 0),
+        ("224.0.0.1", 25565),
+        ("192.168.1.2", 0),
         ("fixture.invalid", 25565),
     ] {
         assert_eq!(

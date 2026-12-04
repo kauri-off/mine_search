@@ -402,11 +402,12 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn admit_target_applies_every_guard() {
-        let (engine, _outbox) = test_engine(rc(false, 0), &["8.8.4.0/24"]);
+        let (engine, _outbox) = test_engine(rc(false, 0), &["127.0.0.2"]);
         assert_eq!(engine.admit_target("8.8.8.8", 25565), Some(25565));
-        assert_eq!(engine.admit_target("10.0.0.1", 25565), None);
+        assert_eq!(engine.admit_target("127.0.0.1", 25565), Some(25565));
+        assert_eq!(engine.admit_target("224.0.0.1", 25565), None);
         assert_eq!(engine.admit_target("8.8.8.8", 70000), None);
-        assert_eq!(engine.admit_target("8.8.4.4", 25565), None);
+        assert_eq!(engine.admit_target("127.0.0.2", 25565), None);
         assert_eq!(engine.stats.excluded_skipped.load(Ordering::Relaxed), 1);
     }
 

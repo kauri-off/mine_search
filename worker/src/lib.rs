@@ -28,11 +28,7 @@ pub fn is_probeable_ip(ip: &str) -> bool {
     let Ok(addr) = ip.parse::<Ipv4Addr>() else {
         return false;
     };
-    let octets = addr.octets();
-    if octets[0] == 0 || octets[0] > 223 {
-        return false;
-    }
-    !is_reserved_ip(octets)
+    (1..=223).contains(&addr.octets()[0])
 }
 
 pub fn valid_port(port: i32) -> Option<u16> {
@@ -63,33 +59,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_special_purpose_ranges() {
+    fn accepts_public_and_reserved_probe_targets() {
         for ip in [
-            "0.1.2.3",
+            "8.8.8.8",
             "10.0.0.1",
             "100.64.0.1",
             "127.0.0.1",
             "169.254.1.1",
             "172.16.0.1",
             "192.0.0.8",
+            "192.0.1.1",
             "192.0.2.1",
             "192.88.99.1",
             "192.168.1.1",
             "198.18.0.1",
             "198.51.100.1",
             "203.0.113.1",
-            "224.0.0.1",
-            "255.255.255.255",
         ] {
-            assert!(!is_probeable_ip(ip), "{ip} must not be probeable");
+            assert!(is_probeable_ip(ip), "{ip} must be probeable");
         }
     }
 
     #[test]
-    fn accepts_public_and_rejects_non_ipv4() {
-        assert!(is_probeable_ip("8.8.8.8"));
-        assert!(is_probeable_ip("192.0.1.1"));
-        for bad in ["", "example.com", "::1", "1.2.3", "1.2.3.4:25565"] {
+    fn rejects_non_ipv4_and_disallowed_first_octets() {
+        for bad in [
+            "",
+            "example.com",
+            "::1",
+            "1.2.3",
+            "1.2.3.4:25565",
+            "0.1.2.3",
+            "224.0.0.1",
+            "255.255.255.255",
+        ] {
             assert!(!is_probeable_ip(bad), "{bad:?} must be rejected");
         }
     }
