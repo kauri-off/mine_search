@@ -1191,7 +1191,7 @@ async fn permission_refresh_persists_observed_levels_and_preserves_advanced_evid
         worker.reply_to_permissions(vec![permission(known_identity.clone(), 0)]),
     );
     let result = run.unwrap().into_inner();
-    assert_eq!(task.profiles, [known_identity.clone()]);
+    assert_eq!(task.profiles, std::slice::from_ref(&known_identity));
     assert_eq!((task.ip.as_str(), task.port), ("192.168.1.2", 25565));
     assert_eq!(
         (result.attempted_profiles, result.observed_profiles),

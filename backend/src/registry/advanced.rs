@@ -174,18 +174,16 @@ mod tests {
         let (tx, mut commands) = mpsc::channel(1);
         let session = AdvancedSession::new(tx, false);
         let addr = "192.0.1.2:25565".parse().unwrap();
-        // let profiles = &SYNTHETIC_PROFILES;
-        let profiles = 
-    [
-        MinecraftProfile::new(
-            "MineSearchKnown",
-            Uuid::from_u128(0x1553e2f8_8d66_3c59_9297_b9c9b45c8d06),
-        ),
-        MinecraftProfile::new(
-            "MineSearchFresh",
-            Uuid::from_u128(0x31ac7755_b384_3286_84f4_524147335052),
-        ),
-    ];
+        let profiles = [
+            MinecraftProfile::new(
+                "MineSearchKnown",
+                Uuid::from_u128(0x1553e2f8_8d66_3c59_9297_b9c9b45c8d06),
+            ),
+            MinecraftProfile::new(
+                "MineSearchFresh",
+                Uuid::from_u128(0x31ac7755_b384_3286_84f4_524147335052),
+            ),
+        ];
         let mut cancelled = Box::pin(session.check(addr, &profiles));
         assert!(poll!(&mut cancelled).is_pending());
         let Some(server_command::Cmd::AdvancedProbe(first)) =

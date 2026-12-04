@@ -23,11 +23,7 @@ use proto::{
 };
 use tonic::Status;
 use uuid::Uuid;
-use worker::{
-    is_probeable_ip,
-    probe_profiles::MinecraftProfile,
-    valid_port,
-};
+use worker::{is_probeable_ip, probe_profiles::MinecraftProfile, valid_port};
 
 use super::{conn, db_err, players::MAX_SERVER_PLAYERS};
 use crate::{
@@ -281,8 +277,7 @@ pub async fn refresh_permissions(
             "select an online worker for permission refresh",
         ));
     }
-    if request.names.len() + request.profiles.len()
-        > MAX_SERVER_PLAYERS as usize
+    if request.names.len() + request.profiles.len() > MAX_SERVER_PLAYERS as usize
         || request
             .names
             .iter()
